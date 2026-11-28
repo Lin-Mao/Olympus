@@ -173,3 +173,59 @@ test('optional worktree starts on a new branch at HEAD and keeps uncommitted wor
   tm.remove(task.id);
   assert.ok(fs.existsSync(task.cwd));
 });
+
+test('stopping during startup never sends the cancelled turn and frees the project folder', async (t) => {
+  const { tm, cwd } = setup(t);
+  const first = tm.create({ cwd, prompt: 'cancel before the agent starts' });
+  const next = tm.create({ cwd, prompt: 'go next' });
+  assert.equal(next.status, 'queued');
+  await tm.stop(first.id);
+  assert.equal(next.status, 'running');
+  await done(next);
+  assert.equal(first.status, 'stopped');
+  assert.ok(!fake.created.some((s) => s.task.id === first.id && s.sent.length));
+});
+
+test('continuing a project chat in a terminal restores its empty chat folder and preserves its session', async (t) => {
+  const { tm, cwd } = setup(t);
+  const project = tm.projects.save({ name: 'Work', cwd });
+  const chat = tm.create({ projectId: project.id, mode: 'chat', prompt: 'hello' });
+  await done(chat);
+  const sid = chat.sessionId;
+  tm.closeSession(chat.id);
+  assert.ok(!fs.existsSync(chat.cwd));
+  assert.equal(tm.releaseForTerminal(chat.id), chat.cwd);
+  assert.ok(fs.statSync(chat.cwd).isDirectory());
+  assert.notEqual(chat.cwd, cwd);
+  assert.equal(chat.sessionId, sid);
+  assert.equal(chat.projectId, project.id);
+});
+
+test('a slow agent startup cannot take over a new turn after stop and retry', async (t) => {
+  const { tm, cwd } = setup(t);
+  let rejectStart;
+  let first;
+  const starting = new Promise((resolve) => {
+    tm.createSession = (task) => {
+      first = fake.createSession(task);
+      first.start = () => new Promise((_, reject) => {
+        rejectStart = reject;
+        resolve();
+      });
+      return first;
+    };
+  });
+  const task = tm.create({ cwd, prompt: 'first turn' });
+  await starting;
+  assert.throws(() => tm.releaseForTerminal(task.id), /finish/);
+  await tm.stop(task.id);
+  assert.ok(first.closed);
+  tm.createSession = fake.createSession;
+  tm.send(task.id, 'second turn');
+  await done(task);
+  rejectStart(new Error('aborted startup'));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(task.status, 'done');
+  assert.deepEqual(first.sent, []);
+  assert.deepEqual(tm.live.get(task.id).session.sent, ['second turn']);
+});

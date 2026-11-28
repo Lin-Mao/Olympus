@@ -255,8 +255,11 @@ class TaskManager extends EventEmitter {
     task.turns = (task.turns || 0) + 1;
     this.appendEvent(task, msg.files?.length ? { kind: 'user', text: msg.text, files: msg.files } : { kind: 'user', text: msg.text });
     this.save(task);
-    this.turnInfo.set(task.id, { start: Date.now() - 1000, writes: new Map(), captured: new Set() });
-    const session = await this.ensureSession(task);
+    const turn = { start: Date.now() - 1000, writes: new Map(), captured: new Set(), starting: true };
+    this.turnInfo.set(task.id, turn);
+    const session = await this.ensureSession(task, turn);
+    if (this.turnInfo.get(task.id) !== turn) return; // stopped while the agent was starting
+    turn.starting = false;
     this.clearIdle(task.id);
     await session.send(withAttachmentNote(msg.text || 'Please look at the attached files.', msg.files));
   }
@@ -325,7 +328,20 @@ class TaskManager extends EventEmitter {
 
   // ---------- sessions ----------
 
-  async ensureSession(task) {
+  ensureFolder(task) {
+    if (task.ownFolder || task.cwd === this.chatDir) fs.mkdirSync(task.cwd, { recursive: true });
+    else if (!fs.statSync(task.cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('The session folder is no longer available.');
+    return task.cwd;
+  }
+
+  releaseForTerminal(id) {
+    const task = this.must(id);
+    if (BUSY.has(task.status)) throw new Error('Wait for the current turn to finish before opening a terminal.');
+    this.closeSession(id, { keepFolder: true });
+    return this.ensureFolder(task);
+  }
+
+  async ensureSession(task, turn) {
     const cur = this.live.get(task.id);
     // Apply project edits and moves on the next turn without interrupting
     // running work or changing the conversation's sessionId or original cwd.
@@ -334,9 +350,9 @@ class TaskManager extends EventEmitter {
     if (cur) this.closeSession(task.id);
     const env = await getEnv();
     const s = this.settings.get();
-    if (task.ownFolder || task.cwd === this.chatDir) fs.mkdirSync(task.cwd, { recursive: true });
-    else if (!fs.statSync(task.cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('The session folder is no longer available.');
     const bins = await resolveAgents(s);
+    if (this.turnInfo.get(task.id) !== turn) return;
+    this.ensureFolder(task);
     const session = this.createSession({ ...task, projectContext: context }, { env, bins, claudeExecutable: s.claudeUseInstalled ? bins.claude : null });
     const entry = { session, context, idleTimer: null, closing: false };
     this.live.set(task.id, entry);
@@ -344,10 +360,12 @@ class TaskManager extends EventEmitter {
     try {
       await session.start();
     } catch (err) {
+      if (this.turnInfo.get(task.id) !== turn) return;
       this.live.delete(task.id);
       try { session.close(); } catch { /* not started */ }
       throw err;
     }
+    if (this.turnInfo.get(task.id) !== turn) return;
     this.save(task);
     return session;
   }
@@ -442,7 +460,7 @@ class TaskManager extends EventEmitter {
     if (e.idleTimer.unref) e.idleTimer.unref();
   }
 
-  closeSession(id) {
+  closeSession(id, { keepFolder = false } = {}) {
     const e = this.live.get(id);
     if (!e) return;
     e.closing = true;
@@ -451,7 +469,7 @@ class TaskManager extends EventEmitter {
     try { e.session.close(); } catch { /* gone */ }
     const t = this.tasks.get(id);
     if (t) {
-      if (t.ownFolder && !BUSY.has(t.status)) removeIfEmpty(t.cwd);
+      if (!keepFolder && t.ownFolder && !BUSY.has(t.status)) removeIfEmpty(t.cwd);
       this.save(t);
     }
   }
@@ -470,7 +488,14 @@ class TaskManager extends EventEmitter {
     const e = this.live.get(id);
     t.status = 'stopping';
     this.save(t);
-    if (!e) { t.status = 'stopped'; this.save(t); return; }
+    if (!e || this.turnInfo.get(id)?.starting) {
+      this.turnInfo.delete(id);
+      this.closeSession(id);
+      t.status = 'stopped';
+      this.save(t);
+      this.pumpQueue();
+      return;
+    }
     await e.session.interrupt();
     setTimeout(() => {
       const cur = this.tasks.get(id);

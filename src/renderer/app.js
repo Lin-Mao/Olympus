@@ -402,8 +402,8 @@ function renderConvMain() {
   $('#c-side').onclick = () => side.toggle();
   if ($('#c-stop')) $('#c-stop').onclick = () => attempt(() => api.tasks.stop(t.id));
   $('#c-term').onclick = async () => {
-    await attempt(() => api.tasks.release(t.id));
-    openTerminal({ kind: t.agent, cwd: t.cwd, projectId: t.projectId, resumeId: t.sessionId, title: `${agentLabel(t.agent)} · ${t.title}` });
+    const cwd = await attempt(() => api.tasks.release(t.id));
+    if (cwd) openTerminal({ kind: t.agent, cwd, projectId: t.projectId, resumeId: t.sessionId, title: `${agentLabel(t.agent)} · ${t.title}` });
   };
   $('#c-del').onclick = () => modal('Delete conversation?', `<p class="muted">Removes "${esc(t.title)}" from Agora. Files in <code>${esc(tilde(t.cwd))}</code> are kept.</p>`, {
     okLabel: 'Delete', danger: true,
