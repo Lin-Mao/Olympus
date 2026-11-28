@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-src agora-preview:">
   <title>Agora</title>
   <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
   <link rel="stylesheet" href="styles.css">
@@ -12,36 +12,26 @@
     <nav id="rail">
       <div class="rail-drag"></div>
       <div class="brand" title="Agora">A</div>
-      <button class="rail-btn active" data-view="chat" title="Chat (⌘1)"><span class="ico">❝</span><span>Chat</span></button>
-      <button class="rail-btn" data-view="tasks" title="Tasks (⌘2)"><span class="ico">◆</span><span>Tasks</span></button>
-      <button class="rail-btn" data-view="terminals" title="Terminals (⌘3)"><span class="ico">▤</span><span>Terminals</span></button>
-      <button class="rail-btn" data-view="history" title="History (⌘4)"><span class="ico">↺</span><span>History</span></button>
+      <button class="rail-btn active" data-view="chat" title="Conversations (⌘1)"><span class="ico">❝</span><span>Chat</span></button>
+      <button class="rail-btn" data-view="terminals" title="Terminals (⌘2)"><span class="ico">▤</span><span>Terminals</span></button>
+      <button class="rail-btn" data-view="history" title="History (⌘3)"><span class="ico">↺</span><span>History</span></button>
       <div class="rail-spacer"></div>
       <button class="rail-btn" data-view="settings" title="Settings (⌘,)"><span class="ico">⚙</span><span>Settings</span></button>
     </nav>
 
-    <!-- Chat -->
+    <!-- Conversations: chat and Cowork in one place, with the preview pane on the right -->
     <section class="view active" id="view-chat">
       <aside class="sidebar">
         <div class="sidebar-head">
-          <h2>Chats</h2>
-          <button id="new-chat-btn" class="btn primary small" title="New chat (⌘N)">+ New</button>
+          <h2>Conversations</h2>
+          <button id="new-chat-btn" class="btn primary small" title="New conversation (⌘N)">+ New</button>
         </div>
+        <div class="list-search"><input id="conv-search" class="input" placeholder="Search conversations"></div>
         <div id="chat-list" class="list"></div>
       </aside>
       <main class="main" id="chat-main"></main>
-    </section>
-
-    <!-- Tasks -->
-    <section class="view" id="view-tasks">
-      <aside class="sidebar">
-        <div class="sidebar-head">
-          <h2>Tasks</h2>
-          <button id="new-task-btn" class="btn primary small" title="New task (⌘N)">+ New</button>
-        </div>
-        <div id="task-list" class="list"></div>
-      </aside>
-      <main class="main" id="task-main"></main>
+      <div class="side-resize" id="side-resize" title="Drag to resize"></div>
+      <aside class="side" id="side"></aside>
     </section>
 
     <!-- Terminals -->

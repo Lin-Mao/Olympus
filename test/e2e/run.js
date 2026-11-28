@@ -68,6 +68,7 @@ async function drive(win) {
   };
   const type = (sel, text) => js(`(() => { const t = document.querySelector(${JSON.stringify(sel)}); t.value = ${JSON.stringify(text)}; t.dispatchEvent(new Event('input')); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
   const report = {};
+  const IDLE = "!document.querySelector('#chat-timeline .working')";
   await sleep(1500);
 
   // --- Chat with Claude: a long conversation in one session; a second message waits in the queue.
@@ -88,7 +89,8 @@ async function drive(win) {
   // --- Chat with Codex over app-server.
   await js(`document.querySelector('#new-chat-btn').click()`);
   await sleep(200);
-  await js(`document.querySelector('#ch-agent button[data-value=codex]').click()`);
+  await js(`document.querySelector('#composer [data-agent] button[data-value=codex]').click()`);
+  await js(`document.querySelector('#composer [data-mode] button[data-value=chat]').click()`);
   await type('#chat-main [data-input]', 'Hello Codex');
   await waitFor(`document.querySelector('#chat-timeline .ev.text')`);
   await type('#chat-main [data-input]', 'Still there?');
@@ -96,47 +98,60 @@ async function drive(win) {
   await shot('c-chat-codex');
   report.chatCodex = await js(`[...document.querySelectorAll('#chat-timeline .ev.text')].map(e => e.textContent.trim())`);
 
-  // --- Task with Claude in "Ask me" mode: approve a command, then answer a question.
-  await js(`document.querySelector('[data-view=tasks]').click()`);
-  await sleep(300);
-  await js(`(() => { const t = document.querySelector('#c-prompt'); t.value = 'Please run ls in this folder'; t.dispatchEvent(new Event('input')); document.querySelector('#c-start').click(); })()`);
-  await waitFor(`document.querySelector('#timeline .ev.req.open')`);
+  // Files and progress live in the side pane's Files tab.
+  const sideFiles = async () => {
+    if (!(await js(`!!document.querySelector('#side.open')`))) await js(`document.querySelector('#c-side').click()`);
+    await js(`document.querySelector('#side [data-tab=files]').click()`);
+    await waitFor(`document.querySelector('#side-files .file, #side-files .muted.small')`);
+    await sleep(300);
+    return js(`[...document.querySelectorAll('#side-files .file .name')].map(e => e.textContent)`);
+  };
+  const startCowork = async (agent, level, text) => {
+    await js(`document.querySelector('#new-chat-btn').click()`);
+    await sleep(200);
+    await js(`document.querySelector('#composer [data-agent] button[data-value=${agent}]').click()`);
+    await js(`document.querySelector('#composer [data-mode] button[data-value=task]').click()`);
+    await js(`(() => { const s = document.querySelector('#composer [data-level]'); s.value = '${level}'; s.dispatchEvent(new Event('change')); })()`);
+    await type('#composer [data-input]', text);
+  };
+
+  // --- Cowork with Claude in "Ask me" mode: approve a command, then answer a question.
+  await startCowork('claude', 'ask', 'Please run ls in this folder');
+  await waitFor(`document.querySelector('#chat-timeline .ev.req.open')`);
   await sleep(300);
   await shot('d-task-approval');
-  report.approval = await js(`document.querySelector('#timeline .ev.req.open .req-sum')?.textContent`);
-  report.statusWhileWaiting = await js(`document.querySelector('.status-pill').textContent`);
-  report.railBadge = await js(`document.querySelector('.rail-btn[data-view=tasks] .rail-badge')?.textContent`);
-  await js(`document.querySelector('#timeline .ev.req.open [data-d=allow]').click()`);
-  await waitFor(`document.querySelector('.status-pill')?.textContent === 'idle'`);
+  report.approval = await js(`document.querySelector('#chat-timeline .ev.req.open .req-sum')?.textContent`);
+  report.statusWhileWaiting = await js(`document.querySelector('.status-pill.waiting')?.textContent`);
+  report.railBadge = await js(`document.querySelector('.rail-btn[data-view=chat] .rail-badge')?.textContent`);
+  await js(`document.querySelector('#chat-timeline .ev.req.open [data-d=allow]').click()`);
+  await waitFor(`${IDLE}`);
   await sleep(1200);
-  report.files = await js(`[...document.querySelectorAll('#t-files .name')].map(e => e.textContent)`);
-  report.approvalStatus = await js(`document.querySelector('#timeline .ev.req .req-status').textContent`);
-  await type('#task-main [data-input]', 'Now ask me which format I want');
-  await waitFor(`document.querySelector('#timeline .ev.req.question.open')`);
+  report.files = await sideFiles();
+  report.approvalStatus = await js(`document.querySelector('#chat-timeline .ev.req .req-status').textContent`);
+  await type('#composer [data-input]', 'Now ask me which format I want');
+  await waitFor(`document.querySelector('#chat-timeline .ev.req.question.open')`);
   await shot('e-task-question');
-  await js(`(() => { const q = document.querySelector('#timeline .ev.req.question.open'); [...q.querySelectorAll('input[type=radio]')].find(i => i.value === 'LaTeX').click(); q.querySelector('[data-submit]').click(); })()`);
-  await waitFor(`document.querySelector('.status-pill')?.textContent === 'idle'`);
+  await js(`(() => { const q = document.querySelector('#chat-timeline .ev.req.question.open'); [...q.querySelectorAll('input[type=radio]')].find(i => i.value === 'LaTeX').click(); q.querySelector('[data-submit]').click(); })()`);
+  await waitFor(`!document.querySelector('#chat-timeline .ev.req.question.open') && ${IDLE}`);
   await sleep(300);
   await shot('f-task-answered');
-  report.questionStatus = await js(`document.querySelector('#timeline .ev.req.question .req-status').textContent`);
-  report.lastReply = await js(`[...document.querySelectorAll('#timeline .ev.text, #timeline .ev.result')].pop()?.textContent.slice(0, 120)`);
-  await js(`(() => { const s = document.querySelector('#t-level'); s.value = 'edits'; s.dispatchEvent(new Event('change')); })()`);
+  report.questionStatus = await js(`document.querySelector('#chat-timeline .ev.req.question .req-status').textContent`);
+  report.lastReply = await js(`[...document.querySelectorAll('#chat-timeline .ev.text')].pop()?.textContent.slice(0, 120)`);
+  await js(`(() => { const s = document.querySelector('#composer [data-level]'); s.value = 'edits'; s.dispatchEvent(new Event('change')); })()`);
   await sleep(500);
-  report.levelAfter = await js(`document.querySelector('#t-level').value`);
+  report.levelAfter = await js(`document.querySelector('#composer [data-level]').value`);
 
-  // --- Task with Codex: command approval over app-server.
-  await js(`document.querySelector('#new-task-btn').click()`);
-  await sleep(200);
-  await js(`(() => { document.querySelector('#c-agent button[data-value=codex]').click(); const t = document.querySelector('#c-prompt'); t.value = 'Run the build please'; t.dispatchEvent(new Event('input')); document.querySelector('#c-start').click(); })()`);
-  await waitFor(`document.querySelector('#timeline .ev.req.open')`);
+  // --- Cowork with Codex: command approval over app-server.
+  await startCowork('codex', 'ask', 'Run the build please');
+  await waitFor(`document.querySelector('#chat-timeline .ev.req.open')`);
   await shot('g-codex-approval');
-  await js(`document.querySelector('#timeline .ev.req.open [data-d=always]').click()`);
-  await waitFor(`document.querySelector('.status-pill')?.textContent === 'idle'`);
+  await js(`document.querySelector('#chat-timeline .ev.req.open [data-d=always]').click()`);
+  await waitFor(`!document.querySelector('#chat-timeline .ev.req.open') && ${IDLE}`);
   await sleep(1200);
   await shot('h-codex-done');
-  report.codexStatus = await js(`document.querySelector('#timeline .ev.req .req-status').textContent`);
-  report.codexFiles = await js(`[...document.querySelectorAll('#t-files .name')].map(e => e.textContent)`);
-  report.progress = await js(`document.querySelector('#t-progress h3')?.textContent`);
+  report.codexStatus = await js(`document.querySelector('#chat-timeline .ev.req .req-status').textContent`);
+  report.codexFiles = await sideFiles();
+  report.progress = await js(`[...document.querySelectorAll('#side-files h3')].map(h => h.textContent.trim().replace(/\\s+/g, ' ')).join(' | ')`);
 
   // --- Usage bar and popover.
   await js(`window.agora.usage.refresh()`);
@@ -158,9 +173,9 @@ async function drive(win) {
   await js(`document.querySelector('#h-task').click()`);
   await sleep(300);
   await js(`(() => { const m = document.querySelector('.modal'); m.querySelector('#m-prompt').value = 'Now add the inverse search keybinding'; m.querySelector('[data-ok]').click(); })()`);
-  await waitFor(`document.querySelector('.status-pill')?.textContent === 'idle' && document.querySelectorAll('#timeline .ev.result').length`);
+  await waitFor(`document.querySelectorAll('#chat-timeline .ev.text:not(.imported)').length && ${IDLE}`);
   await shot('j2-continued');
-  report.continued = await js(`({ imported: document.querySelectorAll('#timeline .ev.imported').length, reply: document.querySelector('#timeline .ev.result')?.textContent.trim().slice(0, 100) })`);
+  report.continued = await js(`({ imported: document.querySelectorAll('#chat-timeline .ev.imported').length, reply: [...document.querySelectorAll('#chat-timeline .ev.text:not(.imported)')].pop()?.textContent.trim().slice(0, 100) })`);
   await js(`document.querySelector('[data-view=settings]').click()`);
   await sleep(600);
   await shot('k-settings');

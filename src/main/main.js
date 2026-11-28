@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, net, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Settings } = require('./settings');
@@ -7,8 +7,10 @@ const { TerminalManager } = require('./terminals');
 const history = require('./history');
 const { getEnv, resolveAgents } = require('./env');
 const { UsageService } = require('./usage');
+const preview = require('./preview');
 
 app.setName('Agora');
+preview.registerScheme();
 
 let win = null;
 let settings; let tasks; let terms; let usage;
@@ -17,19 +19,28 @@ function send(channel, ...args) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
 }
 
+// Match the renderer's --bg so there's no flash of the wrong color before the page paints.
+const windowBg = () => (nativeTheme.shouldUseDarkColors ? '#15171c' : '#ffffff');
+nativeTheme.themeSource = 'system';
+nativeTheme.on('updated', () => {
+  if (win && !win.isDestroyed()) win.setBackgroundColor(windowBg());
+});
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1400, height: 900, minWidth: 900, minHeight: 560,
     title: 'Agora',
-    backgroundColor: '#15171c',
+    backgroundColor: windowBg(),
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      plugins: true, // Chromium's PDF viewer, for PDF previews
     },
   });
+  preview.guardFrames(win.webContents, (url) => shell.openExternal(url));
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   // Links in agent output open in the default browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -50,6 +61,7 @@ app.whenReady().then(async () => {
   const dataDir = app.getPath('userData');
   settings = new Settings(dataDir);
   tasks = new TaskManager(dataDir, settings);
+  preview.register({ tasks, artifacts: tasks.artifacts });
   terms = new TerminalManager(settings);
 
   usage = new UsageService({ settings, tasks, getEnv, resolveAgents, fetchImpl: (url, opts) => net.fetch(url, opts) });
@@ -82,7 +94,13 @@ app.whenReady().then(async () => {
   handle('tasks:list', () => tasks.list());
   handle('tasks:events', (id) => tasks.events(id));
   handle('tasks:create', (opts) => tasks.create(opts));
-  handle('tasks:send', (id, text) => tasks.send(id, text));
+  handle('tasks:send', (id, text, attachments) => tasks.send(id, text, attachments));
+  handle('tasks:setMode', (id, mode) => tasks.setMode(id, mode));
+
+  // Preview pane
+  handle('preview:versions', (id, rel) => tasks.artifactVersions(id, rel));
+  handle('preview:inline', (id, kind, content) => tasks.inlineArtifact(id, kind, content));
+  handle('preview:exportPdf', (id, rel, v) => preview.exportPdf(win, { tasks, artifacts: tasks.artifacts }, id, rel, v));
   handle('tasks:respond', (id, requestId, response) => tasks.respond(id, requestId, response));
   handle('tasks:setAutonomy', (id, level) => tasks.setAutonomy(id, level));
   handle('tasks:release', (id) => tasks.closeSession(id));

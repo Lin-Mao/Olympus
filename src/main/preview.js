@@ -1,0 +1,191 @@
+// The agora-preview:// protocol: renders what a conversation produces inside an isolated frame.
+//
+//   agora-preview://<conversation id>/<path>?v=<n>    a file in the conversation's folder (or version n of it)
+//   agora-preview://<conversation id>/__view/<path>    a viewer page for Markdown, code, CSV, images, Mermaid
+//   agora-preview://<conversation id>/__inline/<name>  a preview made from a code block in a reply
+//   agora-preview://lib/<file>                         offline renderers (marked, KaTeX, highlight.js, Mermaid)
+//
+// Each conversation is its own origin, so a page one conversation made cannot read another's files.
+// Pages may load scripts and styles from a few public CDNs (as Claude artifacts can) but cannot send
+// data anywhere: fetch/XHR only reach their own folder, and images, frames and forms stay local.
+const { protocol, BrowserWindow, dialog } = require('electron');
+const fs = require('fs');
+const path = require('path');
+const { kindOf, resolveInside } = require('./artifacts');
+
+const SCHEME = 'agora-preview';
+const ROOT = path.join(__dirname, '..', '..');
+const NM = path.join(ROOT, 'node_modules');
+const MAX_TEXT = 5 * 1024 * 1024;
+
+const LIBS = {
+  'marked.js': path.join(NM, 'marked/lib/marked.umd.js'),
+  'mermaid.js': path.join(NM, 'mermaid/dist/mermaid.min.js'),
+  'hljs.js': path.join(NM, '@highlightjs/cdn-assets/highlight.min.js'),
+  'hljs.css': path.join(NM, '@highlightjs/cdn-assets/styles/github.min.css'),
+  'viewer.js': path.join(ROOT, 'src/preview/viewer.js'),
+  'viewer.css': path.join(ROOT, 'src/preview/viewer.css'),
+  'bridge.js': path.join(ROOT, 'src/preview/bridge.js'),
+};
+const KATEX_DIR = path.join(NM, 'katex/dist');
+
+const CDNS = 'https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://esm.sh https://cdn.tailwindcss.com https://cdn.plot.ly https://d3js.org';
+const LIB = `${SCHEME}://lib`;
+const CSP = [
+  "default-src 'self'",
+  `script-src 'self' ${LIB} 'unsafe-inline' 'unsafe-eval' blob: ${CDNS}`,
+  `style-src 'self' ${LIB} 'unsafe-inline' ${CDNS} https://fonts.googleapis.com`,
+  `font-src 'self' ${LIB} data: ${CDNS} https://fonts.gstatic.com`,
+  "img-src 'self' data: blob:",
+  "media-src 'self' data: blob:",
+  "connect-src 'self'",
+  "worker-src 'self' blob:",
+  "frame-src 'self'",
+  "form-action 'none'",
+  "base-uri 'self'",
+].join('; ');
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.svg': 'image/svg+xml', '.pdf': 'application/pdf',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.ico': 'image/x-icon',
+  '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
+};
+const typeOf = (p) => TYPES[path.extname(p).toLowerCase()] || 'text/plain; charset=utf-8';
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+function registerScheme() {
+  protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
+}
+
+function reply(body, type, extra = {}) {
+  return new Response(body, { headers: { 'content-type': type, 'cache-control': 'no-store', 'content-security-policy': CSP, ...extra } });
+}
+const notFound = (msg = 'Not found') => new Response(msg, { status: 404, headers: { 'content-type': 'text/plain' } });
+
+// Let pages report text selections to Agora ("Ask about this").
+function withBridge(html) {
+  const tag = `<script src="${LIB}/bridge.js"></script>`;
+  return /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, `${tag}</body>`) : html + tag;
+}
+
+function viewerPage(id, rel, kind, file, v) {
+  const name = rel.split('/').pop();
+  const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/') + 1) : '';
+  // Relative links in Markdown (images, other files) resolve against the file's folder.
+  const base = rel.startsWith('__inline/') ? `${SCHEME}://${id}/` : `${SCHEME}://${id}/${dir.split('/').map(encodeURIComponent).join('/')}`;
+  const src = { kind, name, url: `${SCHEME}://${id}/${rel.split('/').map(encodeURIComponent).join('/')}${v ? `?v=${v}` : ''}` };
+  if (!['image', 'pdf'].includes(kind)) {
+    const st = fs.statSync(file);
+    src.truncated = st.size > MAX_TEXT;
+    const fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(Math.min(st.size, MAX_TEXT));
+    fs.readSync(fd, buf, 0, buf.length, 0);
+    fs.closeSync(fd);
+    src.text = buf.toString('utf8');
+  }
+  const json = JSON.stringify(src).replace(/</g, '\\u003c');
+  const libs = {
+    markdown: ['marked.js', 'hljs.js'],
+    code: ['hljs.js'],
+    text: [],
+  }[kind] || [];
+  const css = kind === 'markdown' ? `<link rel="stylesheet" href="${LIB}/katex/katex.min.css"><link rel="stylesheet" href="${LIB}/hljs.css">`
+    : kind === 'code' ? `<link rel="stylesheet" href="${LIB}/hljs.css">` : '';
+  const katex = kind === 'markdown' ? `<script src="${LIB}/katex/katex.min.js"></script>` : '';
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(name)}</title><base href="${esc(base)}">
+<link rel="stylesheet" href="${LIB}/viewer.css">${css}</head>
+<body class="kind-${kind}"><main id="root"></main>
+<script type="application/json" id="agora-src">${json}</script>
+${libs.map((l) => `<script src="${LIB}/${l}"></script>`).join('')}${katex}
+<script src="${LIB}/viewer.js"></script><script src="${LIB}/bridge.js"></script></body></html>`;
+}
+
+function register({ tasks, artifacts }) {
+  protocol.handle(SCHEME, async (req) => {
+    let u;
+    try { u = new URL(req.url); } catch { return notFound(); }
+    let pathname;
+    try { pathname = decodeURIComponent(u.pathname).replace(/^\/+/, ''); } catch { return notFound(); }
+
+    if (u.hostname === 'lib') {
+      let file = LIBS[pathname];
+      if (!file && pathname.startsWith('katex/')) {
+        file = path.join(KATEX_DIR, pathname.slice(6));
+        if (!file.startsWith(KATEX_DIR + path.sep)) file = null;
+      }
+      if (!file || !fs.existsSync(file)) return notFound();
+      // Shared, read-only renderer files: any preview may load them (fonts need CORS).
+      return reply(fs.readFileSync(file), typeOf(file), { 'cache-control': 'max-age=3600', 'access-control-allow-origin': '*' });
+    }
+
+    const id = u.hostname;
+    const task = /^[0-9a-f-]{36}$/.test(id) ? tasks.get(id) : null;
+    if (!task) return notFound('This conversation no longer exists.');
+
+    const view = pathname.startsWith('__view/');
+    const rel = view ? pathname.slice(7) : pathname;
+    const v = u.searchParams.get('v');
+    let file = null;
+    if (rel.startsWith('__inline/')) file = artifacts.inlinePath(id, rel.slice(9));
+    else if (v) file = artifacts.versionPath(id, rel, v) || resolveInside(task.cwd, rel);
+    else file = resolveInside(task.cwd, rel);
+    if (!file) return notFound(`${rel} is not in this conversation's folder.`);
+    let st;
+    try { st = fs.statSync(file); } catch { return notFound(); }
+    if (st.isDirectory()) return notFound(`${rel} is a folder.`);
+
+    const kind = view && u.searchParams.get('as') === 'code' ? 'code' : (kindOf(rel) || 'text');
+    if (view) return reply(viewerPage(id, rel, kind, file, v), 'text/html; charset=utf-8');
+    if (kind === 'html') return reply(withBridge(fs.readFileSync(file, 'utf8')), 'text/html; charset=utf-8');
+    return reply(fs.createReadStream(file), typeOf(file), { 'content-length': String(st.size) });
+  });
+}
+
+// The URL that shows `rel` best: HTML and PDF directly, everything else in a viewer page.
+function previewUrl(id, rel, kind, v) {
+  const p = rel.split('/').map(encodeURIComponent).join('/');
+  const q = v ? `?v=${v}` : '';
+  return ['html', 'pdf'].includes(kind) ? `${SCHEME}://${id}/${p}${q}` : `${SCHEME}://${id}/__view/${p}${q}`;
+}
+
+// Keep preview frames inside the preview: web links open in the browser instead.
+function guardFrames(wc, openExternal) {
+  wc.on('will-frame-navigate', (e) => {
+    if (e.isMainFrame) return;
+    const url = e.url || '';
+    if (/^(agora-preview:|about:|chrome-extension:|blob:|data:)/.test(url)) return;
+    e.preventDefault();
+    if (/^https?:\/\//i.test(url)) openExternal(url);
+  });
+}
+
+async function exportPdf(win, { tasks, artifacts }, id, rel, v) {
+  const task = tasks.get(id);
+  if (!task) throw new Error('This conversation no longer exists.');
+  const kind = kindOf(rel) || 'text';
+  const base = rel.split('/').pop().replace(/\.[^.]+$/, '') || 'preview';
+  const r = await dialog.showSaveDialog(win, { defaultPath: path.join(task.cwd, `${base}.pdf`), filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+  if (r.canceled || !r.filePath) return null;
+  if (kind === 'pdf') {
+    const src = rel.startsWith('__inline/') ? null : (v ? artifacts.versionPath(id, rel, v) : resolveInside(task.cwd, rel));
+    if (!src) throw new Error('File not found.');
+    fs.copyFileSync(src, r.filePath);
+    return r.filePath;
+  }
+  const w = new BrowserWindow({ show: false, width: 1100, height: 1400, webPreferences: { sandbox: true, contextIsolation: true } });
+  try {
+    await w.loadURL(previewUrl(id, rel, kind, v));
+    await new Promise((res) => setTimeout(res, 1500)); // let scripts, math and diagrams finish
+    const data = await w.webContents.printToPDF({ printBackground: true, pageSize: 'A4', margins: { marginType: 'default' } });
+    fs.writeFileSync(r.filePath, data);
+  } finally {
+    w.destroy();
+  }
+  return r.filePath;
+}
+
+module.exports = { SCHEME, CSP, registerScheme, register, previewUrl, guardFrames, exportPdf };
