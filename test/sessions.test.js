@@ -40,6 +40,49 @@ test('one session carries a whole conversation, and messages sent while busy wai
   assert.strictEqual(tm.get(t.id).costUsd.toFixed(2), '0.03');
 });
 
+test('steering can follow immediately, promote a queued file exactly once, and keep later messages queued', async () => {
+  const tm = manager();
+  const t = tm.create({ prompt: 'slow first' });
+  await tm.steer(t.id, { turn: 1, text: 'only read' });
+  const s = fake.created.at(-1);
+  tm.send(t.id, 'include this file', [{ name: 'data.txt', data: Buffer.from('data').toString('base64') }]);
+  tm.send(t.id, 'afterwards');
+  const [pending] = t.pending;
+  await tm.steer(t.id, { turn: 1, pendingId: pending.id });
+  assert.deepStrictEqual(s.sent, ['slow first']);
+  assert.equal(s.steered[0], 'only read');
+  assert.ok(s.steered[1].includes(pending.files[0]));
+  assert.equal(t.turns, 1);
+  assert.deepStrictEqual(t.pending.map((p) => p.text), ['afterwards']);
+  assert.equal(tm.events(t.id).filter((e) => e.steered).length, 2);
+  await assert.rejects(tm.steer(t.id, { turn: 1, pendingId: pending.id }), /left the queue/);
+  await until(() => t.status === 'done' && t.turns === 2);
+  assert.deepStrictEqual(s.sent, ['slow first', 'afterwards']);
+  await assert.rejects(tm.steer(t.id, { turn: 1, text: 'late' }), /matching turn/);
+});
+
+test('failed steer leaves a message queued and turn completion cannot race its promotion', async () => {
+  const tm = manager();
+  const t = tm.create({ prompt: 'slow first' });
+  await until(() => t.sessionId);
+  tm.send(t.id, 'queued');
+  const s = fake.created.at(-1);
+  const pendingId = t.pending[0].id;
+  s.steer = async () => { throw new Error('rejected'); };
+  await assert.rejects(tm.steer(t.id, { turn: 1, pendingId }), /rejected/);
+  assert.equal(t.pending[0].id, pendingId);
+  s.steer = async () => {
+    s.turn.stopped = true;
+    await sleep(5);
+    s.emit('turnEnd', { isError: false });
+    await sleep(80);
+  };
+  await tm.steer(t.id, { turn: 1, pendingId });
+  assert.equal(t.status, 'done');
+  assert.equal(t.turns, 1);
+  assert.equal(t.pending.length, 0);
+});
+
 test('approvals pause the conversation until answered', async () => {
   const tm = manager();
   const attention = [];
@@ -50,6 +93,7 @@ test('approvals pause the conversation until answered', async () => {
   assert.strictEqual(req.tool, 'Bash');
   assert.deepStrictEqual(tm.get(t.id).openRequests, [req.id]);
   assert.strictEqual(tm.waitingCount(), 1);
+  await assert.rejects(tm.steer(t.id, { turn: t.turns, text: 'do it' }), /matching turn/);
   tm.respond(t.id, req.id, { decision: 'allow' });
   assert.strictEqual(tm.get(t.id).status, 'running');
   await until(() => tm.get(t.id).status === 'done');
@@ -158,6 +202,44 @@ class FakeRpc extends EventEmitter {
   replyError(id, msg) { this.replies.push([id, { error: msg }]); }
   close() {}
 }
+
+test('a recent Fast-only catalog is refreshed immediately and still works offline', async () => {
+  const { ModelCatalog } = require('../src/main/models');
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-models-'));
+  const old = { id: 'sol', fast: { tier: 'priority', label: 'Fast' } };
+  fs.writeFileSync(path.join(dataDir, 'model-catalog.json'), JSON.stringify({ codex: { at: Date.now(), models: [old] } }));
+  const catalog = new ModelCatalog({ dataDir });
+  catalog.fetchCodex = async () => { throw new Error('offline'); };
+  const offline = await catalog.list('codex');
+  assert.equal(offline.error, 'offline');
+  assert.deepStrictEqual(offline.models[0].speeds, [old.fast]);
+  catalog.fetchCodex = async () => [{ id: 'sol', speeds: [old.fast, { tier: 'ultrafast' }] }];
+  const fresh = await catalog.list('codex');
+  assert.equal(fresh.models[0].speeds[1].tier, 'ultrafast');
+});
+
+test('Codex preserves all model speed tiers, steers the same turn and resets speed', async () => {
+  const { mapCodex: catalog, mapClaude } = require('../src/main/models');
+  const [model] = catalog([{ model: 'test', serviceTiers: [{ id: 'default' }, { id: 'priority', name: 'Fast' }, { id: 'ultrafast', name: 'Ultrafast' }] }]);
+  assert.deepStrictEqual(model.speeds.map((s) => s.tier), ['priority', 'ultrafast']);
+  assert.deepStrictEqual(mapClaude([{ value: 'opus', supportsFastMode: true }])[0].speeds.map((s) => s.tier), ['fast']);
+  const rpc = new FakeRpc();
+  const task = { agent: 'codex', cwd: '/w', autonomy: 'ask', addDirs: [], fast: true, fastTier: 'ultrafast' };
+  const s = new CodexSession(task, { bin: 'codex', env: {}, rpcFactory: () => rpc });
+  await s.start();
+  await s.send('plan');
+  assert.equal(rpc.calls.at(-1)[1].serviceTier, 'ultrafast');
+  await s.steer('limit it');
+  assert.deepStrictEqual(rpc.calls.at(-1), ['turn/steer', {
+    threadId: 'thr-1', expectedTurnId: 'turn-1', input: [{ type: 'text', text: 'limit it', text_elements: [] }],
+  }]);
+  rpc.emit('notification', 'turn/completed', { threadId: 'thr-1', turn: { id: 'turn-1', status: 'completed' } });
+  await assert.rejects(s.steer('late'), /no longer/);
+  await s.configure({ ...task, fast: false, fastTier: '' });
+  await s.send('regular');
+  assert.equal(rpc.calls.at(-1)[1].serviceTier, 'default');
+  s.close();
+});
 
 test('codex: thread, turn, items and approvals over app-server', async () => {
   const rpc = new FakeRpc();

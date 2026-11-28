@@ -1,5 +1,5 @@
 // Model picker: provider column, searchable model list, and a footer with the reasoning-effort
-// slider plus Ultracode and Fast. The catalogs come from the CLIs (main/models.js).
+// slider, Claude workflows and generation speed. The catalogs come from the CLIs (main/models.js).
 import { esc } from './md.js';
 import { agentIcon } from './icons.js';
 
@@ -28,7 +28,25 @@ export function fastProblem(t) {
   return null;
 }
 
-export function createModelPicker({ api, toast }) {
+// Previously a saved Fast toggle could have no tier ID.
+function speedId(v) {
+  if (!v.fast) return '';
+  return v.fastTier || (v.agent === 'codex' ? 'priority' : 'fast');
+}
+
+function speedOptions(model, v, plan) {
+  const choices = [{ tier: '', label: 'Standard', note: '' }, ...(model?.speeds || [])];
+  // Included Pro allowance, not token throughput or purchased credits.
+  const proRates = plan === 'pro' && /^gpt-6\.2-(sol|astra)$/.test(model?.id)
+    ? { '': 1, priority: 2, ultrafast: 6 } : {};
+  return choices.map(({ tier, label }) => {
+    const rate = proRates[tier];
+    const suffix = rate ? ` · ${rate}× plan usage` : '';
+    return `<option value="${esc(tier)}" ${tier === speedId(v) ? 'selected' : ''}>${esc(label + suffix)}</option>`;
+  }).join('');
+}
+
+export function createModelPicker({ api, rememberedModel, getPlan }) {
   const catalogs = {};       // agent -> { models, at, error? }
   const loading = {};
 
@@ -40,7 +58,7 @@ export function createModelPicker({ api, toast }) {
   }
 
   const models = (agent) => catalogs[agent]?.models || [];
-  const find = (agent, id) => models(agent).find((m) => m.id === (id || '')) || null;
+  const find = (agent, id) => models(agent).find((m) => id ? m.id === id : m.isDefault) || null;
 
   // The button in the message box: "✳ Opus 5.5 · High ⚡".
   function buttonHtml(v) {
@@ -48,9 +66,10 @@ export function createModelPicker({ api, toast }) {
     const name = m ? m.short || m.name : v.model || 'Default';
     const effort = v.effort ? effortLabel(v.effort) : m?.defaultEffort ? effortLabel(m.defaultEffort) : '';
     const warn = fastProblem(v);
+    const speed = m?.speeds.find((s) => s.tier === speedId(v))?.label || speedId(v);
     return `${agentIcon(v.agent)}<span class="mb-name">${esc(name)}</span>${effort ? `<span class="mb-effort">${esc(effort)}</span>` : ''}`
       + `${v.ultracode ? '<span class="mb-flag" title="Ultracode on">✦</span>' : ''}`
-      + `${v.fast ? `<span class="mb-flag fast ${warn ? 'warn' : ''}" title="${esc(warn || 'Fast on')}">⚡</span>` : ''}<span class="mb-caret">⌄</span>`;
+      + `${v.fast ? `<span class="mb-flag fast ${warn ? 'warn' : ''}" title="${esc(warn || speed)}">⚡ ${esc(speed)}</span>` : ''}<span class="mb-caret">⌄</span>`;
   }
 
   let pop = null;
@@ -64,7 +83,7 @@ export function createModelPicker({ api, toast }) {
     let v = { ...value };
     let provider = v.agent;
     let query = '';
-    pop = document.createElement('div');
+    const panel = pop = document.createElement('div');
     pop.id = 'model-pop';
     pop.innerHTML = `
       <div class="mp-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -73,7 +92,10 @@ export function createModelPicker({ api, toast }) {
       <div class="mp-foot"></div>`;
     document.body.appendChild(pop);
     const place = () => {
-      const r = anchor.getBoundingClientRect();
+      const current = anchor.isConnected ? anchor : document.querySelector('#composer [data-model]');
+      if (!current) return close();
+      const r = current.getBoundingClientRect();
+      pop.style.maxHeight = `${Math.max(140, r.top - 16)}px`;
       pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8))}px`;
       pop.style.bottom = `${window.innerHeight - r.top + 8}px`;
     };
@@ -85,8 +107,8 @@ export function createModelPicker({ api, toast }) {
       // Keep the settings valid for the chosen model.
       if (m && v.effort && m.efforts.length && !m.efforts.includes(v.effort)) v.effort = '';
       if (m && !m.efforts.length) v.effort = '';
-      if (m && !m.fast) v.fast = false;
-      if (v.fast && m?.fast) v.fastTier = m.fast.tier;
+      if (v.fast && !m?.speeds.some((s) => s.tier === speedId(v))) v.fast = false;
+      v.fastTier = speedId(v);
       if (m && !m.ultracode) v.ultracode = false;
       render();
       const ok = await onChange({ ...v });
@@ -94,7 +116,7 @@ export function createModelPicker({ api, toast }) {
     };
 
     function render() {
-      if (!pop) return;
+      if (pop !== panel) return;
       const q = query.trim().toLowerCase();
       pop.querySelector('.mp-providers').innerHTML = PROVIDERS.map(([a, label]) => `
         <button data-provider="${a}" class="${provider === a && !q ? 'active' : ''}" title="${locked && a !== v.agent ? `Start a new session to use ${label}` : label}" ${locked && a !== v.agent ? 'disabled' : ''}>${agentIcon(a)}</button>`).join('');
@@ -106,7 +128,7 @@ export function createModelPicker({ api, toast }) {
         const main = list.filter((m) => !m.more);
         const more = list.filter((m) => m.more);
         const row = (m) => {
-          const sel = a === v.agent && (m.id || '') === (v.model || '');
+          const sel = a === v.agent && m === find(v.agent, v.model);
           return `<button class="mp-row ${sel ? 'sel' : ''}" data-agent="${a}" data-id="${esc(m.id)}" title="${esc(m.description || '')}" role="option" aria-selected="${sel}">
             ${q ? agentIcon(a) : ''}<span class="mp-name">${esc(m.name)}</span>${!m.id && m.short && m.short !== m.name ? `<span class="mp-tag">${esc(m.short)}</span>` : ''}${m.isDefault && m.id ? '<span class="mp-tag">default</span>' : ''}
             <span class="mp-desc">${esc(m.description || '')}</span>${sel ? '<span class="mp-check">✓</span>' : ''}</button>`;
@@ -122,15 +144,24 @@ export function createModelPicker({ api, toast }) {
       const shown = v.effort || m?.defaultEffort || '';
       const idx = levels.indexOf(shown);
       const foot = pop.querySelector('.mp-foot');
-      const fastWarn = fastProblem(v);
+      const selectedSpeed = m?.speeds.find((s) => s.tier === speedId(v));
+      const fastWarn = fastProblem(v) || (v.fast && m && !selectedSpeed ? 'Saved speed unavailable. Choose Standard to reset.' : '');
       foot.innerHTML = `
+        <div class="mp-controls">
         <button class="mp-effort-label" data-effort-reset title="${v.effort ? 'Use the model’s default effort' : 'The model’s default effort'}">${esc(v.effort ? effortLabel(v.effort) : `Default${m?.defaultEffort ? ` (${effortLabel(m.defaultEffort)})` : ''}`)}</button>
         ${levels.length ? `<div class="mp-slider ${v.effort ? '' : 'default'}" style="--n:${levels.length}">
           <i class="mp-fill" style="width:${idx < 0 ? 0 : (idx / Math.max(1, levels.length - 1)) * 100}%"></i>
           ${levels.map((l, i) => `<button data-level="${l}" style="left:${(i / Math.max(1, levels.length - 1)) * 100}%" class="${i <= idx ? 'on' : ''} ${i === idx ? 'knob' : ''}" title="${esc(effortLabel(l))}${m.effortNotes?.[l] ? ' · ' + esc(m.effortNotes[l]) : ''}"></button>`).join('')}
         </div>` : '<span class="mp-note inline">This model has no effort setting.</span>'}
         ${v.agent === 'claude' ? `<button class="mp-toggle ${v.ultracode ? 'on' : ''}" data-ultracode ${m && !m.ultracode ? 'disabled' : ''} title="Claude plans and runs multi-step workflows on its own, with sub-agents. Can use much more of your plan.">Ultracode</button>` : ''}
-        <button class="mp-toggle ${v.fast ? 'on' : ''} ${fastWarn ? 'warn' : ''}" data-fast ${m && !m.fast ? 'disabled' : ''} title="${esc(m?.fast ? `${m.fast.note}${fastWarn ? `\n\n${fastWarn}` : ''}` : 'This model has no faster option.')}">⚡ ${esc(m?.fast?.label || 'Fast')}</button>`;
+        </div>
+        <label class="mp-speed">Speed
+          <select data-speed ${!m?.speeds.length && !v.fast ? 'disabled' : ''}>
+            ${v.fast && !selectedSpeed ? '<option selected disabled>Unavailable</option>' : ''}
+            ${speedOptions(m, v, getPlan(v.agent))}
+          </select>
+        </label>
+        ${fastWarn || selectedSpeed?.note ? `<div class="mp-speed-note ${fastWarn ? 'warn' : ''}">${esc(fastWarn || selectedSpeed.note)}</div>` : ''}`;
       place();
     }
 
@@ -147,19 +178,24 @@ export function createModelPicker({ api, toast }) {
         if (agent !== v.agent) {
           // New conversation switching provider: take that provider's remembered settings.
           provider = agent;
-          await apply({ agent, model: b.dataset.id, effort: '', fast: false, ultracode: false });
+          await apply({ agent, ...rememberedModel(agent), model: b.dataset.id, fastState: null });
         } else await apply({ model: b.dataset.id });
       } else if (b.dataset.level) await apply({ effort: b.dataset.level });
       else if (b.hasAttribute('data-effort-reset')) { if (v.effort) await apply({ effort: '' }); }
       else if (b.hasAttribute('data-ultracode')) await apply({ ultracode: !v.ultracode });
-      else if (b.hasAttribute('data-fast')) {
-        const m = find(v.agent, v.model);
-        if (!v.fast && !localStorage.getItem('agora.fastAck') && m?.fast) {
-          if (!confirm(`${m.fast.label}: ${m.fast.note}\n\nTurn it on?`)) return;
-          localStorage.setItem('agora.fastAck', '1');
-        }
-        await apply({ fast: !v.fast });
+    });
+    pop.addEventListener('change', async (e) => {
+      if (!e.target.matches('[data-speed]')) return;
+      const tier = e.target.value;
+      const choice = find(v.agent, v.model)?.speeds.find((s) => s.tier === tier);
+      const ack = `agora.speedAck.${v.agent}.${tier}`;
+      if (choice && !localStorage.getItem(ack)) {
+        const label = e.target.selectedOptions[0].textContent;
+        const cost = v.agent === 'codex' ? 'Uses more of your plan or credits.' : choice.note;
+        if (!confirm(`${label}\n${cost}\n\nTurn it on?`)) { render(); return; }
+        localStorage.setItem(ack, '1');
       }
+      await apply({ fast: !!tier, fastTier: tier, fastState: null });
     });
     input.oninput = () => { query = input.value; render(); };
     input.onkeydown = (e) => {
@@ -173,5 +209,5 @@ export function createModelPicker({ api, toast }) {
     render();
   }
 
-  return { load, buttonHtml, open, close, find, models: (a) => models(a), toast };
+  return { load, buttonHtml, open, close, find, models };
 }

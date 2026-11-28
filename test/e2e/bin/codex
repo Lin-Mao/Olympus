@@ -26,6 +26,7 @@ const rateLimits = { primary: { usedPercent: 23, windowDurationMins: 300, resets
 
 async function runTurn(turnId, text) {
   notify('turn/started', { threadId, turn: { id: turnId, status: 'inProgress' } });
+  if (text === 'hold for steer') return; // wait for turn/interrupt
   if (text.startsWith('<conversation>')) {   // Agora's session card request
     notify('item/completed', { threadId, turnId, item: { type: 'agentMessage', id: 'm' + turnId, text: JSON.stringify({ goal: '分析这篇论文', progress: '已读完', next: '' }) } });
     notify('turn/completed', { threadId, turn: { id: turnId, status: 'completed' } });
@@ -78,11 +79,15 @@ rl.on('line', (line) => {
       runTurn(turnId, (params.input || []).map((i) => i.text || '').join(' '));
       break;
     }
+    case 'turn/steer':
+      if (params.expectedTurnId !== 'turn-' + turnN || params.threadId !== threadId) send({ id, error: { code: -32602, message: 'wrong turn' } });
+      else send({ id, result: { turnId: params.expectedTurnId } });
+      break;
     case 'turn/interrupt': send({ id, result: {} }); notify('turn/completed', { threadId, turn: { id: params.turnId, status: 'interrupted' } }); break;
     case 'account/rateLimits/read': send({ id, result: { rateLimits } }); break;
     case 'model/list': send({ id, result: { nextCursor: null, data: [
       { id: 'gpt-fake', model: 'gpt-fake', displayName: 'GPT-Fake', description: 'Test model', isDefault: true, hidden: false, defaultReasoningEffort: 'medium',
-        supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'ultra'].map((e) => ({ reasoningEffort: e, description: e })), serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed, increased usage' }] },
+        supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'ultra'].map((e) => ({ reasoningEffort: e, description: e })), serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed, increased usage' }, { id: 'ultrafast', name: 'Ultrafast', description: 'Faster generation, increased usage' }] },
       { id: 'gpt-fake-mini', model: 'gpt-fake-mini', displayName: 'GPT-Fake-Mini', description: 'Small test model', isDefault: false, hidden: false, defaultReasoningEffort: 'low',
         supportedReasoningEfforts: ['low', 'medium'].map((e) => ({ reasoningEffort: e, description: e })), serviceTiers: [] },
     ] } }); break;

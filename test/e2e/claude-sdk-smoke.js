@@ -55,6 +55,14 @@ const { ClaudeSession } = require('../../src/main/sessions/claude-session');
   assert.ok(report.texts.some((t) => t.includes('LaTeX')), 'answer reached the model');
   assert.ok(report.texts.some((t) => t.includes('Echo: Thanks')), 'third turn in the same session');
   assert.strictEqual(turns.length, 3);
+  // Deliver a steer while the last model request is already in flight.
+  const beforeSteer = api.log.length;
+  const finished = turnEnd();
+  s.send('Reply slowly');
+  while (!api.log.slice(beforeSteer).some((r) => r.stream)) await new Promise((r) => setTimeout(r, 20));
+  s.steer('include the new requirement');
+  await finished;
+  assert.match(events.filter((e) => e.kind === 'text').at(-1).text, /include the new requirement/, 'Claude answered the steer before Agora released the queue');
   s.close();
 
   // Idle close, then resume the same conversation in a new process.

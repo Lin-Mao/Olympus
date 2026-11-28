@@ -8,6 +8,8 @@ const assert = require('node:assert/strict');
 const os = require('os');
 const path = require('path');
 
+// Run in the background: never take keyboard focus or post notifications while you work.
+process.env.AGORA_BACKGROUND = '1';
 const outDir = path.resolve(process.argv.find((a) => a.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'agora-e2e'));
 fs.mkdirSync(outDir, { recursive: true });
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-e2e-'));
@@ -17,7 +19,7 @@ const projCwd = path.join(tmp, 'MoE Project');
 fs.mkdirSync(projCwd, { recursive: true });
 fs.mkdirSync(userData, { recursive: true });
 fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
-  claudePath: path.join(bin, 'claude'), codexPath: path.join(bin, 'codex'), taskRoot: path.join(tmp, 'Agora'),
+  claudePath: path.join(bin, 'claude'), codexPath: path.join(bin, 'codex'), taskRoot: path.join(tmp, 'Agora'), notifications: false,
 }));
 
 // Seed session history.
@@ -125,6 +127,43 @@ async function drive(win) {
   await shot('c-chat-codex');
   await waitFor(`document.querySelector('#chat-card dd')?.textContent === '分析这篇论文'`);
   report.chatCodex = await js(`[...document.querySelectorAll('#chat-timeline .ev.text')].map(e => e.textContent.trim())`);
+
+  // Speed choices follow the model. Changing an existing session rebuilds the composer.
+  await js(`document.querySelector('#composer [data-model]').click()`);
+  await waitFor("document.querySelector('[data-speed] option[value=ultrafast]')");
+  await js(`(() => {
+    localStorage.setItem('agora.speedAck.codex.ultrafast', '1');
+    const speed = document.querySelector('[data-speed]');
+    speed.value = 'ultrafast';
+    speed.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await waitFor("document.querySelector('#composer [data-model]').textContent.includes('Ultrafast')");
+  await shot('c-speed');
+  await js("document.querySelector('[data-id=gpt-fake-mini]').click()");
+  await waitFor("document.querySelector('[data-speed]').disabled && !document.querySelector('#composer .mb-flag.fast')");
+  await js("document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))");
+  await type('#composer [data-input]', 'hold for steer');
+  await waitFor("document.querySelector('#composer [data-steer]:not([hidden]) kbd')");
+  const key = (key, modifiers = {}, draft = '') => js(`(() => {
+    const input = document.querySelector('#composer [data-input]');
+    input.value = ${JSON.stringify(draft)};
+    input.dispatchEvent(new Event('input'));
+    return input.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true, ...${JSON.stringify(modifiers)} }));
+  })()`);
+  assert.ok(await key('Enter', { shiftKey: true }, 'new line'));
+  assert.ok(await key('Enter', { isComposing: true }, '输入'));
+  await type('#composer [data-input]', 'promote me');
+  await waitFor("document.querySelector('#composer .pending-item') && !document.querySelector('#composer [data-input]').disabled");
+  await shot('c-queued-steer');
+  const mod = process.platform === 'darwin' ? { metaKey: true } : { ctrlKey: true };
+  await key('Enter', mod);
+  await waitFor("!document.querySelector('#composer .pending-item') && !document.querySelector('#composer [data-input]').disabled");
+  await key('Enter', mod, 'also check the figures');
+  await waitFor("document.querySelectorAll('#chat-timeline .ev.user[title]').length === 2");
+  await key('Escape');
+  await waitFor(IDLE);
+  assert.equal(await js(`window.agora.tasks.list().then(rows => rows.find(t => t.id === '${paper.id}').turns)`), 3);
+  report.steer = 'passed';
 
   // Files and progress live in the side pane's Files tab.
   const sideFiles = async () => {

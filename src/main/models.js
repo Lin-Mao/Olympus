@@ -15,10 +15,10 @@ const effortLabel = (e) => EFFORT_LABELS[e] || (e ? e[0].toUpperCase() + e.slice
 // Used until the CLI answers (or when it cannot be reached).
 const FALLBACK = {
   claude: [
-    { id: '', name: 'Default', description: 'Claude Code’s default model', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], fast: null, isDefault: true },
+    { id: '', name: 'Default', description: 'Claude Code’s default model', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], speeds: [], isDefault: true },
   ],
   codex: [
-    { id: '', name: 'Default', description: 'Codex’s default model', efforts: ['low', 'medium', 'high', 'xhigh'], fast: null, isDefault: true },
+    { id: '', name: 'Default', description: 'Codex’s default model', efforts: ['low', 'medium', 'high', 'xhigh'], speeds: [], isDefault: true },
   ],
 };
 
@@ -48,7 +48,7 @@ function mapClaude(list) {
       resolved: m.resolvedModel || '',
       efforts: m.supportsEffort ? (m.supportedEffortLevels || []) : [],
       defaultEffort: null,
-      fast: m.supportsFastMode ? { tier: 'fast', label: 'Fast', note: 'Faster output on the same model. Draws from extra usage credits at a higher rate, even when your plan has usage left.' } : null,
+      speeds: m.supportsFastMode ? [{ tier: 'fast', label: 'Fast', note: 'Uses extra usage credits even when your plan has usage left.' }] : [],
       ultracode: !!m.supportsEffort,
       more: !!m.overflow,
       isDefault,
@@ -59,7 +59,13 @@ function mapClaude(list) {
 
 function mapCodex(list) {
   return (list || []).filter((m) => !m.hidden).map((m) => {
-    const tier = (m.serviceTiers || []).find((t) => t.id === 'priority') || (m.serviceTiers || [])[0];
+    const speeds = (m.serviceTiers || [])
+      .filter((t) => t.id && t.id !== 'default' && t.id !== 'standard')
+      .map((t) => ({
+        tier: t.id,
+        label: t.name || (t.id === 'priority' ? 'Fast' : t.id),
+        note: t.description || '',
+      }));
     return {
       id: m.model || m.id,
       name: m.displayName || m.model,
@@ -68,7 +74,7 @@ function mapCodex(list) {
       efforts: (m.supportedReasoningEfforts || []).map((e) => e.reasoningEffort),
       effortNotes: Object.fromEntries((m.supportedReasoningEfforts || []).map((e) => [e.reasoningEffort, e.description || ''])),
       defaultEffort: m.defaultReasoningEffort || null,
-      fast: tier ? { tier: tier.id, label: tier.name || 'Fast', note: tier.description || '' } : null,
+      speeds,
       ultracode: false,
       more: false,
       isDefault: !!m.isDefault,
@@ -87,6 +93,14 @@ class ModelCatalog {
     this.cache = {};
     this.inflight = {};
     try { if (this.file) this.cache = JSON.parse(fs.readFileSync(this.file, 'utf8')) || {}; } catch { /* first run */ }
+    // Older catalogs retained only the first speed. Refresh on first use, keeping an offline fallback.
+    for (const catalog of Object.values(this.cache)) {
+      for (const model of catalog.models || []) {
+        if (model.speeds) continue;
+        model.speeds = model.fast ? [model.fast] : [];
+        catalog.at = 0;
+      }
+    }
   }
 
   save() {

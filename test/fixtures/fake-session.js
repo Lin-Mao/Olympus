@@ -28,6 +28,7 @@ class FakeSession extends EventEmitter {
     this.resumed = !!this.task.sessionId;
     setImmediate(() => this.emit('session', this.sid));
   }
+  steer(text) { (this.steered ||= []).push(text); }
   async send(text) {
     this.sent.push(text);
     this.turn = { text, stopped: false };

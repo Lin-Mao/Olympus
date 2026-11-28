@@ -30,8 +30,14 @@ nativeTheme.on('updated', () => {
   if (win && !win.isDestroyed()) win.setBackgroundColor(windowBg());
 });
 
+// AGORA_BACKGROUND=1 (the end-to-end tests): show the window without activating Agora, so a test
+// run never takes the keyboard from whatever you are working in. No Dock icon either.
+const background = process.env.AGORA_BACKGROUND === '1';
+if (background && process.platform === 'darwin' && app.dock) app.dock.hide();
+
 function createWindow() {
   win = new BrowserWindow({
+    show: !background,
     width: 1400, height: 900, minWidth: 900, minHeight: 560,
     title: 'Agora',
     backgroundColor: windowBg(),
@@ -44,6 +50,7 @@ function createWindow() {
       plugins: true, // Chromium's PDF viewer, for PDF previews
     },
   });
+  if (background) win.once('ready-to-show', () => win.showInactive());
   preview.guardFrames(win.webContents, (url) => shell.openExternal(url));
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   // Links in agent output open in the default browser, never inside the app.
@@ -122,6 +129,7 @@ app.whenReady().then(async () => {
   handle('tasks:events', (id) => tasks.events(id));
   handle('tasks:create', (opts) => tasks.start(opts));
   handle('tasks:send', (id, text, attachments) => tasks.send(id, text, attachments));
+  handle('tasks:steer', (id, message) => tasks.steer(id, message));
 
   // Preview pane
   handle('preview:versions', (id, rel) => tasks.artifactVersions(id, rel));
