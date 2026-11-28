@@ -58,7 +58,7 @@ class ClaudeSession extends EventEmitter {
       cwd: this.task.cwd,
       env: { ...this.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'agora' },
       permissionMode: o.permissionMode,
-      allowDangerouslySkipPermissions: true, // lets the level be switched to Full later in the same chat
+      allowDangerouslySkipPermissions: this.task.autonomy !== 'read',
       // A recorded prompt otherwise ignores updated project instructions on resume.
       systemPrompt: { type: 'preset', preset: 'claude_code', append: o.append, snapshot: false },
       canUseTool: (name, input, opts) => this.canUseTool(name, input, opts),
@@ -66,8 +66,7 @@ class ClaudeSession extends EventEmitter {
     };
     if (this.task.sessionId) options.resume = this.task.sessionId;
     if (this.task.model) options.model = this.task.model;
-    if (o.allowedTools.length) options.allowedTools = o.allowedTools;
-    if (o.disallowedTools.length) options.disallowedTools = o.disallowedTools;
+    if (o.tools) options.tools = o.tools;
     if (o.additionalDirectories.length) options.additionalDirectories = o.additionalDirectories;
     if (this.executable) options.pathToClaudeCodeExecutable = this.executable;
     this.query = query({ prompt: this.input, options });
@@ -105,7 +104,11 @@ class ClaudeSession extends EventEmitter {
   }
 
   canUseTool(toolName, input, opts = {}) {
-    if (toolName !== 'AskUserQuestion' && (this.alwaysAllow.has(toolName) || (claudeOptions(this.task).autoAllow || []).includes(toolName))) {
+    const { tools } = claudeOptions(this.task);
+    if (tools && !tools.includes(toolName)) {
+      return Promise.resolve({ behavior: 'deny', message: 'This session has read-only permission.' });
+    }
+    if (toolName !== 'AskUserQuestion' && (this.alwaysAllow.has(toolName) || (tools && ['WebSearch', 'WebFetch'].includes(toolName)))) {
       return Promise.resolve({ behavior: 'allow', updatedInput: input });
     }
     const id = crypto.randomUUID();
@@ -177,8 +180,8 @@ class ClaudeSession extends EventEmitter {
   }
 
   async setAutonomy(task) {
+    if (this.query && !this.closed) await this.query.setPermissionMode(claudePermissionMode(task));
     this.task = task;
-    if (this.query && !this.closed) { try { await this.query.setPermissionMode(claudePermissionMode(task)); } catch { /* applies next start */ } }
   }
 
   close() {

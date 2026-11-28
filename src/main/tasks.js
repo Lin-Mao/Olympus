@@ -1,7 +1,5 @@
-// Conversations with Claude Code or Codex. Each one has its own folder and can switch between
-// two modes at any point:
-//   task (Cowork) - works in the folder and produces files, with the chosen permission level
-//   chat          - read-only conversation with web search; visuals come back as code blocks
+// Sessions with Claude Code or Codex. Each has permissions and a working folder.
+// With no folder selected, Agora supplies one for attachments and generated files.
 // Files the agent makes are versioned (artifacts.js) and announced as `artifact` events, so the
 // preview pane can open and refresh them.
 // Each conversation keeps one long-lived agent session while it is in use, so you can talk to it
@@ -29,6 +27,18 @@ function removeIfEmpty(dir) {
 }
 
 const BUSY = new Set(['queued', 'running', 'waiting', 'stopping']);
+
+const ACTIVE = new Set(['running', 'waiting', 'stopping']);
+
+function sessionFolders(cwd, dirs = []) {
+  const folders = [...new Set(dirs.filter((d) => d && d !== cwd))];
+  for (const dir of folders) {
+    if (!path.isAbsolute(dir) || !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error('Choose an existing folder using its full path.');
+    }
+  }
+  return folders;
+}
 
 function slugify(s) {
   return (s || 'task').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'task';
@@ -61,7 +71,10 @@ class TaskManager extends EventEmitter {
         t.live = false;
         t.pinned = !!t.pinned;
         if (!this.projects.items.some((p) => p.id === t.projectId)) t.projectId = null;
-        if (t.autonomy === 'chat') t.autonomy = 'ask';
+        // A legacy Chat may have a dormant write permission saved for a mode switch.
+        t.autonomy = t.mode === 'chat' || t.autonomy === 'chat' ? 'read' : normalizeLevel(t.autonomy);
+        delete t.mode;
+        t.addDirs ||= [];
         t.seq = this.events(t.id).reduce((m, e) => Math.max(m, e.seq || 0), 0);
         if (t.ownFolder) removeIfEmpty(t.cwd);
         this.tasks.set(t.id, t);
@@ -104,9 +117,16 @@ class TaskManager extends EventEmitter {
     const t = this.must(id);
     const title = patch.title === undefined ? t.title : patch.title.trim();
     if (!title || title.length > 200) throw new Error('Enter a session title of up to 200 characters.');
+    if (patch.addDirs !== undefined && BUSY.has(t.status)) throw new Error('Wait for the current turn to finish before changing folders.');
+    const dirs = patch.addDirs === undefined ? null : sessionFolders(t.cwd, patch.addDirs);
     if (patch.projectId !== undefined && patch.projectId !== t.projectId) {
       if (BUSY.has(t.status)) throw new Error('Wait for the current turn to finish before moving the session.');
       t.projectId = this.projects.get(patch.projectId)?.id || null;
+    }
+    if (dirs) {
+      t.addDirs = dirs;
+      // Both providers set additional folders when the process starts.
+      this.closeSession(id, { keepFolder: true });
     }
     t.title = title;
     if (patch.pinned !== undefined) t.pinned = !!patch.pinned;
@@ -128,7 +148,8 @@ class TaskManager extends EventEmitter {
 
   async start(opts) {
     if (!opts.worktree) return this.create(opts);
-    if (opts.mode === 'chat' || opts.sessionId || (!opts.prompt?.trim() && !opts.attachments?.length)) throw new Error('Start a new agent session with a goal first.');
+    if (opts.sessionId || (!opts.prompt?.trim() && !opts.attachments?.length)) throw new Error('Write a message in a new session first.');
+    sessionFolders(null, opts.addDirs);
     const branch = opts.branch?.trim();
     const project = this.projects.get(opts.projectId);
     const root = opts.cwd?.trim() || (!opts.customCwd && project?.cwd);
@@ -139,7 +160,6 @@ class TaskManager extends EventEmitter {
   create(opts) {
     const s = this.settings.get();
     const id = crypto.randomUUID();
-    const mode = opts.mode === 'chat' ? 'chat' : 'task';
     const prompt = (opts.prompt || '').trim();
     const attachments = opts.attachments || [];
     if (!prompt && !attachments.length) throw new Error('Write a message first.');
@@ -148,8 +168,8 @@ class TaskManager extends EventEmitter {
     // Every conversation gets a folder: the one picked, or a fresh one in the task root that is
     // removed again if nothing is ever saved in it.
     const project = this.projects.get(opts.projectId);
-    // Project knowledge is available to chat without defaulting to a repository.
-    let cwd = (opts.cwd || '').trim() || (mode === 'task' && !opts.customCwd && project?.cwd);
+    let cwd = (opts.cwd || '').trim() || (!opts.customCwd && project?.cwd);
+    const addDirs = sessionFolders(cwd, opts.addDirs);
     if (project?.cwd && cwd === project.cwd && !fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
       throw new Error('The project folder is unavailable. Choose a different work folder.');
     }
@@ -162,11 +182,11 @@ class TaskManager extends EventEmitter {
     fs.mkdirSync(cwd, { recursive: true });
     const agent = opts.agent === 'codex' ? 'codex' : 'claude';
     const task = {
-      id, mode, title, agent, cwd, ownFolder, projectId: project?.id || null, pinned: false,
+      id, title, agent, cwd, ownFolder, projectId: project?.id || null, pinned: false,
       worktreeBranch: opts.worktreeBranch || null,
       model: opts.model || (agent === 'codex' ? s.codexModel : s.claudeModel) || '',
       autonomy: normalizeLevel(opts.autonomy, normalizeLevel(s.defaultAutonomy)),
-      addDirs: (opts.addDirs || []).filter(Boolean),
+      addDirs,
       sessionId: opts.sessionId || null,
       status: 'done', createdAt: Date.now(), turns: 0, costUsd: 0, inputTokens: 0, outputTokens: 0,
       pending: [], openRequests: [],
@@ -213,25 +233,24 @@ class TaskManager extends EventEmitter {
 
   slotsUsed() {
     let n = 0;
-    for (const t of this.tasks.values()) if (t.mode === 'task' && (t.status === 'running' || t.status === 'waiting' || t.status === 'stopping')) n++;
+    for (const t of this.tasks.values()) if (t.autonomy !== 'read' && ACTIVE.has(t.status)) n++;
     return n;
   }
 
-  // Two agent turns in the same working directory would edit the same files.
-  // Resolve aliases as well (e.g. /tmp and /private/tmp on macOS).
+  // Include additional writable folders and real paths (e.g. /tmp and /private/tmp).
   folderInUse(task) {
     const canonical = (dir) => {
       try { return fs.realpathSync(dir); } catch { return path.resolve(dir); }
     };
-    const cwd = canonical(task.cwd);
-    return [...this.tasks.values()].some((other) => other.id !== task.id && other.mode === 'task'
-      && ['running', 'waiting', 'stopping'].includes(other.status) && canonical(other.cwd) === cwd);
+    const folders = new Set([task.cwd, ...task.addDirs].map(canonical));
+    return [...this.tasks.values()].some((other) => other.id !== task.id && other.autonomy !== 'read'
+      && ACTIVE.has(other.status) && [other.cwd, ...other.addDirs].some((dir) => folders.has(canonical(dir))));
   }
 
   kick(id) {
     const task = this.tasks.get(id);
     if (!task || !task.pending.length || (BUSY.has(task.status) && task.status !== 'queued')) return;
-    if (task.mode === 'task' && (this.slotsUsed() >= this.settings.get().maxParallel || this.folderInUse(task))) {
+    if (task.autonomy !== 'read' && (this.slotsUsed() >= this.settings.get().maxParallel || this.folderInUse(task))) {
       if (!this.queue.includes(id)) this.queue.push(id);
       task.status = 'queued';
       this.save(task);
@@ -302,20 +321,6 @@ class TaskManager extends EventEmitter {
   artifactVersions(id, rel) { this.must(id); return this.artifacts.versions(id, rel); }
 
   inlineArtifact(id, kind, content) { this.must(id); return this.artifacts.inline(id, kind, content); }
-
-  // Switch between chat and Cowork. The agent restarts on the next message with the new tools
-  // and picks the conversation up where it left off.
-  setMode(id, mode) {
-    const t = this.must(id);
-    mode = mode === 'chat' ? 'chat' : 'task';
-    if (t.mode === mode) return t;
-    if (mode === 'task' && t.cwd === this.chatDir) throw new Error('This chat was started before chats had their own folder. Start a new conversation to work with files.');
-    if (BUSY.has(t.status)) throw new Error('Switch modes when the agent is not working.');
-    t.mode = mode;
-    this.save(t);
-    this.closeSession(id);
-    return t;
-  }
 
   failTurn(task, message) {
     this.appendEvent(task, { kind: 'error', text: message });
@@ -438,11 +443,21 @@ class TaskManager extends EventEmitter {
 
   async setAutonomy(id, level) {
     const t = this.must(id);
-    if (t.mode === 'chat') throw new Error('Chats are always read-only.');
-    t.autonomy = normalizeLevel(level, t.autonomy);
-    this.save(t);
+    if (!normalizeLevel(level, null)) throw new Error('Unknown permission level.');
+    if (level === t.autonomy) return t;
+    if (t.cwd === this.chatDir && level !== 'read') throw new Error('This older session uses a shared folder. Start a new session to edit files.');
+    // Tool lists and the sandbox are set at startup. Resume the same provider
+    // session on the next message when crossing the read-only boundary.
+    const restart = t.autonomy === 'read' || level === 'read';
+    if (restart && BUSY.has(t.status)) throw new Error('Wait for the current turn to finish before changing read-only access.');
     const entry = this.live.get(id);
-    if (entry) await entry.session.setAutonomy({ ...t, projectContext: entry.context });
+    if (restart) this.closeSession(id);
+    else if (entry) {
+      try { await entry.session.setAutonomy({ ...t, autonomy: level, projectContext: entry.context }); }
+      catch (err) { if (!BUSY.has(t.status)) this.closeSession(id); throw err; }
+    }
+    t.autonomy = level;
+    this.save(t);
     return t;
   }
 

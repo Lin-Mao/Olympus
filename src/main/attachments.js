@@ -1,5 +1,5 @@
 // Files the user attaches to a message are copied into the conversation's folder
-// (attachments/), so the agent reads them with its normal tools in every mode.
+// (attachments/), so the agent reads them with its normal tools.
 const fs = require('fs');
 const path = require('path');
 

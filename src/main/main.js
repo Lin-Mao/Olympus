@@ -112,7 +112,6 @@ app.whenReady().then(async () => {
   handle('tasks:events', (id) => tasks.events(id));
   handle('tasks:create', (opts) => tasks.start(opts));
   handle('tasks:send', (id, text, attachments) => tasks.send(id, text, attachments));
-  handle('tasks:setMode', (id, mode) => tasks.setMode(id, mode));
 
   // Preview pane
   handle('preview:versions', (id, rel) => tasks.artifactVersions(id, rel));
@@ -185,7 +184,7 @@ function notify(t, kind) {
   n.on('click', () => {
     if (!win || win.isDestroyed()) return;
     win.show(); win.focus();
-    send('app:open', { id: t.id, mode: t.mode });
+    send('app:open', { id: t.id });
   });
   n.show();
 }
