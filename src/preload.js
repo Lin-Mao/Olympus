@@ -36,7 +36,9 @@ contextBridge.exposeInMainWorld('agora', {
     respond: (id, requestId, response) => call('tasks:respond', id, requestId, response),
     setAutonomy: (id, level) => call('tasks:setAutonomy', id, level),
     setEffort: (id, effort) => call('tasks:setEffort', id, effort),
+    configure: (id, patch) => call('tasks:configure', id, patch),
     context: (id) => call('tasks:context', id),
+    refreshCard: (id) => call('tasks:refreshCard', id),
     release: (id) => call('tasks:release', id),
     removePending: (id, pid) => call('tasks:removePending', id, pid),
     sendPendingNow: (id, pid) => call('tasks:sendPendingNow', id, pid),
@@ -66,6 +68,7 @@ contextBridge.exposeInMainWorld('agora', {
   },
   onOpen: (fn) => on('app:open', fn),
   // Path of a file dropped or picked in the window (empty for pasted images).
+  models: { list: (agent, opts) => call('models:list', agent, opts) },
   pathForFile: (file) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },
   preview: {
     versions: (id, rel) => call('preview:versions', id, rel),

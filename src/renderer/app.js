@@ -1,6 +1,8 @@
 import { createLibrary } from './library.js';
 import { createLive } from './live.js';
+import { cardHtml } from './session-card.js';
 import { agentIcon, decorateIcons } from './icons.js';
+import { createModelPicker, effortLabel } from './model-picker.js';
 import { esc, renderMarkdown } from './md.js';
 import { createSide, previewBlocks, kindOf, kindIcon, kindLabel, uiIcon } from './preview.js';
 
@@ -119,9 +121,29 @@ function setView(v) {
   live.render();
 }
 
+// "claude-opus-5-5" -> "Opus 5.5", using the model catalogs when they know the id.
+function liveModelLabel(agent, model, source) {
+  const list = picker.models(agent);
+  if (!model) return source === 'agora' ? (list.find((m) => !m.id)?.short || '') : '';
+  // Prefer the named model ("Opus 5.5") over the "Default" entry that resolves to the same id.
+  const m = list.find((x) => x.id && (x.id === model || x.resolved === model)) || list.find((x) => x.resolved === model);
+  if (m && (m.short || m.name) !== 'Default') return m.short || m.name;
+  if (agent === 'codex') return model.replace(/^gpt-/i, 'GPT-');
+  const bare = model.replace(/^claude-/, '').replace(/-\d{8}$/, '').replace(/\[1m\]$/, '');
+  const [name, ...ver] = bare.split('-');
+  return name ? `${name[0].toUpperCase()}${name.slice(1)}${ver.length ? ' ' + ver.join('.') : ''}` : model;
+}
 const live = createLive({
   el: $('#live-main'), badgeButton: $('.rail-btn[data-view="live"]'), tilde, agentLabel,
   isOpen: () => state.view === 'live',
+  effortLabel,
+  modelLabel: (agent, model, source) => liveModelLabel(agent, model, source),
+  // A session belongs to a project when it is one of Agora's in that project, or runs in the project's folder.
+  projectOf: (r) => {
+    if (r.projectId) return library.project(r.projectId) || null;
+    const cwd = r.cwd || '';
+    return (state.projects || []).find((p) => p.cwd && (cwd === p.cwd || cwd.startsWith(p.cwd.replace(/\/?$/, '/')))) || null;
+  },
   // Agora's own sessions open in place; others can only be read, so show their transcript.
   open: async (r) => {
     if (r.openId) { openSession(r.openId); return; }
@@ -274,19 +296,30 @@ function loadNewDefaults() {
   const agent = localStorage.getItem('agora.provider') || defaultAgent || 'claude';
   return {
     agent,
-    effort: localStorage.getItem(`agora.effort.${agent}`) || '',
+    ...rememberedModel(agent),
     autonomy: AUTONOMY[defaultAutonomy] ? defaultAutonomy : 'ask',
   };
 }
 
-const EFFORT_LEVELS = {
-  claude: [['', 'Default'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']],
-  codex: [['', 'Default'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high']],
-};
-function effortOptions(agent, selected) {
-  return EFFORT_LEVELS[agent === 'codex' ? 'codex' : 'claude'].map(([v, label]) =>
-    `<option value="${v}" ${(selected || '') === v ? 'selected' : ''}>${v ? `Effort: ${label}` : 'Effort: default'}</option>`).join('');
+// Model, effort and Fast chosen for new sessions, remembered per provider. Ultracode is never carried over.
+function rememberedModel(agent) {
+  const fallback = agent === 'codex' ? state.settings?.codexModel : state.settings?.claudeModel;
+  return {
+    model: localStorage.getItem(`agora.model.${agent}`) ?? (fallback || ''),
+    effort: localStorage.getItem(`agora.effort.${agent}`) || '',
+    fast: localStorage.getItem(`agora.fast.${agent}`) === '1',
+    fastTier: localStorage.getItem(`agora.fastTier.${agent}`) || '',
+    ultracode: false,
+  };
 }
+function rememberModel(v) {
+  localStorage.setItem('agora.provider', v.agent);
+  localStorage.setItem(`agora.model.${v.agent}`, v.model || '');
+  localStorage.setItem(`agora.effort.${v.agent}`, v.effort || '');
+  localStorage.setItem(`agora.fast.${v.agent}`, v.fast ? '1' : '');
+  localStorage.setItem(`agora.fastTier.${v.agent}`, v.fastTier || '');
+}
+const picker = createModelPicker({ api, toast });
 
 function tokensText(n) {
   if (n == null) return '?';
@@ -452,8 +485,10 @@ function renderConvMain() {
       ${cost ? `<span>${cost}</span>` : ''}${tokens ? `<span>${tokens}</span>` : ''}
       <span title="${t.live ? 'The agent process is running' : 'Starts again on your next message'}">${t.live ? '● live' : '○ asleep'}</span>
     </div>
+    <div id="chat-card"></div>
     <div class="timeline chat-timeline" id="chat-timeline"></div>
     ${composerHtml(false)}`;
+  renderCard(t);
 
   $('#chat-main .session-project').onclick = () => library.editSession(t);
   $('#c-cwd').onclick = () => attempt(() => api.openPath(t.cwd));
@@ -473,6 +508,23 @@ function renderConvMain() {
   mountComposer(t);
 }
 
+// The session card: goal, progress and what is next for you, as of the last finished turn.
+const cardsLoading = new Set();
+function renderCard(t) {
+  const box = $('#chat-card');
+  if (!box || state.conv.selected !== t.id) return;
+  box.innerHTML = cardHtml(t, { busy: isBusy(t), loading: cardsLoading.has(t.id), ago });
+  const button = $('[data-card-refresh]', box);
+  if (button) button.onclick = async () => {
+    cardsLoading.add(t.id);
+    renderCard(t);
+    await attempt(() => api.tasks.refreshCard(t.id));
+    cardsLoading.delete(t.id);
+    const now = state.tasks.get(t.id);
+    if (now) renderCard(now);
+  };
+}
+
 // ---------- composer: message, attachments, folders, permissions ----------
 
 function composerHtml(isNew) {
@@ -484,10 +536,9 @@ function composerHtml(isNew) {
       <textarea rows="1" data-input></textarea>
       <div class="tools">
         <button class="icon-btn" data-attach title="Attach files. You can also drop or paste them.">＋</button>
-        ${isNew ? `<div class="seg" data-agent><button data-value="claude" title="Claude Code">${agentIcon('claude')}Claude</button><button data-value="codex" title="Codex (ChatGPT plan)">${agentIcon('codex')}Codex</button></div>` : ''}
+        <button class="model-btn" data-model aria-haspopup="listbox" title="Model, effort and speed"></button>
         <span class="folder-btn" data-folder></span>
         <select class="level-select" data-level aria-label="Permissions">${permissionOptions()}</select>
-        <select class="level-select" data-effort aria-label="Reasoning effort" title="How much the model thinks before answering. Higher is slower and uses more of your plan."></select>
         <span class="spacer"></span>
         <span class="hint" data-hint></span>
         <button class="ctx-ring" data-context hidden></button>
@@ -525,38 +576,43 @@ function mountComposer(t) {
     $('option[value=read]', level).disabled = true;
   }
 
-  const effort = $('[data-effort]', root);
-  const paintEffort = () => {
-    const agent = t ? t.agent : nc.agent;
-    const valid = EFFORT_LEVELS[agent === 'codex' ? 'codex' : 'claude'].some(([v]) => v === (session.effort || ''));
-    if (!valid) session.effort = '';
-    effort.innerHTML = effortOptions(agent, session.effort);
-  };
-  effort.onchange = async () => {
-    const value = effort.value;
-    if (!t) { nc.effort = value; localStorage.setItem(`agora.effort.${nc.agent}`, value); return; }
-    effort.disabled = true;
-    const result = await attempt(() => api.tasks.setEffort(t.id, value));
-    effort.disabled = false;
-    if (!result) effort.value = t.effort || '';
-  };
   $('[data-context]', root).onclick = (e) => { e.stopPropagation(); if (t) showContext(e.currentTarget, t.id); };
 
-  const providers = $$('[data-agent] button', root);
-  const paintProvider = () => {
-    for (const b of providers) {
-      b.classList.toggle('active', b.dataset.value === nc.agent);
-      b.setAttribute('aria-pressed', String(b.dataset.value === nc.agent));
-    }
-    paintEffort();
+  // Model, effort, Ultracode and Fast in one picker. A session keeps its provider.
+  const modelBtn = $('[data-model]', root);
+  const modelValue = () => {
+    // The new-session draft can be replaced while the picker is open (e.g. projects reloading).
+    const s = t ? state.tasks.get(t.id) || t : state.newConv;
+    return { agent: s.agent, model: s.model || '', effort: s.effort || '', fast: !!s.fast, fastTier: s.fastTier || '', ultracode: !!s.ultracode, fastState: s.fastState || null };
+  };
+  // Paint the button that is on screen now: the composer may have been rebuilt while the picker was open.
+  const paintModel = () => {
+    const btn = composerKey() === key ? $('#composer [data-model]') : null;
+    if (btn) btn.innerHTML = picker.buttonHtml(modelValue());
     refreshComposer(key);
   };
-  providers.forEach((b) => { b.onclick = () => {
-    nc.agent = b.dataset.value;
-    nc.effort = localStorage.getItem(`agora.effort.${nc.agent}`) || '';
-    localStorage.setItem('agora.provider', nc.agent);
-    paintProvider();
-  }; });
+  modelBtn.onclick = (e) => {
+    e.stopPropagation();
+    picker.open(modelBtn, {
+      value: modelValue(),
+      locked: !!t,
+      onChange: async (v) => {
+        if (!t) {
+          const draft = state.newConv;
+          if (v.agent !== draft.agent) Object.assign(v, { ...rememberedModel(v.agent), model: v.model });
+          Object.assign(draft, { agent: v.agent, model: v.model, effort: v.effort, fast: v.fast, fastTier: v.fastTier, ultracode: v.ultracode });
+          rememberModel(draft);
+          paintModel();
+          return true;
+        }
+        const r = await attempt(() => api.tasks.configure(t.id, { model: v.model, effort: v.effort, fast: v.fast, fastTier: v.fastTier, ultracode: v.ultracode }));
+        if (r) { state.tasks.set(r.id, r); paintModel(); }
+        return !!r;
+      },
+    });
+  };
+  // Show model names once the catalogs are known.
+  if (!picker.models(modelValue().agent).length) picker.load(modelValue().agent).then(() => { if (modelBtn.isConnected) paintModel(); });
 
   const updateFolders = async (addDirs) => {
     if (t) await attempt(() => api.tasks.update(t.id, { addDirs }));
@@ -646,7 +702,7 @@ function mountComposer(t) {
 
   renderAttachChips(key);
   paintFolders();
-  paintProvider();
+  paintModel();
   if (state.view === 'chat' && !$('.modal-back') && document.activeElement !== $('#session-search')) input.focus();
 }
 
@@ -986,11 +1042,12 @@ api.tasks.onUpdate((t) => {
   state.tasks.set(t.id, t);
   // Re-render the header only when something it shows changes; otherwise patch the live parts.
   const changed = !prev || prev.status !== t.status || prev.sessionId !== t.sessionId || prev.title !== t.title || prev.projectId !== t.projectId
-    || prev.autonomy !== t.autonomy || prev.effort !== t.effort || prev.live !== t.live || prev.model !== t.model || prev.addDirs.join('\n') !== t.addDirs.join('\n');
+    || prev.autonomy !== t.autonomy || prev.effort !== t.effort || prev.fast !== t.fast || prev.ultracode !== t.ultracode
+    || JSON.stringify(prev.fastState || null) !== JSON.stringify(t.fastState || null) || prev.live !== t.live || prev.model !== t.model || prev.addDirs.join('\n') !== t.addDirs.join('\n');
   library.render();
   if (state.conv.selected === t.id) {
     if (changed) renderConvMain();
-    else { updateWorking(thread); refreshComposer(t.id); refreshRequestCards(thread); }
+    else { renderCard(t); updateWorking(thread); refreshComposer(t.id); refreshRequestCards(thread); }
   }
   renderAttention();
 });
@@ -1295,6 +1352,8 @@ async function renderSettings() {
     <h2>Session activity</h2>
     <label class="field"><span>Put an idle agent to sleep after (minutes)</span><input class="input" type="number" min="1" max="1440" data-k="idleMinutes" value="${s.idleMinutes}" style="width:100px"><div class="hint">The agent process stops to save memory; your next message wakes it with the full conversation.</div></label>
     <label class="field check"><input type="checkbox" data-k="notifications" ${s.notifications ? 'checked' : ''}> <span>Notify me when a conversation finishes or needs me (only while Agora is in the background)</span></label>
+    <label class="field check"><input type="checkbox" data-k="sessionCards" ${s.sessionCards ? 'checked' : ''}> <span>Keep a short card for each session: its goal, progress and what is next for you</span></label>
+    <p class="hint">After each turn a small model (Haiku for Claude, a small GPT model for Codex) reads an excerpt of the session and updates the card. This uses a little of that provider's plan. When off, you can still update a card by hand.</p>
     <label class="field check"><input type="checkbox" data-k="claudeUseInstalled" ${s.claudeUseInstalled ? 'checked' : ''}> <span>Run Claude conversations on my installed <code>claude</code> instead of the runtime bundled with Agora</span></label>
     <h2>Usage</h2>
     <label class="field"><span>Ask the accounts for usage at most every (minutes)</span><input class="input" type="number" min="0" max="1440" data-k="usageCheckMinutes" value="${s.usageCheckMinutes ?? 60}" style="width:100px"><div class="hint">Readings that arrive during your conversations are free and always shown. Asking the accounts directly is kept rare (30 minutes at the least) so it does not look like scraping; 0 means only when you press Refresh. After an error or a "too many requests" answer Agora waits longer each time, up to 6 hours.</div></label>
@@ -1417,6 +1476,8 @@ api.onOpen(({ id }) => {
 
 (async function boot() {
   decorateIcons();
+  // Model names for the message box and the Live view (read from the on-disk cache when fresh).
+  setTimeout(() => { picker.load("claude"); picker.load("codex"); }, 4000);
   state.settings = await attempt(() => api.settings.get()) || {};
   state.info = await attempt(() => api.info()) || {};
   if (state.info.platform !== 'darwin') {

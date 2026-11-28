@@ -7,6 +7,7 @@ A local desktop workspace for Claude Code and Codex, built around long-running c
 - **Attachments**: drop files on the conversation, paste screenshots, or use ＋. They are copied into the conversation's `attachments/` folder and the agent reads them with its own tools.
 - **Terminals**: interactive Claude Code, Codex, or shell sessions side by side.
 - **Live**: every open Claude Code and Codex session on this computer, in Agora or any terminal: which need you, which are running a tool or waiting on the model, and the last 10 minutes as colored blocks.
+- **Session cards**: each session keeps a short note of its goal, its progress and what is next for you, shown in the sidebar, in Live and at the top of the conversation.
 - **History**: browse and search sessions the CLIs saved on disk (`~/.claude/projects`, `~/.codex/sessions`), resume one in a terminal, or continue it in Agora.
 - **Usage**: the status bar shows how much of your Claude and Codex plan limits you have used, and when each window resets.
 
@@ -62,6 +63,10 @@ Change permissions in the message box. A session's permission applies only to th
 | Edits allowed | `acceptEdits`: edits go ahead, commands ask | `on-request`, workspace-write sandbox |
 | Auto | `auto` | `on-request` with `auto_review` |
 | Full access | `bypassPermissions` | `never`, no sandbox |
+
+## Session cards
+
+When a turn ends, a small model rewrites the session's card: Haiku for Claude sessions, a small GPT model from Codex's catalog for Codex sessions. It reads an excerpt (the first and latest messages, the last reply, the task list and the names of changed files), which goes only to the provider the session already uses. The call has no tools and is not saved to the CLI's history. It uses a little of your plan; turn it off in **Settings → Session activity** and use **Update** on a card when you want one. After an error Agora waits 10 minutes before trying that provider again. Sessions started outside Agora have no card yet.
 
 ## Usage readings
 

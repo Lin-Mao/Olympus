@@ -67,6 +67,11 @@ class ClaudeSession extends EventEmitter {
     if (this.task.sessionId) options.resume = this.task.sessionId;
     if (this.task.model) options.model = this.task.model;
     if (this.task.effort) options.effort = this.task.effort;
+    // Fast and Ultracode are session flag settings.
+    const flags = {};
+    if (this.task.fast) flags.fastMode = true;
+    if (this.task.ultracode) flags.ultracode = true;
+    if (Object.keys(flags).length) options.settings = flags;
     if (o.tools) options.tools = o.tools;
     if (o.additionalDirectories.length) options.additionalDirectories = o.additionalDirectories;
     if (this.executable) options.pathToClaudeCodeExecutable = this.executable;
@@ -78,6 +83,9 @@ class ClaudeSession extends EventEmitter {
     let error = null;
     try {
       for await (const msg of this.query) {
+        if (msg && msg.fast_mode_state !== undefined && (msg.type === 'result' || (msg.type === 'system' && msg.subtype === 'init'))) {
+          this.emit('fast', { state: msg.fast_mode_state, reason: msg.fast_mode_disabled_reason || null });
+        }
         for (const ev of this.parser.parseEvent(msg)) {
           if (ev.kind === 'session') { if (ev.sessionId) this.emit('session', ev.sessionId); continue; }
           if (ev.kind === 'rate_limit') { this.emit('rateLimit', ev.info); continue; }
@@ -182,6 +190,22 @@ class ClaudeSession extends EventEmitter {
   async interrupt() {
     this.cancelPending('Stopped by the user.');
     if (this.query && !this.closed) { try { await this.query.interrupt(); } catch { /* already idle */ } }
+  }
+
+  async configure(task, changed = []) {
+    const prev = this.task;
+    this.task = { ...this.task, model: task.model, effort: task.effort, fast: task.fast, ultracode: task.ultracode };
+    if (!this.query || this.closed) return;
+    if (changed.includes('model')) await this.query.setModel(task.model || undefined);
+    const flags = {};
+    if (changed.includes('effort')) flags.effortLevel = task.effort || null;
+    if (changed.includes('fast')) flags.fastMode = task.fast ? true : null;
+    if (changed.includes('ultracode')) flags.ultracode = task.ultracode ? true : null;
+    // Keep ultracode on when only the effort moves (an effort change alone turns it off).
+    if (flags.effortLevel !== undefined && flags.ultracode === undefined && task.ultracode) flags.ultracode = true;
+    if (Object.keys(flags).length) {
+      try { await this.query.applyFlagSettings(flags); } catch (err) { this.task = prev; throw err; }
+    }
   }
 
   async setEffort(task) {

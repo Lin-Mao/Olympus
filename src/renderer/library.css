@@ -41,7 +41,19 @@
 #rail .session-open svg { color: var(--text-2); width: 15px; }
 #rail .selected .session-open svg { color: var(--accent-2); }
 .session-label { display: flex; flex: 1; min-width: 0; flex-direction: column; }
+.session-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: var(--text-2); }
 .session-meta { white-space: nowrap; font-size: 11.5px; color: var(--text-2); }
+.session-card { display: flex; gap: 16px; align-items: flex-start; padding: 8px 22px; border-bottom: 1px solid var(--line); background: var(--bg-2); font-size: 12.5px; }
+.session-card.empty { padding-block: 4px; background: none; }
+.session-card dl { flex: 1; min-width: 0; margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; }
+.session-card dt { color: var(--text-3); }
+.session-card dd { margin: 0; overflow-wrap: anywhere; }
+.session-card dd.next { font-weight: 600; }
+.session-card.old dd { color: var(--text-2); }
+.card-side { flex: none; display: flex; gap: 10px; color: var(--text-3); font-size: 11.5px; }
+.card-refresh { border: 0; background: none; padding: 0; font: inherit; font-size: 11.5px; color: var(--text-2); cursor: pointer; }
+.card-refresh:hover:not(:disabled) { color: var(--text); text-decoration: underline; }
+.card-refresh:disabled { cursor: default; color: var(--text-3); }
 .session-meta .claude { color: var(--accent-2); }
 .session-meta .codex { color: var(--codex); }
 .state-waiting, .state-queued { color: var(--warn); }
@@ -81,7 +93,7 @@
 .chat-facts .link, .chat-facts .branch { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #side.open { max-width: calc(100% - 400px); }
 @media (max-width: 1100px) {
-  .chat-head, .chat-facts { gap: 6px; padding-inline: 12px; }
+  .chat-head, .chat-facts, .session-card { gap: 6px; padding-inline: 12px; }
   .chat-head { flex-wrap: wrap; }
   .chat-head h1 { min-width: 70px; }
   .chat-timeline { padding-inline: 12px; }

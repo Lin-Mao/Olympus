@@ -8,14 +8,16 @@ const { TerminalManager } = require('./terminals');
 const history = require('./history');
 const { getEnv, resolveAgents } = require('./env');
 const { UsageService } = require('./usage');
+const { ModelCatalog } = require('./models');
 const { LiveMonitor } = require('./live');
+const { SessionCards } = require('./session-cards');
 const preview = require('./preview');
 
 app.setName('Agora');
 preview.registerScheme();
 
 let win = null;
-let settings; let tasks; let terms; let usage; let live;
+let settings; let tasks; let terms; let usage; let live; let models; let cards;
 
 function send(channel, ...args) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
@@ -66,6 +68,8 @@ app.whenReady().then(async () => {
   preview.register({ tasks, artifacts: tasks.artifacts });
   terms = new TerminalManager(settings);
 
+  models = new ModelCatalog({ dataDir, getEnv, resolveAgents, settings });
+  cards = new SessionCards({ tasks, settings, getEnv, resolveAgents, models });
   usage = new UsageService({ settings, tasks, getEnv, resolveAgents, fetchImpl: (url, opts) => net.fetch(url, opts), stateFile: path.join(dataDir, 'usage-checks.json') });
   usage.isPaused = () => !win || win.isDestroyed() || !win.isVisible();
 
@@ -126,6 +130,9 @@ app.whenReady().then(async () => {
   handle('tasks:respond', (id, requestId, response) => tasks.respond(id, requestId, response));
   handle('tasks:setAutonomy', (id, level) => tasks.setAutonomy(id, level));
   handle('tasks:setEffort', (id, effort) => tasks.setEffort(id, effort));
+  handle('tasks:configure', (id, patch) => tasks.configure(id, patch));
+  handle('tasks:refreshCard', (id) => cards.refresh(id));
+  handle('models:list', (agent, opts) => models.list(agent, opts));
   handle('tasks:context', (id) => tasks.contextUsage(id));
   handle('tasks:release', (id) => tasks.releaseForTerminal(id));
   handle('tasks:removePending', (id, pid) => tasks.removePending(id, pid));
@@ -195,6 +202,7 @@ function notify(t, kind) {
 }
 
 app.on('before-quit', () => {
+  if (cards) cards.stop();
   if (live) live.stop();
   if (usage) usage.stop();
   if (tasks) tasks.stopAll();

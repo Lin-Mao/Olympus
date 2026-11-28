@@ -11,7 +11,7 @@ fs.mkdirSync(outDir, { recursive: true });
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-pv-'));
 const userData = path.join(tmp, 'userData');
 fs.mkdirSync(userData, { recursive: true });
-fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ taskRoot: path.join(tmp, 'Agora'), defaultAutonomy: 'edits', claudeUsagePolling: false }));
+fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ taskRoot: path.join(tmp, 'Agora'), defaultAutonomy: 'edits', claudeUsagePolling: false, sessionCards: false }));
 process.env.AGORA_SESSION_FACTORY = path.join(__dirname, '..', 'fixtures', 'fake-session.js');
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude-home');
 process.env.CODEX_HOME = path.join(tmp, 'codex-home');
@@ -243,9 +243,14 @@ async function drive(win) {
   r.contextPopover = await js(`document.querySelector('#ctx-pop').innerText.replace(/\\s+/g, ' ').trim()`);
   await shot('10-context');
   await js(`document.body.click()`);
-  r.effortOptions = await js(`[...document.querySelectorAll('#composer [data-effort] option')].map(o => o.textContent)`);
-  await js(`(() => { const s = document.querySelector('#composer [data-effort]'); s.value = 'high'; s.dispatchEvent(new Event('change')); })()`);
-  await waitFor(`document.querySelector('#composer [data-effort]')?.value === 'high' && !document.querySelector('#composer [data-effort]').disabled`);
+  // Model picker: the session's provider is fixed; pick a level on the effort slider.
+  await js(`document.querySelector('#composer [data-model]').click()`);
+  await waitFor(`document.querySelector('#model-pop .mp-slider [data-level]')`);
+  r.pickerCodexLocked = await js(`document.querySelector('#model-pop [data-provider=codex]').disabled`);
+  r.effortOptions = await js(`[...document.querySelectorAll('#model-pop .mp-slider [data-level]')].map(b => b.dataset.level)`);
+  await shot('11-model-picker');
+  await js(`document.querySelector('#model-pop [data-level=high]').click()`);
+  await waitFor(`document.querySelector('#composer [data-model] .mb-effort')?.textContent === 'High'`);
   const convId = await js(`document.querySelector('.session-row.selected')?.dataset.session`);
   r.effortSaved = await js(`window.agora.tasks.list().then(l => l.find(t => t.id === ${JSON.stringify(convId)})?.effort)`);
   r.conversations = await js(`document.querySelectorAll('#session-list .session-row').length`);

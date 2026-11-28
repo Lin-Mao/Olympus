@@ -113,6 +113,9 @@ class CodexSession extends EventEmitter {
     if (this.task.model) params.model = this.task.model;
     // Applies to this turn and the ones after it; null goes back to the model's default.
     if (this.task.effort || this.effortSent) { params.effort = this.task.effort || null; this.effortSent = !!this.task.effort; }
+    // Fast = a faster service tier (e.g. "priority": about 2x speed, uses more of the plan).
+    if (this.task.fast) { params.serviceTier = this.task.fastTier || 'priority'; this.tierSent = true; }
+    else if (this.tierSent) { params.serviceTier = 'default'; this.tierSent = false; }
     try {
       const r = await this.rpc.call('turn/start', params, 30000);
       if (r?.turn?.id) this.turnId = r.turn.id;
@@ -240,6 +243,7 @@ class CodexSession extends EventEmitter {
 
   async setAutonomy(task) { this.task = task; } // applies from the next turn
   async setEffort(task) { this.task = { ...this.task, effort: task.effort }; } // likewise
+  async configure(task) { this.task = { ...this.task, model: task.model, effort: task.effort, fast: task.fast, fastTier: task.fastTier }; } // next turn
 
   async readRateLimits() {
     return this.rpc.call('account/rateLimits/read', {}, 15000);
