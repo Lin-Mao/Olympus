@@ -39,6 +39,7 @@ class FakeSession extends EventEmitter {
       this.emit('event', { kind: 'result', text: turn.replyText || `Reply to: ${text}`, isError: false });
       this.emit('rateLimit', { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.42, resetsAt: 1900000000 }, seven_day: { utilization: 0.18, resetsAt: 1900500000 } } });
       this.emit('turnEnd', { isError: false, text });
+      this.readContext().then((c) => this.emit('context', c));
     };
     if (/^approve/i.test(text)) {
       const id = crypto.randomUUID();
@@ -103,6 +104,14 @@ class FakeSession extends EventEmitter {
     setTimeout(() => this.emit('turnEnd', { isError: true, text: 'Stopped.', interrupted: true }), 10);
   }
   async setAutonomy(task) { this.autonomy = task.autonomy; }
+  async setEffort(task) { this.effort = task.effort; this.efforts = [...(this.efforts || []), task.effort]; }
+  async readContext() {
+    const used = 1000 * this.sent.length + 40000;
+    return { used, max: 1000000, percent: used / 10000, model: 'fake', at: Date.now(), categories: [
+      { id: 'system_prompt', name: 'System prompt', tokens: 3000, kind: 'used' }, { id: 'system_tools', name: 'System tools', tokens: 9000, kind: 'used' },
+      { id: 'messages', name: 'Messages', tokens: used - 12000, kind: 'used' }, { id: 'autocompact_buffer', name: 'Autocompact buffer', tokens: 33000, kind: 'buffer' },
+      { id: 'free_space', name: 'Free space', tokens: 1000000 - used - 33000, kind: 'free' }, { id: 'system_tools_deferred', name: 'System tools (deferred)', tokens: 17700, kind: 'deferred' }] };
+  }
   async readRateLimits() { return { rateLimits: { primary: { usedPercent: 10, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: 63, windowDurationMins: 10080, resetsAt: 1900500000 } } }; }
   close() { this.closed = true; this.emit('exit', {}); }
 }

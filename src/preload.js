@@ -35,6 +35,8 @@ contextBridge.exposeInMainWorld('agora', {
     files: (id) => call('tasks:files', id),
     respond: (id, requestId, response) => call('tasks:respond', id, requestId, response),
     setAutonomy: (id, level) => call('tasks:setAutonomy', id, level),
+    setEffort: (id, effort) => call('tasks:setEffort', id, effort),
+    context: (id) => call('tasks:context', id),
     release: (id) => call('tasks:release', id),
     removePending: (id, pid) => call('tasks:removePending', id, pid),
     sendPendingNow: (id, pid) => call('tasks:sendPendingNow', id, pid),
