@@ -166,7 +166,7 @@ async function drive(win) {
   await sleep(600);
   await shot('k-settings');
 
-  await require('./projects')({ js, waitFor, shot, type, projCwd });
+  await require('./projects')({ js, waitFor, shot, type, projCwd, win });
   report.projects = 'passed';
   report.errors = errors;
   fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(report, null, 2));

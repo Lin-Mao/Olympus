@@ -76,7 +76,7 @@ test('project knowledge reaches both modes without granting folder access. Edits
   const { tm, dir, cwd } = setup(t);
   const file = path.join(cwd, 'reference.md');
   fs.writeFileSync(file, 'Uploaded text');
-  const a = tm.projects.save({ name: 'Research', cwd, instructions: 'Use metric units', notes: 'Project notes', sources: readSources([file]) });
+  const a = tm.projects.save({ name: 'Research', cwd, instructions: 'Use metric units', notes: 'Project notes', sources: await readSources([file]) });
   fs.unlinkSync(file);
   const b = tm.projects.save({ name: 'Other', cwd: dir, instructions: 'Other guidelines' });
   const chat = tm.create({ mode: 'chat', agent: 'codex', prompt: 'hello', projectId: a.id });
@@ -125,7 +125,10 @@ test('invalid project data or file imports cannot silently replace saved setting
   assert.throws(() => tm.projects.save({ ...p, notes: '大'.repeat(25000) }), /64 KB/);
   const f = path.join(cwd, 'file.txt');
   fs.writeFileSync(f, Buffer.from([255, 0, 1]));
-  assert.throws(() => readSources([f]), /UTF-8/);
+  await assert.rejects(readSources([f]), /UTF-8/);
+  const pdf = path.join(cwd, 'bad.pdf');
+  fs.writeFileSync(pdf, 'not a PDF');
+  await assert.rejects(readSources([pdf]), /bad.pdf/);
   assert.deepEqual(tm.projects.get(p.id), p);
   const task = tm.create({ prompt: 'one' });
   await done(task);

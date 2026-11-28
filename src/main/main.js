@@ -89,7 +89,7 @@ app.whenReady().then(async () => {
   handle('projects:import', async () => {
     const result = await dialog.showOpenDialog(win, {
       title: 'Add project knowledge', properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Text files', extensions: ['txt', 'md', 'mdx', 'csv', 'json', 'yaml', 'yml', 'tex', 'rst', 'tsv'] }],
+      filters: [{ name: 'PDF and text files', extensions: ['pdf', 'txt', 'md', 'mdx', 'csv', 'json', 'yaml', 'yml', 'tex', 'rst', 'tsv'] }],
     });
     return result.canceled ? [] : readSources(result.filePaths);
   });

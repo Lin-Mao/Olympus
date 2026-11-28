@@ -65,8 +65,8 @@
 .source { background: var(--bg-3); border-radius: 7px; display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 4px; padding: 4px 8px; }
 .source button { font-size: 16px; }
 .source summary { cursor: pointer; }
-.source details { min-width: 0; }
-.source pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 130px; overflow: auto; }
+.source details { flex: 1; min-width: 0; }
+.source textarea { margin: 8px 0 4px; }
 .knowledge-head .size { margin-left: auto; color: var(--text-2); }
 .size.over { color: var(--err); }
 #remove-project { margin-right: auto; }

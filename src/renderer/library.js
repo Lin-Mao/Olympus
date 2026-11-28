@@ -120,16 +120,16 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
   }
 
   function editProject(p = {}) {
-    let sources = [...(p.sources || [])];
+    let sources = (p.sources || []).map((source) => ({ ...source }));
     const m = modal(p.id ? 'Project settings' : 'New project', `
       <label class="field"><span>Project name</span><input id="project-name" class="input" maxlength="100" placeholder="e.g. MoE research" value="${esc(p.name)}"></label>
       <div class="field"><label for="project-folder">Default folder <span class="muted">· optional</span></label>
         <div class="folder-pick"><input id="project-folder" class="input" value="${esc(p.cwd)}" placeholder="For new agents and terminals"><button class="btn" id="pick-project-folder">Choose…</button></div></div>
       <label class="field"><span>Instructions</span><textarea rows="3" maxlength="8000" id="project-instructions" placeholder="How should Claude and Codex work here?">${esc(p.instructions)}</textarea></label>
-      <div class="field"><div class="knowledge-head"><label for="project-notes">Knowledge</label><span class="size" id="knowledge-size"></span><button class="btn small" id="import-sources">+ Add text files</button></div>
+      <div class="field"><div class="knowledge-head"><label for="project-notes">Knowledge</label><span class="size" id="knowledge-size"></span><button class="btn small" id="import-sources">+ Add PDF or text</button></div>
         <textarea rows="3" id="project-notes" placeholder="Add notes, background or references…">${esc(p.notes)}</textarea>
         <div id="project-sources"></div>
-        <p class="hint">Notes and file copies can total 64 KB. Agora sends them and your instructions to the selected model in each project chat and agent session. Edits apply on the next message.</p>
+        <p class="hint">Review and trim imported text below each filename. Notes and extracted text can total 64 KB. Agora sends them and your instructions to the selected model in each project chat and agent session. Edits apply on the next message.</p>
       </div>
       <label class="field check"><input type="checkbox" id="project-pin" ${p.pinned ? 'checked' : ''}><span>Pin project</span></label>`, {
       okLabel: p.id ? 'Save changes' : 'Create project',
@@ -163,14 +163,25 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     $('#project-notes', m).oninput = renderSize;
     function renderFiles() {
       renderSize();
-      files.innerHTML = sources.map((s, i) => `<div class="source"><details><summary>${esc(s.name)}</summary><pre>${esc(s.text)}</pre></details>
+      files.innerHTML = sources.map((s, i) => `<div class="source"><details><summary>${esc(s.name)}</summary><textarea rows="5" data-source="${i}" aria-label="Extracted text">${esc(s.text)}</textarea></details>
         <button data-index="${i}" title="Remove file" aria-label="Remove file">×</button></div>`).join('');
     }
+    files.oninput = (e) => {
+      sources[Number(e.target.dataset.source)].text = e.target.value;
+      renderSize();
+    };
     files.onclick = (e) => {
       if (e.target.dataset.index !== undefined) { sources.splice(Number(e.target.dataset.index), 1); renderFiles(); }
     };
     $('#import-sources', m).onclick = async () => {
+      const add = $('#import-sources', m);
+      add.disabled = true;
+      add.textContent = 'Reading…';
+      $('[data-ok]', m).disabled = true;
       const added = await attempt(() => api.projects.import());
+      add.textContent = '+ Add PDF or text';
+      add.disabled = false;
+      $('[data-ok]', m).disabled = false;
       if (added?.length) {
         sources = [...sources.filter((s) => !added.some((a) => a.name === s.name)), ...added];
         renderFiles();

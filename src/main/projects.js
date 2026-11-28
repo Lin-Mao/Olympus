@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { promisify } = require('util');
+const { Worker } = require('worker_threads');
 const { isUtf8 } = require('buffer');
 const execFile = promisify(require('child_process').execFile);
 const { getEnv } = require('./env');
@@ -13,18 +14,48 @@ function checkSize(text) {
   if (Buffer.byteLength(text) > MAX_KNOWLEDGE) throw new Error('Project knowledge is limited to 64 KB of UTF-8 text.');
 }
 
+function pdfText(file) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(path.join(__dirname, 'pdf-text.mjs'), {
+      workerData: file, resourceLimits: { maxOldGenerationSizeMb: 256 },
+    });
+    const timer = setTimeout(() => {
+      reject(new Error('PDF text extraction timed out.'));
+      worker.terminate();
+    }, 30000);
+    worker.once('message', resolve);
+    worker.once('error', (err) => reject(new Error(`${path.basename(file)} — ${err.message}`)));
+    worker.once('exit', () => {
+      clearTimeout(timer);
+      reject(new Error('Could not extract text from the PDF.'));
+    });
+  });
+}
+
 // Only the main process passes paths here, directly from the native file picker.
 // Keep snapshots so opening a chat never grants access to the source folders.
-function readSources(files) {
+async function readSources(files) {
+  const sources = [];
   let total = 0;
-  return files.map((file) => {
-    const stat = fs.statSync(file);
-    total += stat.size;
-    if (!stat.isFile() || total > MAX_KNOWLEDGE) throw new Error('Choose up to 64 KB of text files.');
-    const bytes = fs.readFileSync(file);
-    if (bytes.includes(0) || !isUtf8(bytes)) throw new Error(`${path.basename(file)} is not UTF-8 text.`);
-    return { name: path.basename(file), text: bytes.toString('utf8') };
-  });
+  for (const file of files) {
+    const name = path.basename(file);
+    const stat = await fs.promises.stat(file);
+    const pdf = path.extname(file).toLowerCase() === '.pdf';
+    if (!stat.isFile() || stat.size > (pdf ? 32 : 1) * 1024 * 1024) {
+      throw new Error('Select PDF files up to 32 MB or text files up to 1 MB.');
+    }
+    let text;
+    if (pdf) text = await pdfText(file);
+    else {
+      const bytes = await fs.promises.readFile(file);
+      if (bytes.includes(0) || !isUtf8(bytes)) throw new Error(`${name} is not UTF-8 text.`);
+      text = bytes.toString('utf8');
+    }
+    total += Buffer.byteLength(text);
+    if (total > 1024 * 1024) throw new Error('Import up to 1 MB of text at a time.');
+    sources.push({ name, text });
+  }
+  return sources;
 }
 
 function projectContext(project) {

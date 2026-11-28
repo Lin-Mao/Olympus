@@ -1,13 +1,16 @@
 // Exercise the real session navigator and project dialogs against the test CLIs.
 const assert = require('node:assert/strict');
+const { dialog } = require('electron');
+const path = require('node:path');
+const fs = require('node:fs');
 
-module.exports = async function testProjects({ js, waitFor, shot, type, projCwd }) {
+module.exports = async function testProjects({ js, waitFor, shot, type, projCwd, win }) {
   const sel = (s) => `document.querySelector(${JSON.stringify(s)})`;
   const click = (s) => js(`${sel(s)}.click()`);
   const fill = (s, value, event = 'input') => js(`(() => {
     const field = ${sel(s)};
     field.value = ${JSON.stringify(value)};
-    field.dispatchEvent(new Event(${JSON.stringify(event)}));
+    field.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true }));
   })()`);
   const ok = () => click('.modal-back:last-child [data-ok]');
   await click('#new-project');
@@ -15,11 +18,30 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd 
   await fill('#project-folder', projCwd);
   await fill('#project-instructions', 'Report timings in milliseconds.');
   await fill('#project-notes', 'Use decode batch size 32 for comparisons.');
+  const file = path.join(projCwd, 'timings.md');
+  fs.writeFileSync(file, 'Use <b>median</b> time per token.');
+  const pdf = path.join(projCwd, 'notes.pdf');
+  fs.writeFileSync(pdf, await win.webContents.printToPDF({ printBackground: true }));
+  const picker = dialog.showOpenDialog;
+  try {
+    dialog.showOpenDialog = async () => ({ filePaths: [file, pdf], canceled: false });
+    await click('#import-sources');
+    await waitFor(`${sel('#project-sources summary')}?.textContent === 'timings.md'`);
+    assert.equal(await js(`${sel('#project-sources textarea')}.value`), fs.readFileSync(file, 'utf8'));
+    assert.ok(await js(`${sel('#project-sources .source:last-child textarea')}.value.length > 20`));
+    await fill('#project-sources .source:last-child textarea', 'Edited PDF excerpt');
+  } finally { dialog.showOpenDialog = picker; }
   await click('#project-pin');
   await shot('projects-create');
   await ok();
   await waitFor(`${sel('#ch-project')}?.value && !${sel('.modal')}`);
   const projectId = await js(`${sel('#ch-project')}.value`);
+  await click('.project-block [data-action=settings]');
+  assert.equal(await js(`${sel('#project-sources summary')}.textContent`), 'timings.md');
+  assert.equal(await js(`${sel('#project-sources .source:last-child textarea')}.value`), 'Edited PDF excerpt');
+  await fill('#project-name', 'Inference research lab');
+  await ok();
+  await waitFor(`${sel('.project-name')}.textContent === 'Inference research lab' && !${sel('.modal')}`);
   await click('#ch-agent [data-value=codex]');
   await type('#chat-main [data-input]', 'Compare decode performance');
   await waitFor(`${sel('.project-block .session-row.selected')} && !${sel('#chat-timeline .working')} && ${sel('#chat-timeline .ev.text')}`);
@@ -62,6 +84,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd 
   await ok();
   await waitFor(`!${sel('.project-block')} && !${sel('.modal')}`);
   assert.ok(await js(`window.agora.tasks.list().then(tasks => tasks.some(t => !t.projectId && t.title === 'Profile memory use' && t.cwd === ${JSON.stringify(projCwd)}))`));
+  assert.equal(fs.readFileSync(file, 'utf8'), 'Use <b>median</b> time per token.');
   await click('#new-session');
   await click('.session-menu [data-mode=chat]');
   assert.equal(await js(`${sel('#ch-project')}.value`), '');
