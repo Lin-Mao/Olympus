@@ -26,6 +26,12 @@ function removeIfEmpty(dir) {
   } catch { /* already gone */ }
 }
 
+// Reasoning effort levels each provider accepts ('' = the model's default).
+const EFFORTS = { claude: ['low', 'medium', 'high', 'xhigh', 'max'], codex: ['low', 'medium', 'high', 'xhigh'] };
+function normalizeEffort(agent, effort) {
+  return (EFFORTS[agent === 'codex' ? 'codex' : 'claude'] || []).includes(effort) ? effort : '';
+}
+
 const BUSY = new Set(['queued', 'running', 'waiting', 'stopping']);
 
 const ACTIVE = new Set(['running', 'waiting', 'stopping']);
@@ -186,6 +192,7 @@ class TaskManager extends EventEmitter {
       worktreeBranch: opts.worktreeBranch || null,
       model: opts.model || (agent === 'codex' ? s.codexModel : s.claudeModel) || '',
       autonomy: normalizeLevel(opts.autonomy, normalizeLevel(s.defaultAutonomy)),
+      effort: normalizeEffort(agent, opts.effort),
       addDirs,
       sessionId: opts.sessionId || null,
       status: 'done', createdAt: Date.now(), turns: 0, costUsd: 0, inputTokens: 0, outputTokens: 0,
@@ -398,6 +405,7 @@ class TaskManager extends EventEmitter {
     });
     session.on('requestCancelled', (rid) => this.resolveRequest(id, rid, { decision: 'cancelled' }));
     session.on('rateLimit', (info) => this.emit('rateLimit', 'claude', info));
+    session.on('context', (ctx) => { const t = task(); if (t && ctx) { t.context = ctx; this.save(t); } });
     session.on('rateLimits', (snap) => this.emit('rateLimit', 'codex', snap));
     session.on('turnEnd', ({ isError, text, interrupted }) => {
       const t = task(); if (!t) return;
@@ -439,6 +447,32 @@ class TaskManager extends EventEmitter {
       throw new Error('This request is no longer waiting for an answer.');
     }
     this.resolveRequest(id, requestId, response);
+  }
+
+  // Reasoning effort. Claude applies it to the running session at once; Codex from the next turn.
+  async setEffort(id, effort) {
+    const t = this.must(id);
+    const value = normalizeEffort(t.agent, effort);
+    if (effort && !value) throw new Error(`${t.agent === 'codex' ? 'Codex' : 'Claude'} has no "${effort}" effort level.`);
+    if (value === (t.effort || '')) return t;
+    t.effort = value;
+    const entry = this.live.get(id);
+    if (entry?.session.setEffort) {
+      try { await entry.session.setEffort(t); } catch { this.closeSession(id, { keepFolder: true }); }
+    }
+    this.save(t);
+    return t;
+  }
+
+  // How full the context window is: the latest reading, refreshed from a live Claude session
+  // (from the last response and local estimates, so no extra API requests).
+  async contextUsage(id) {
+    const t = this.must(id);
+    const entry = this.live.get(id);
+    if (entry?.session.readContext && !BUSY.has(t.status)) {
+      try { const ctx = await entry.session.readContext(); if (ctx) { t.context = ctx; this.save(t); } } catch { /* keep the last reading */ }
+    }
+    return t.context || null;
   }
 
   async setAutonomy(id, level) {

@@ -271,10 +271,76 @@ const SUGGESTIONS = [
 
 function loadNewDefaults() {
   const { defaultAgent, defaultAutonomy } = state.settings;
+  const agent = localStorage.getItem('agora.provider') || defaultAgent || 'claude';
   return {
-    agent: localStorage.getItem('agora.provider') || defaultAgent || 'claude',
+    agent,
+    effort: localStorage.getItem(`agora.effort.${agent}`) || '',
     autonomy: AUTONOMY[defaultAutonomy] ? defaultAutonomy : 'ask',
   };
+}
+
+const EFFORT_LEVELS = {
+  claude: [['', 'Default'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']],
+  codex: [['', 'Default'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high']],
+};
+function effortOptions(agent, selected) {
+  return EFFORT_LEVELS[agent === 'codex' ? 'codex' : 'claude'].map(([v, label]) =>
+    `<option value="${v}" ${(selected || '') === v ? 'selected' : ''}>${v ? `Effort: ${label}` : 'Effort: default'}</option>`).join('');
+}
+
+function tokensText(n) {
+  if (n == null) return '?';
+  if (n >= 1e6) return `${+(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
+}
+
+// Ring next to Send showing how full the context window is.
+function paintContext(root, t) {
+  const btn = $('[data-context]', root);
+  if (!btn) return;
+  const c = t?.context;
+  if (!c || !c.max) { btn.hidden = true; return; }
+  btn.hidden = false;
+  const p = Math.max(0, Math.min(100, c.percent ?? (c.used / c.max) * 100));
+  const r = 7; const len = 2 * Math.PI * r;
+  btn.className = `ctx-ring ${p >= 85 ? 'high' : p >= 60 ? 'mid' : ''}`;
+  btn.title = `Context: ${tokensText(c.used)} of ${tokensText(c.max)} (${Math.round(p)}%)`;
+  btn.innerHTML = `<svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="${r}" class="bg"/><circle cx="9" cy="9" r="${r}" class="fg" stroke-dasharray="${(p / 100) * len} ${len}" transform="rotate(-90 9 9)"/></svg>`;
+}
+
+async function showContext(btn, id) {
+  const old = $('#ctx-pop');
+  if (old) { old.remove(); return; }
+  const pop = document.createElement('div');
+  pop.id = 'ctx-pop';
+  document.body.appendChild(pop);
+  const place = () => {
+    const r = btn.getBoundingClientRect();
+    pop.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
+    pop.style.bottom = `${window.innerHeight - r.top + 8}px`;
+  };
+  const fill = (c) => {
+    if (!c || !c.max) { pop.innerHTML = '<div class="muted">No reading yet. It appears after the first reply.</div>'; return; }
+    const pct = (n) => `${((n / c.max) * 100).toFixed(1)}%`;
+    const rows = c.categories.filter((x) => x.kind !== 'deferred').sort((a, b) => b.tokens - a.tokens);
+    const deferred = c.categories.filter((x) => x.kind === 'deferred');
+    const p = Math.min(100, (c.used / c.max) * 100);
+    pop.innerHTML = `
+      <div class="ctx-title"><b>Context</b><span>${tokensText(c.used)}/${tokensText(c.max)} (${Math.round(p)}%)</span></div>
+      <i class="ctx-bar"><i style="width:${p}%"></i></i>
+      ${rows.map((x) => `<div class="ctx-row ${x.kind}"><span>${esc(x.name)}</span><span>${pct(x.tokens)}</span></div>`).join('')}
+      ${deferred.length ? `<div class="ctx-note">Loaded on demand. Not counted in the used total.</div>
+        ${deferred.map((x) => `<div class="ctx-row deferred"><span>${esc(x.name)}</span><span>${tokensText(x.tokens)}</span></div>`).join('')}` : ''}
+      <div class="ctx-note">${c.model ? `${esc(c.model)} · ` : ''}updated ${ago(c.at)}</div>`;
+    place();
+  };
+  pop.onclick = (e) => e.stopPropagation();
+  fill(state.tasks.get(id)?.context);
+  place();
+  setTimeout(() => document.addEventListener('click', () => pop.remove(), { once: true }), 0);
+  const fresh = await api.tasks.context(id).catch(() => null);
+  if (pop.isConnected && fresh) fill(fresh);
 }
 
 function permissionOptions(selected) {
@@ -421,8 +487,10 @@ function composerHtml(isNew) {
         ${isNew ? `<div class="seg" data-agent><button data-value="claude" title="Claude Code">${agentIcon('claude')}Claude</button><button data-value="codex" title="Codex (ChatGPT plan)">${agentIcon('codex')}Codex</button></div>` : ''}
         <span class="folder-btn" data-folder></span>
         <select class="level-select" data-level aria-label="Permissions">${permissionOptions()}</select>
+        <select class="level-select" data-effort aria-label="Reasoning effort" title="How much the model thinks before answering. Higher is slower and uses more of your plan."></select>
         <span class="spacer"></span>
         <span class="hint" data-hint></span>
+        <button class="ctx-ring" data-context hidden></button>
         <button class="btn primary" data-send>Send</button>
       </div>
       <input type="file" multiple hidden data-file>
@@ -457,16 +525,35 @@ function mountComposer(t) {
     $('option[value=read]', level).disabled = true;
   }
 
+  const effort = $('[data-effort]', root);
+  const paintEffort = () => {
+    const agent = t ? t.agent : nc.agent;
+    const valid = EFFORT_LEVELS[agent === 'codex' ? 'codex' : 'claude'].some(([v]) => v === (session.effort || ''));
+    if (!valid) session.effort = '';
+    effort.innerHTML = effortOptions(agent, session.effort);
+  };
+  effort.onchange = async () => {
+    const value = effort.value;
+    if (!t) { nc.effort = value; localStorage.setItem(`agora.effort.${nc.agent}`, value); return; }
+    effort.disabled = true;
+    const result = await attempt(() => api.tasks.setEffort(t.id, value));
+    effort.disabled = false;
+    if (!result) effort.value = t.effort || '';
+  };
+  $('[data-context]', root).onclick = (e) => { e.stopPropagation(); if (t) showContext(e.currentTarget, t.id); };
+
   const providers = $$('[data-agent] button', root);
   const paintProvider = () => {
     for (const b of providers) {
       b.classList.toggle('active', b.dataset.value === nc.agent);
       b.setAttribute('aria-pressed', String(b.dataset.value === nc.agent));
     }
+    paintEffort();
     refreshComposer(key);
   };
   providers.forEach((b) => { b.onclick = () => {
     nc.agent = b.dataset.value;
+    nc.effort = localStorage.getItem(`agora.effort.${nc.agent}`) || '';
     localStorage.setItem('agora.provider', nc.agent);
     paintProvider();
   }; });
@@ -575,6 +662,7 @@ function refreshComposer(key) {
     : `Message ${who}…`;
   $('[data-send]', root).textContent = busy ? 'Queue' : 'Send';
   $('[data-hint]', root).textContent = busy ? 'Queued messages go out when the agent finishes' : '';
+  paintContext(root, t);
   const pend = $('.pending', root);
   const items = t?.pending || [];
   pend.innerHTML = items.length ? `<div class="pending-head">Queued (${items.length})</div>` + items.map((p) => `
@@ -897,7 +985,7 @@ api.tasks.onUpdate((t) => {
   state.tasks.set(t.id, t);
   // Re-render the header only when something it shows changes; otherwise patch the live parts.
   const changed = !prev || prev.status !== t.status || prev.sessionId !== t.sessionId || prev.title !== t.title || prev.projectId !== t.projectId
-    || prev.autonomy !== t.autonomy || prev.live !== t.live || prev.model !== t.model || prev.addDirs.join('\n') !== t.addDirs.join('\n');
+    || prev.autonomy !== t.autonomy || prev.effort !== t.effort || prev.live !== t.live || prev.model !== t.model || prev.addDirs.join('\n') !== t.addDirs.join('\n');
   library.render();
   if (state.conv.selected === t.id) {
     if (changed) renderConvMain();

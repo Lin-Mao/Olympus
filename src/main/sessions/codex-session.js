@@ -111,6 +111,8 @@ class CodexSession extends EventEmitter {
       approvalPolicy: p.approvalPolicy, sandboxPolicy: p.sandboxPolicy, approvalsReviewer: p.approvalsReviewer,
     };
     if (this.task.model) params.model = this.task.model;
+    // Applies to this turn and the ones after it; null goes back to the model's default.
+    if (this.task.effort || this.effortSent) { params.effort = this.task.effort || null; this.effortSent = !!this.task.effort; }
     try {
       const r = await this.rpc.call('turn/start', params, 30000);
       if (r?.turn?.id) this.turnId = r.turn.id;
@@ -124,7 +126,26 @@ class CodexSession extends EventEmitter {
   onNotification(method, p) {
     if (p.threadId && this.threadId && p.threadId !== this.threadId) return; // another thread (subagent)
     if (method === 'turn/started' && p.turn?.id) { this.turnId = p.turn.id; return; }
-    if (method === 'thread/tokenUsage/updated') { this.usage = p.tokenUsage?.last || null; return; }
+    if (method === 'thread/tokenUsage/updated') {
+      this.usage = p.tokenUsage?.last || null;
+      const last = this.usage;
+      const max = p.tokenUsage?.modelContextWindow || 0;
+      if (last) {
+        // What the model saw on the last request: the whole conversation so far plus its reply.
+        const used = last.totalTokens || (last.inputTokens || 0) + (last.outputTokens || 0);
+        this.emit('context', {
+          used, max, percent: max ? Math.round((used / max) * 1000) / 10 : null, model: this.task.model || '',
+          categories: [
+            { id: 'cached', name: 'Cached input', tokens: last.cachedInputTokens || 0, kind: 'used' },
+            { id: 'input', name: 'New input', tokens: Math.max(0, (last.inputTokens || 0) - (last.cachedInputTokens || 0)), kind: 'used' },
+            { id: 'output', name: 'Output', tokens: last.outputTokens || 0, kind: 'used' },
+            ...(max ? [{ id: 'free_space', name: 'Free space', tokens: Math.max(0, max - used), kind: 'free' }] : []),
+          ].filter((c) => c.tokens > 0),
+          at: Date.now(),
+        });
+      }
+      return;
+    }
     if (method === 'account/rateLimits/updated') { this.emit('rateLimits', p.rateLimits); return; }
     if (method === 'turn/completed') {
       const t = p.turn || {};
@@ -218,6 +239,7 @@ class CodexSession extends EventEmitter {
   }
 
   async setAutonomy(task) { this.task = task; } // applies from the next turn
+  async setEffort(task) { this.task = { ...this.task, effort: task.effort }; } // likewise
 
   async readRateLimits() {
     return this.rpc.call('account/rateLimits/read', {}, 15000);

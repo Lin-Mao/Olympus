@@ -174,6 +174,19 @@ async function drive(win) {
   r.pastedChip = await js(`document.querySelector('#composer .att-chip .nm').textContent`);
   await shot('9-paste');
 
+  // 9. Effort and context: the ring appears after a reply, opens a breakdown, effort changes apply.
+  await waitFor(`!document.querySelector('#composer [data-context]').hidden`);
+  r.ringTitle = await js(`document.querySelector('#composer [data-context]').title`);
+  await js(`document.querySelector('#composer [data-context]').click()`);
+  await waitFor(`document.querySelector('#ctx-pop .ctx-row')`);
+  r.contextPopover = await js(`document.querySelector('#ctx-pop').innerText.replace(/\\s+/g, ' ').trim()`);
+  await shot('10-context');
+  await js(`document.body.click()`);
+  r.effortOptions = await js(`[...document.querySelectorAll('#composer [data-effort] option')].map(o => o.textContent)`);
+  await js(`(() => { const s = document.querySelector('#composer [data-effort]'); s.value = 'high'; s.dispatchEvent(new Event('change')); })()`);
+  await waitFor(`document.querySelector('#composer [data-effort]')?.value === 'high' && !document.querySelector('#composer [data-effort]').disabled`);
+  const convId = await js(`document.querySelector('.session-row.selected')?.dataset.session`);
+  r.effortSaved = await js(`window.agora.tasks.list().then(l => l.find(t => t.id === ${JSON.stringify(convId)})?.effort)`);
   r.conversations = await js(`document.querySelectorAll('#session-list .session-row').length`);
   r.errors = errors;
   const assert = require('node:assert/strict');

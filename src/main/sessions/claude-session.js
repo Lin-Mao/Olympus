@@ -66,6 +66,7 @@ class ClaudeSession extends EventEmitter {
     };
     if (this.task.sessionId) options.resume = this.task.sessionId;
     if (this.task.model) options.model = this.task.model;
+    if (this.task.effort) options.effort = this.task.effort;
     if (o.tools) options.tools = o.tools;
     if (o.additionalDirectories.length) options.additionalDirectories = o.additionalDirectories;
     if (this.executable) options.pathToClaudeCodeExecutable = this.executable;
@@ -81,7 +82,11 @@ class ClaudeSession extends EventEmitter {
           if (ev.kind === 'session') { if (ev.sessionId) this.emit('session', ev.sessionId); continue; }
           if (ev.kind === 'rate_limit') { this.emit('rateLimit', ev.info); continue; }
           this.emit('event', ev);
-          if (ev.kind === 'result') { this.turnActive = false; this.emit('turnEnd', { isError: ev.isError, text: ev.text }); }
+          if (ev.kind === 'result') {
+            this.turnActive = false;
+            this.emit('turnEnd', { isError: ev.isError, text: ev.text });
+            this.readContext().then((ctx) => ctx && this.emit('context', ctx)).catch(() => {});
+          }
         }
       }
     } catch (err) {
@@ -177,6 +182,25 @@ class ClaudeSession extends EventEmitter {
   async interrupt() {
     this.cancelPending('Stopped by the user.');
     if (this.query && !this.closed) { try { await this.query.interrupt(); } catch { /* already idle */ } }
+  }
+
+  async setEffort(task) {
+    this.task = { ...this.task, effort: task.effort };
+    // null returns to the model's default effort.
+    if (this.query && !this.closed) await this.query.applyFlagSettings({ effortLevel: task.effort || null });
+  }
+
+  // Context window use, from the last response's usage and local estimates (no token-count calls).
+  async readContext() {
+    if (!this.query || this.closed || !this.query.getContextUsage) return null;
+    const r = await this.query.getContextUsage({ detail: 'summary' });
+    if (!r || typeof r.totalTokens !== 'number') return null;
+    const max = r.rawMaxTokens || r.maxTokens || 0;
+    return {
+      used: r.totalTokens, max, percent: max ? Math.round((r.totalTokens / max) * 1000) / 10 : null, model: r.model || '',
+      categories: (r.categories || []).filter((c) => c.tokens > 0).map((c) => ({ id: c.id || '', name: c.name, tokens: c.tokens, kind: c.kind || (c.isDeferred ? 'deferred' : 'used') })),
+      at: Date.now(),
+    };
   }
 
   async setAutonomy(task) {

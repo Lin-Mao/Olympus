@@ -452,3 +452,26 @@ body.resizing iframe { pointer-events: none; }
 .shell-ico { font-family: var(--mono); font-size: 11px; margin-right: 6px; color: var(--text-3); }
 /* The sidebar's line-icon styles must not repaint the agent marks. */
 #rail .session-row .session-open svg.agent-ico, #rail svg.agent-ico { fill: none; stroke: none; width: 11px; height: 11px; color: var(--text); }
+
+/* Reasoning effort and context window */
+.composer2 [data-effort] { max-width: 150px; }
+.ctx-ring { border: 0; background: none; width: 28px; height: 28px; padding: 5px; border-radius: 7px; cursor: pointer; display: inline-grid; place-items: center; }
+.ctx-ring[hidden] { display: none; }
+.ctx-ring:hover { background: var(--bg-3); }
+.ctx-ring svg { width: 18px; height: 18px; }
+.ctx-ring circle { fill: none; stroke-width: 2.4; }
+.ctx-ring .bg { stroke: var(--bg-4); }
+.ctx-ring .fg { stroke: var(--text-2); stroke-linecap: round; }
+.ctx-ring.mid .fg { stroke: var(--warn); }
+.ctx-ring.high .fg { stroke: var(--err); }
+#ctx-pop { position: fixed; z-index: 60; width: 300px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; box-shadow: 0 10px 30px rgba(0,0,0,.25); font-size: 13px; }
+.ctx-title { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.ctx-title b { font-size: 15px; }
+.ctx-title span { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.ctx-bar { display: block; height: 7px; border-radius: 4px; background: var(--bg-4); overflow: hidden; margin-bottom: 10px; }
+.ctx-bar > i { display: block; height: 100%; background: var(--text); border-radius: 4px; }
+.ctx-row { display: flex; justify-content: space-between; padding: 3px 0; font-variant-numeric: tabular-nums; }
+.ctx-row span:last-child { color: var(--text-2); }
+.ctx-row.free span:first-child, .ctx-row.buffer span:first-child { color: var(--text-2); }
+.ctx-row.deferred { color: var(--text-3); }
+.ctx-note { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; color: var(--text-3); font-size: 12px; }
