@@ -6,6 +6,12 @@
 //            Same internal endpoint Orca uses; it is undocumented and may change.
 // Codex:  `account/rateLimits/read` and `account/rateLimits/updated` from `codex app-server`
 //         (a live chat's server, or a short-lived one), using Codex's own sign-in.
+//
+// Readings from live conversations cost nothing and are always used. Asking the accounts directly
+// is kept rare so the services do not see Agora as a scraper: automatic checks happen at most once
+// per `usageCheckMinutes` (default 60, persisted across restarts) and only when no fresher reading
+// exists; a manual Refresh is allowed once a minute; failures back off exponentially up to 6 hours,
+// honouring Retry-After.
 const { EventEmitter } = require('events');
 const { execFile } = require('child_process');
 const fs = require('fs');
@@ -14,7 +20,11 @@ const { claudeHome } = require('./env');
 const { CodexRpc } = require('./sessions/codex-rpc');
 
 const OAUTH_USAGE_URL = process.env.AGORA_CLAUDE_USAGE_URL || 'https://api.anthropic.com/api/oauth/usage'; // override for tests
-const POLL_MS = 15 * 60 * 1000;
+const TICK_MS = 5 * 60 * 1000;          // how often to consider an automatic check (cheap, no request)
+const MANUAL_GAP_MS = 60 * 1000;        // Refresh button: at most once a minute per provider
+const MIN_BACKOFF_MS = 15 * 60 * 1000;
+const RATE_LIMIT_BACKOFF_MS = 30 * 60 * 1000;
+const MAX_BACKOFF_MS = 6 * 60 * 60 * 1000;
 
 function toMs(v) {
   if (v == null || v === '') return null;
@@ -98,7 +108,7 @@ function readClaudeToken(env) {
 }
 
 class UsageService extends EventEmitter {
-  constructor({ settings, tasks, getEnv, resolveAgents, fetchImpl, readToken, codexRpcFactory } = {}) {
+  constructor({ settings, tasks, getEnv, resolveAgents, fetchImpl, readToken, codexRpcFactory, stateFile } = {}) {
     super();
     this.settings = settings;
     this.tasks = tasks;
@@ -113,6 +123,10 @@ class UsageService extends EventEmitter {
     };
     this.timer = null;
     this.inflight = {};
+    // When each account was last asked, and when it may be asked again after a failure.
+    this.stateFile = stateFile || null;
+    this.checks = { claude: { lastAt: 0, retryAt: 0, backoff: 0 }, codex: { lastAt: 0, retryAt: 0, backoff: 0 } };
+    try { if (stateFile) Object.assign(this.checks, JSON.parse(fs.readFileSync(stateFile, 'utf8'))); } catch { /* first run */ }
     if (tasks) tasks.on('rateLimit', (provider, data) => this.fromSession(provider, data));
   }
 
@@ -146,15 +160,54 @@ class UsageService extends EventEmitter {
     }
   }
 
+  saveChecks() {
+    if (!this.stateFile) return;
+    try { fs.writeFileSync(this.stateFile, JSON.stringify(this.checks)); } catch { /* not fatal */ }
+  }
+
+  autoMinutes() {
+    const m = Number(this.settings?.get().usageCheckMinutes ?? 60);
+    return m <= 0 ? 0 : Math.max(30, m || 60);
+  }
+
+  // Refresh button: asks the accounts, but not more than once a minute and not during a back-off.
   async refresh(which = ['claude', 'codex']) {
-    await Promise.all(which.map((p) => this.refreshOne(p)));
+    const now = Date.now();
+    const due = which.filter((p) => now - this.checks[p].lastAt >= MANUAL_GAP_MS && now >= this.checks[p].retryAt);
+    await Promise.all(due.map((p) => this.refreshOne(p)));
     return this.get();
+  }
+
+  // Automatic check: only when the reading is old, the last request was long ago, and Agora is visible.
+  autoRefresh() {
+    const mins = this.autoMinutes();
+    if (!mins || (this.isPaused && this.isPaused())) return;
+    const gap = mins * 60000;
+    const now = Date.now();
+    for (const p of ['claude', 'codex']) {
+      const c = this.checks[p];
+      if (now - (this.state[p].updatedAt || 0) < gap || now - c.lastAt < gap || now < c.retryAt) continue;
+      this.refreshOne(p).catch(() => {});
+    }
   }
 
   refreshOne(provider) {
     if (!this.inflight[provider]) {
+      const c = this.checks[provider];
+      c.lastAt = Date.now();
+      this.saveChecks();
       const run = provider === 'claude' ? this.refreshClaude() : this.refreshCodex();
-      this.inflight[provider] = run.catch((err) => this.update(provider, { error: err.message || String(err) })).finally(() => { this.inflight[provider] = null; });
+      this.inflight[provider] = run
+        .then(() => { c.backoff = 0; c.retryAt = 0; })
+        .catch((err) => {
+          // Back off: double each time, longer when the server said "too many requests".
+          const floor = err.status === 429 ? RATE_LIMIT_BACKOFF_MS : MIN_BACKOFF_MS;
+          c.backoff = Math.min(MAX_BACKOFF_MS, Math.max(floor, (c.backoff || 0) * 2, (err.retryAfter || 0) * 1000));
+          c.retryAt = Date.now() + c.backoff;
+          const when = new Date(c.retryAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+          this.update(provider, { error: `${err.message || String(err)} Next check after ${when}.` });
+        })
+        .finally(() => { this.inflight[provider] = null; this.saveChecks(); });
     }
     return this.inflight[provider];
   }
@@ -169,7 +222,13 @@ class UsageService extends EventEmitter {
       headers: { Authorization: `Bearer ${oauth.accessToken}`, 'anthropic-beta': 'oauth-2025-04-20', 'Content-Type': 'application/json', 'User-Agent': 'agora/0.2' },
       signal: AbortSignal.timeout(10000),
     });
-    if (!res.ok) throw new Error(res.status === 401 ? 'Claude Code sign-in expired. Run claude once to refresh it.' : `Claude usage request failed (${res.status}).`);
+    if (!res.ok) {
+      const err = new Error(res.status === 401 ? 'Claude Code sign-in expired. Run claude once to refresh it.'
+        : res.status === 429 ? 'Anthropic asked Agora to check less often.' : `Claude usage request failed (${res.status}).`);
+      err.status = res.status;
+      err.retryAfter = Number(res.headers?.get?.('retry-after')) || 0;
+      throw err;
+    }
     const m = mapClaudeOAuth(await res.json());
     this.update('claude', { windows: this.merge('claude', m.windows), credits: m.credits, plan: oauth.subscriptionType || this.state.claude.plan, source: 'account', error: null, blocked: m.windows.some((w) => w.usedPercent >= 100) });
   }
@@ -193,8 +252,8 @@ class UsageService extends EventEmitter {
   }
 
   start() {
-    setTimeout(() => this.refresh().catch(() => {}), 3000);
-    this.timer = setInterval(() => { if (!this.isPaused || !this.isPaused()) this.refresh().catch(() => {}); }, POLL_MS);
+    setTimeout(() => this.autoRefresh(), 5000);
+    this.timer = setInterval(() => this.autoRefresh(), TICK_MS);
     if (this.timer.unref) this.timer.unref();
   }
 
