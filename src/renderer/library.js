@@ -1,5 +1,6 @@
 // One navigator for sessions and live terminals.
 import { esc } from './md.js';
+import { agentIcon } from './icons.js';
 
 const api = window.agora;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -41,7 +42,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       <button class="session-open" data-action="open" title="${esc(t.title)}">
         ${icon(terminal ? 'terminal' : 'session')}
         <span class="session-label"><span class="session-title">${esc(t.title)}</span>
-          <span class="session-meta"><span class="${t.agent}">${agent}</span> ·
+          <span class="session-meta"><span class="${t.agent}">${agentIcon(t.agent)}${agent}</span> ·
           ${status ? `<span class="state-${t.status}">${status}</span>` : terminal ? 'Terminal' : ago(t.updatedAt || t.createdAt)}</span>
         </span>
         ${t.pinned ? icon('pin') : ''}

@@ -439,3 +439,16 @@ body.resizing iframe { pointer-events: none; }
 .small { font-size: 12px; }
 .ask-btn { position: fixed; z-index: 40; background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 6px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
 .ask-btn:hover { background: var(--accent-2); }
+
+/* Agent marks (Claude, OpenAI) next to agent names */
+.agent-ico { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; margin-right: .4em; }
+.agent-ico.codex { color: var(--text); }
+.badge .agent-ico { width: 11px; height: 11px; margin-right: 4px; vertical-align: -1.5px; }
+.seg button:has(.agent-ico), .btn:has(.agent-ico), .u-chip:has(.agent-ico) { display: inline-flex; align-items: center; }
+.seg button .agent-ico, .btn .agent-ico { margin-right: 6px; }
+.seg button:not(.active) .agent-ico { opacity: .8; }
+.u-chip .agent-ico { width: 13px; height: 13px; margin-right: 5px; }
+.session-meta .agent-ico { width: 11px; height: 11px; margin-right: 3px; vertical-align: -1.5px; }
+.shell-ico { font-family: var(--mono); font-size: 11px; margin-right: 6px; color: var(--text-3); }
+/* The sidebar's line-icon styles must not repaint the agent marks. */
+#rail .session-row .session-open svg.agent-ico, #rail svg.agent-ico { fill: none; stroke: none; width: 11px; height: 11px; color: var(--text); }

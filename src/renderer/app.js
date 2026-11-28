@@ -1,4 +1,5 @@
 import { createLibrary } from './library.js';
+import { agentIcon, decorateIcons } from './icons.js';
 import { esc, renderMarkdown } from './md.js';
 import { createSide, previewBlocks, kindOf, kindIcon, kindLabel } from './preview.js';
 
@@ -59,6 +60,7 @@ function bytes(n) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 function agentLabel(a) { return a === 'codex' ? 'Codex' : 'Claude'; }
+const agentBadge = (a, extra = '') => `<span class="badge ${a}">${agentIcon(a)}${agentLabel(a)}${extra}</span>`;
 const isBusy = (t) => !!t && ['running', 'queued', 'stopping', 'waiting'].includes(t.status);
 const STATUS_LABEL = { running: 'working', waiting: 'needs you', queued: 'queued', stopping: 'stopping', done: 'idle', failed: 'error', stopped: 'stopped' };
 const AUTONOMY = {
@@ -359,7 +361,7 @@ function renderConvMain() {
       <button class="icon-btn side-btn ${side.isOpen() ? 'on' : ''}" id="c-side" title="Preview and files">◨</button>
     </div>
     <div class="chat-facts">
-      <span class="badge ${t.agent}">${agentLabel(t.agent)}${t.model ? ' · ' + esc(t.model) : ''}</span>
+      ${agentBadge(t.agent, t.model ? ' · ' + esc(t.model) : '')}
       <button class="btn small ghost session-project" title="Edit session or move to a project">${esc(library.project(t.projectId)?.name || 'No project')}</button>
       ${t.worktreeBranch ? `<span class="branch">⑂ ${esc(t.worktreeBranch)}</span>` : ''}
       <span class="link" id="c-cwd" title="${esc(t.cwd)}">📁 ${t.ownFolder ? 'Session files' : esc(folderName)}</span>
@@ -398,7 +400,7 @@ function composerHtml(isNew) {
       <textarea rows="1" data-input></textarea>
       <div class="tools">
         <button class="icon-btn" data-attach title="Attach files. You can also drop or paste them.">＋</button>
-        ${isNew ? `<div class="seg" data-agent><button data-value="claude">Claude</button><button data-value="codex">Codex</button></div>` : ''}
+        ${isNew ? `<div class="seg" data-agent><button data-value="claude" title="Claude Code">${agentIcon('claude')}Claude</button><button data-value="codex" title="Codex (ChatGPT plan)">${agentIcon('codex')}Codex</button></div>` : ''}
         <span class="folder-btn" data-folder></span>
         <select class="level-select" data-level aria-label="Permissions">${permissionOptions()}</select>
         <span class="spacer"></span>
@@ -981,7 +983,7 @@ function renderTabs() {
   tabs.innerHTML = [...state.terms.values()].map((t) => `
     <div class="tab ${t.info.id === state.activeTerm ? 'active' : ''}" data-id="${t.info.id}" title="${esc(t.info.cwd)}">
       <span class="dot ${termStatus(t)}"></span>
-      <span class="badge ${t.info.kind === 'shell' ? '' : t.info.kind}">${t.info.kind === 'shell' ? 'sh' : agentLabel(t.info.kind)}</span>
+      ${t.info.kind === 'shell' ? '<span class="badge">sh</span>' : agentBadge(t.info.kind)}
       <span class="t">${esc(t.info.title.replace(/^(Claude|Codex|Shell) · /, ''))}</span>
       <button class="x" title="Close">×</button>
     </div>`).join('');
@@ -1068,7 +1070,7 @@ function renderHistList() {
     return `<div class="item ${state.hist.selected === s.file ? 'selected' : ''}" data-file="${esc(s.file)}">
       <div class="body">
         <div class="title">${esc(s.title)}</div>
-        <div class="meta"><span class="badge ${s.agent}">${agentLabel(s.agent)}</span><span>${ago(s.updatedAt)}</span><span>·</span><span class="path">${esc(tilde(s.cwd || ''))}</span></div>
+        <div class="meta">${agentBadge(s.agent)}<span>${ago(s.updatedAt)}</span><span>·</span><span class="path">${esc(tilde(s.cwd || ''))}</span></div>
         ${snip ? `<div class="snippet">${highlight(snip, state.hist.query)}</div>` : ''}
       </div></div>`;
   }).join('');
@@ -1090,7 +1092,7 @@ async function selectSession(file) {
   main.innerHTML = `
     <div class="hist-head">
       <h1>${esc(s.title)}</h1>
-      <div class="facts"><span class="badge ${s.agent}">${agentLabel(s.agent)}</span><span>${esc(tilde(s.cwd || 'unknown folder'))}</span>${s.gitBranch ? `<span>⎇ ${esc(s.gitBranch)}</span>` : ''}<span>${new Date(s.updatedAt).toLocaleString()}</span><span>${bytes(s.size)}</span></div>
+      <div class="facts">${agentBadge(s.agent)}<span>${esc(tilde(s.cwd || 'unknown folder'))}</span>${s.gitBranch ? `<span>⎇ ${esc(s.gitBranch)}</span>` : ''}<span>${new Date(s.updatedAt).toLocaleString()}</span><span>${bytes(s.size)}</span></div>
       <div class="actions">
         <button class="btn primary small" id="h-resume" ${s.cwd ? '' : 'disabled'}>Resume in terminal</button>
         <button class="btn small" id="h-task" ${s.cwd ? '' : 'disabled'}>Continue in Agora</button>
@@ -1236,10 +1238,11 @@ function renderUsage() {
   if (!bar) return;
   const chip = (key, name) => {
     const p = u?.[key];
-    if (!p || (!p.windows.length && !p.error)) return `<button class="u-chip" data-p="${key}"><b>${name}</b> <span class="muted">…</span></button>`;
-    if (!p.windows.length) return `<button class="u-chip" data-p="${key}" title="${esc(p.error)}"><b>${name}</b> <span class="muted">unavailable</span></button>`;
+    const label = `${agentIcon(key)}<b>${name}</b>`;
+    if (!p || (!p.windows.length && !p.error)) return `<button class="u-chip" data-p="${key}">${label} <span class="muted">…</span></button>`;
+    if (!p.windows.length) return `<button class="u-chip" data-p="${key}" title="${esc(p.error)}">${label} <span class="muted">unavailable</span></button>`;
     const ws = p.windows.slice(0, 2).map((w) => `<span class="u-win ${level(w.usedPercent)}" title="${esc(w.label)}: ${Math.round(w.usedPercent)}% used${w.resetsAt ? ', resets in ' + untilText(w.resetsAt) : ''}">${esc(w.label)} <i class="u-bar"><i style="width:${Math.min(100, w.usedPercent)}%"></i></i> ${Math.round(w.usedPercent)}%</span>`).join('');
-    return `<button class="u-chip ${p.blocked ? 'blocked' : ''}" data-p="${key}"><b>${name}</b>${ws}</button>`;
+    return `<button class="u-chip ${p.blocked ? 'blocked' : ''}" data-p="${key}">${label}${ws}</button>`;
   };
   bar.innerHTML = chip('claude', 'Claude') + chip('codex', 'Codex');
   $$('.u-chip', bar).forEach((b) => { b.onclick = (e) => { e.stopPropagation(); toggleUsagePopover(); }; });
@@ -1306,6 +1309,7 @@ api.onOpen(({ id }) => {
 // =====================================================================
 
 (async function boot() {
+  decorateIcons();
   state.settings = await attempt(() => api.settings.get()) || {};
   state.info = await attempt(() => api.info()) || {};
   if (state.info.platform !== 'darwin') {
