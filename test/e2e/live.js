@@ -30,6 +30,7 @@ module.exports = async function testLive({ js, waitFor, shot, projCwd }) {
   assert.equal(await js(`${row('Outside')}.querySelector('.doing').textContent`), 'Bash: bench --final');
   assert.ok(await js(`${row('Outside')}.querySelectorAll('.live-cell.tool').length > 10`));
   assert.equal(await js(`document.querySelector('[data-view=live] .rail-badge').textContent`), '1');
+  assert.equal(await js(`getComputedStyle(document.querySelector('[data-view=live] .rail-badge')).position`), 'absolute');
   await js(`(() => { const s = ${row('Outside')}.querySelector('.live-strip'); const b = s.getBoundingClientRect(); s.dispatchEvent(new MouseEvent('mousemove', { clientX: b.right - 2, clientY: b.top + 5 })); })()`);
   assert.match(await js(`document.querySelector('.live-tip').textContent`), /Running a tool.*bench --final/);
   assert.ok(await js(`(() => { const [a, b] = document.querySelectorAll('.live-scale span'); const s = document.querySelector('.live-strip').getBoundingClientRect(); return Math.abs(a.getBoundingClientRect().left - s.left) < 3 && Math.abs(b.getBoundingClientRect().right - s.right) < 3; })()`));
