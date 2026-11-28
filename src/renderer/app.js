@@ -1,5 +1,6 @@
 import { createLibrary } from './library.js';
 import { createLive } from './live.js';
+import { cardHtml } from './session-card.js';
 import { agentIcon, decorateIcons } from './icons.js';
 import { createModelPicker, effortLabel } from './model-picker.js';
 import { esc, renderMarkdown } from './md.js';
@@ -484,8 +485,10 @@ function renderConvMain() {
       ${cost ? `<span>${cost}</span>` : ''}${tokens ? `<span>${tokens}</span>` : ''}
       <span title="${t.live ? 'The agent process is running' : 'Starts again on your next message'}">${t.live ? '● live' : '○ asleep'}</span>
     </div>
+    <div id="chat-card"></div>
     <div class="timeline chat-timeline" id="chat-timeline"></div>
     ${composerHtml(false)}`;
+  renderCard(t);
 
   $('#chat-main .session-project').onclick = () => library.editSession(t);
   $('#c-cwd').onclick = () => attempt(() => api.openPath(t.cwd));
@@ -503,6 +506,23 @@ function renderConvMain() {
   thread = makeThread($('#chat-timeline'), t.id);
   renderTimeline(thread);
   mountComposer(t);
+}
+
+// The session card: goal, progress and what is next for you, as of the last finished turn.
+const cardsLoading = new Set();
+function renderCard(t) {
+  const box = $('#chat-card');
+  if (!box || state.conv.selected !== t.id) return;
+  box.innerHTML = cardHtml(t, { busy: isBusy(t), loading: cardsLoading.has(t.id), ago });
+  const button = $('[data-card-refresh]', box);
+  if (button) button.onclick = async () => {
+    cardsLoading.add(t.id);
+    renderCard(t);
+    await attempt(() => api.tasks.refreshCard(t.id));
+    cardsLoading.delete(t.id);
+    const now = state.tasks.get(t.id);
+    if (now) renderCard(now);
+  };
 }
 
 // ---------- composer: message, attachments, folders, permissions ----------
@@ -1027,7 +1047,7 @@ api.tasks.onUpdate((t) => {
   library.render();
   if (state.conv.selected === t.id) {
     if (changed) renderConvMain();
-    else { updateWorking(thread); refreshComposer(t.id); refreshRequestCards(thread); }
+    else { renderCard(t); updateWorking(thread); refreshComposer(t.id); refreshRequestCards(thread); }
   }
   renderAttention();
 });
@@ -1332,6 +1352,8 @@ async function renderSettings() {
     <h2>Session activity</h2>
     <label class="field"><span>Put an idle agent to sleep after (minutes)</span><input class="input" type="number" min="1" max="1440" data-k="idleMinutes" value="${s.idleMinutes}" style="width:100px"><div class="hint">The agent process stops to save memory; your next message wakes it with the full conversation.</div></label>
     <label class="field check"><input type="checkbox" data-k="notifications" ${s.notifications ? 'checked' : ''}> <span>Notify me when a conversation finishes or needs me (only while Agora is in the background)</span></label>
+    <label class="field check"><input type="checkbox" data-k="sessionCards" ${s.sessionCards ? 'checked' : ''}> <span>Keep a short card for each session: its goal, progress and what is next for you</span></label>
+    <p class="hint">After each turn a small model (Haiku for Claude, a small GPT model for Codex) reads an excerpt of the session and updates the card. This uses a little of that provider's plan. When off, you can still update a card by hand.</p>
     <label class="field check"><input type="checkbox" data-k="claudeUseInstalled" ${s.claudeUseInstalled ? 'checked' : ''}> <span>Run Claude conversations on my installed <code>claude</code> instead of the runtime bundled with Agora</span></label>
     <h2>Usage</h2>
     <label class="field"><span>Ask the accounts for usage at most every (minutes)</span><input class="input" type="number" min="0" max="1440" data-k="usageCheckMinutes" value="${s.usageCheckMinutes ?? 60}" style="width:100px"><div class="hint">Readings that arrive during your conversations are free and always shown. Asking the accounts directly is kept rare (30 minutes at the least) so it does not look like scraping; 0 means only when you press Refresh. After an error or a "too many requests" answer Agora waits longer each time, up to 6 hours.</div></label>

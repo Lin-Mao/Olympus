@@ -11,7 +11,7 @@ fs.mkdirSync(outDir, { recursive: true });
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-pv-'));
 const userData = path.join(tmp, 'userData');
 fs.mkdirSync(userData, { recursive: true });
-fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ taskRoot: path.join(tmp, 'Agora'), defaultAutonomy: 'edits', claudeUsagePolling: false }));
+fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ taskRoot: path.join(tmp, 'Agora'), defaultAutonomy: 'edits', claudeUsagePolling: false, sessionCards: false }));
 process.env.AGORA_SESSION_FACTORY = path.join(__dirname, '..', 'fixtures', 'fake-session.js');
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude-home');
 process.env.CODEX_HOME = path.join(tmp, 'codex-home');

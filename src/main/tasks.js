@@ -104,12 +104,21 @@ class TaskManager extends EventEmitter {
     } catch { return []; }
   }
 
-  save(task) {
-    task.updatedAt = Date.now();
+  save(task, at = Date.now()) {
+    task.updatedAt = at;
     task.live = this.live.has(task.id);
     fs.mkdirSync(path.join(this.dir, task.id), { recursive: true });
     fs.writeFileSync(path.join(this.dir, task.id, 'task.json'), JSON.stringify(task, null, 2));
     this.emit('task', task);
+  }
+
+  // The session card is background work: it must not move the session up the list.
+  setCard(id, card) {
+    const t = this.must(id);
+    const at = t.updatedAt;
+    t.card = card;
+    this.save(t, at);
+    return t;
   }
 
   appendEvent(task, ev) {

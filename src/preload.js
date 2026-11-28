@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('agora', {
     setEffort: (id, effort) => call('tasks:setEffort', id, effort),
     configure: (id, patch) => call('tasks:configure', id, patch),
     context: (id) => call('tasks:context', id),
+    refreshCard: (id) => call('tasks:refreshCard', id),
     release: (id) => call('tasks:release', id),
     removePending: (id, pid) => call('tasks:removePending', id, pid),
     sendPendingNow: (id, pid) => call('tasks:sendPendingNow', id, pid),

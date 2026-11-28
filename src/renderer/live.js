@@ -1,6 +1,7 @@
 // Live view: what every session is doing now, with the last 10 minutes as colored blocks.
 import { esc } from './md.js';
 import { agentIcon } from './icons.js';
+import { cardLine } from './session-card.js';
 
 const STATES = {
   needs: { name: 'Needs you', group: 'Needs you' },
@@ -64,7 +65,7 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, m
     b.className = 'live-row';
     b.innerHTML = `
       <span class="live-state"><i></i><span class="n"></span><span class="t"></span></span>
-      <span class="live-what"><span class="name"><span class="badge"></span><span class="title"></span><span class="new" hidden>Finished</span><span class="spacer"></span><span class="model-label"></span><span class="ctx"></span><span class="hide" role="button" tabindex="-1" title="Hide until it gets busy again">×</span></span><span class="doing"></span><span class="where"></span></span>
+      <span class="live-what"><span class="name"><span class="badge"></span><span class="title"></span><span class="new" hidden>Finished</span><span class="spacer"></span><span class="model-label"></span><span class="ctx"></span><span class="hide" role="button" tabindex="-1" title="Hide until it gets busy again">×</span></span><span class="goal"></span><span class="doing"></span><span class="where"></span></span>
       <span class="live-strip" role="img">${'<i class="live-cell"></i>'.repeat(60)}</span>`;
     b.onclick = (e) => {
       if (e.target.classList.contains('hide')) {
@@ -131,8 +132,12 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, m
       }
     }
     const doing = b.querySelector('.doing');
-    text(doing, r.label || (r.state === 'idle' ? 'Waiting for your next message' : 'Thinking or writing'));
-    doing.title = r.label || '';
+    const note = r.state === 'idle' ? cardLine(r.card) : '';
+    text(doing, r.label || note || (r.state === 'idle' ? 'Waiting for your next message' : 'Thinking or writing'));
+    doing.title = r.label || note;
+    const goal = b.querySelector('.goal');
+    text(goal, r.card?.goal || '');
+    goal.title = r.card?.goal || '';
     const where = { agora: 'in Agora', terminal: 'Agora terminal', external: 'outside Agora' }[r.source];
     text(b.querySelector('.where'), [tilde(r.cwd), where].filter(Boolean).join(' · '));
     const strip = b.querySelector('.live-strip');

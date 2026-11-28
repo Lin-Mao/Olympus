@@ -26,6 +26,11 @@ const rateLimits = { primary: { usedPercent: 23, windowDurationMins: 300, resets
 
 async function runTurn(turnId, text) {
   notify('turn/started', { threadId, turn: { id: turnId, status: 'inProgress' } });
+  if (text.startsWith('<conversation>')) {   // Agora's session card request
+    notify('item/completed', { threadId, turnId, item: { type: 'agentMessage', id: 'm' + turnId, text: JSON.stringify({ goal: '分析这篇论文', progress: '已读完', next: '' }) } });
+    notify('turn/completed', { threadId, turn: { id: turnId, status: 'completed' } });
+    return;
+  }
   await sleep(150);
   notify('item/completed', { threadId, turnId, item: { type: 'reasoning', id: 'r' + turnId, summary: ['Planning the change.'], content: [] } });
   if (/approve|build/i.test(text)) {

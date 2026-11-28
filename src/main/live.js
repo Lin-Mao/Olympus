@@ -466,6 +466,7 @@ class LiveMonitor extends EventEmitter {
       rows.push(this.row({
         key: `agora:${t.id}`, source: 'agora', agent: t.agent, openId: t.id, title: t.title, cwd: t.cwd, projectId: t.projectId || null,
         model: t.model || '', effort: t.effort || '', fast: !!t.fast,
+        card: t.card || null, turns: t.turns || 0,
         context: t.context?.max ? { used: t.context.used, max: t.context.max } : null,
       }, a, now));
     }

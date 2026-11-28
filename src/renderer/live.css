@@ -32,7 +32,9 @@
 .live-what { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .live-what .name { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .live-what .title { font-weight: 550; }
-.live-what .title, .live-what .doing, .live-what .where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-what .title, .live-what .goal, .live-what .doing, .live-what .where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-what .goal { font-size: 12.5px; }
+.live-what .goal:empty { display: none; }
 .live-what .doing { color: var(--text-2); font-size: 12.5px; }
 .live-what .where { color: var(--text-3); font-size: 11.5px; }
 .live-tools { display: flex; gap: 8px; -webkit-app-region: no-drag; }

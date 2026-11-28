@@ -23,6 +23,8 @@ function plan(body) {
     const out = typeof result.content === 'string' ? result.content : (result.content || []).map((x) => x.text || '').join('');
     return { text: `Tool said: ${out.slice(0, 200)}` };
   }
+  // Agora's session card request (src/main/session-cards.js).
+  if (text.startsWith('<conversation>')) return { text: JSON.stringify({ goal: 'Learn how <b>mixture of experts</b> works', progress: 'Explained routing and active experts', next: /run ls/.test(text) ? '' : 'Pick the next topic' }) };
   const userText = text.replace(/<[^>]+>[\s\S]*?<\/[^>]+>/g, '').trim();
   if (/run ls/i.test(userText) && hasTool('Bash')) return { tool: { name: 'Bash', input: { command: 'touch made-by-claude.txt && ls', description: 'Create a file and list files' } } };
   if (/ask me/i.test(userText) && hasTool('AskUserQuestion')) {
