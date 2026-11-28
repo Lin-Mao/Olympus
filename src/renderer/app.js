@@ -16,7 +16,7 @@ const state = {
   projects: [],
   conv: { selected: 'new' },
   newSessions: new Map(),
-  newConv: null,              // agent, mode, permissions and folder for the next new conversation
+  newConv: null,              // provider, permissions and folder for the next new conversation
   drafts: new Map(),          // conversation id (or 'new') -> unsent text
   attach: new Map(),          // conversation id (or 'new') -> files waiting to be sent
   usage: null,
@@ -60,12 +60,12 @@ function bytes(n) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 function agentLabel(a) { return a === 'codex' ? 'Codex' : 'Claude'; }
-const isChat = (t) => t?.mode === 'chat';
 const isBusy = (t) => !!t && ['running', 'queued', 'stopping', 'waiting'].includes(t.status);
 const STATUS_LABEL = { running: 'working', waiting: 'needs you', queued: 'queued', stopping: 'stopping', done: 'idle', failed: 'error', stopped: 'stopped' };
 const AUTONOMY = {
-  ask: { label: 'Ask me', hint: 'The agent asks before it runs a command or changes a file. Approve or deny each step in the conversation.' },
-  edits: { label: 'Edits allowed', hint: 'File edits in the work folder go ahead on their own; commands still ask first.' },
+  read: { label: 'Read only', hint: 'Read files, search and discuss without editing files.' },
+  ask: { label: 'Ask me', hint: 'Review requests for commands and edits in this session.' },
+  edits: { label: 'Edits allowed', hint: 'Allow file edits. Commands may still need approval.' },
   auto: { label: 'Auto', hint: 'The agent’s own safety review approves or blocks each step. Needs a recent CLI and an account that has auto mode.' },
   full: { label: 'Full access', hint: 'No permission checks and no sandbox. Use only for work you trust in folders you can afford to lose.' },
 };
@@ -104,16 +104,11 @@ function currentProject() {
   return state.conv.selected === 'new' ? state.newConv?.projectId : state.tasks.get(state.conv.selected)?.projectId;
 }
 
-function refreshNav() {
-  const mode = state.conv.selected === 'new' ? state.newConv?.mode : state.tasks.get(state.conv.selected)?.mode;
-  const active = state.view === 'chat' && mode === 'task' ? 'tasks' : state.view;
-  $$('.rail-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === active));
-}
-
 function setView(v) {
   if ((v === 'live') !== (state.view === 'live')) attempt(() => api.live.watch(v === 'live'));
+  if (v === 'terminals' && !state.activeTerm) $('#term-project').value = currentProject() || '';
   state.view = v;
-  refreshNav();
+  $$('.rail-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   library.render();
   $$('.view').forEach((s) => s.classList.toggle('active', s.id === `view-${v}`));
   if (v === 'terminals') fitActiveTerm();
@@ -144,17 +139,12 @@ function makeDraft(projectId) {
   return result;
 }
 
-function newSession(view, projectId = currentProject()) {
+function newSession(projectId = null) {
   const pid = library.project(projectId)?.id || null;
-  if (view === 'chat' || view === 'tasks') {
-    state.newConv = state.newSessions.get(pid) || makeDraft(pid);
-    state.newConv.mode = view === 'tasks' ? 'task' : 'chat';
-    setView('chat');
-    selectConv('new');
-  } else {
-    if (view === 'terminals') $('#term-project').value = pid || '';
-    setView(view);
-  }
+  state.newConv = state.newSessions.get(pid) || makeDraft(pid);
+  setView('chat');
+  selectConv('new');
+  library.reveal(pid);
 }
 
 function openSession(id) {
@@ -212,35 +202,31 @@ function chooseProject(pid) {
 }
 
 function sessionOptions(nc) {
-  const agent = nc.mode === 'task';
   const dirs = [...nc.addDirs];
   const m = modal('Session options', `
     <label class="field"><span>Title</span><input class="input" maxlength="200" id="c-title" value="${esc(nc.title)}" placeholder="Use the first message"></label>
     <label class="field"><span>Model</span><input class="input" id="c-model" value="${esc(nc.model)}" placeholder="CLI default"></label>
-    ${agent ? `<label class="field"><span>Working folder</span>
+    <label class="field"><span>Working folder <span class="muted">(optional)</span></span>
       <div class="folder-pick"><input class="input" id="c-folder" value="${esc(nc.cwd)}" placeholder="New folder in ${esc(tilde(state.settings.taskRoot))}"><button class="btn" id="c-pick">Choose…</button></div>
-      <div class="hint">Agents in the same working folder take turns.</div></label>
+      <div class="hint">Leave blank to use a separate session folder. Sessions that can edit the same folder take turns.</div></label>
       <label class="field check"><input type="checkbox" id="c-worktree" ${nc.worktree ? 'checked' : ''}><span>Create an isolated Git worktree</span></label>
       <label class="field" id="branch-fields" ${nc.worktree ? '' : 'hidden'}><span>New branch</span>
         <input class="input" id="c-branch" value="${esc(nc.branch)}" placeholder="feat/search">
         <div class="hint">Choose the Git repository root above. The new worktree starts at HEAD, without uncommitted edits.</div>
       </label>
-      <button class="btn small" id="c-add-dir">+ Add context folder</button><div class="chips" id="c-dirs"></div>` : ''}`, {
+      <button class="btn small" id="c-add-dir">+ Add context folder</button><div class="chips" id="c-dirs"></div>`, {
     okLabel: 'Save',
     onOk: () => {
-      if (agent) {
-        const cwd = $('#c-folder', m).value.trim();
-        const branch = $('#c-branch', m).value.trim();
-        const worktree = $('#c-worktree', m).checked;
-        if (worktree && (!cwd || !branch)) { toast('Choose a repository and enter a branch name.', true); return false; }
-        Object.assign(nc, { cwd, customCwd: cwd !== (library.project(nc.projectId)?.cwd || ''), branch, worktree, addDirs: dirs });
-      }
+      const cwd = $('#c-folder', m).value.trim();
+      const branch = $('#c-branch', m).value.trim();
+      const worktree = $('#c-worktree', m).checked;
+      if (worktree && (!cwd || !branch)) { toast('Choose a repository and enter a branch name.', true); return false; }
+      Object.assign(nc, { cwd, customCwd: cwd !== (library.project(nc.projectId)?.cwd || ''), branch, worktree, addDirs: dirs.filter((d) => d !== cwd) });
       nc.title = $('#c-title', m).value.trim();
       nc.model = $('#c-model', m).value.trim();
       renderConvMain();
     },
   });
-  if (!agent) return;
   $('#c-pick', m).onclick = async (e) => {
     e.preventDefault();
     const field = $('#c-folder', m);
@@ -263,48 +249,35 @@ function sessionOptions(nc) {
   paint();
 }
 
-$$('.rail-btn').forEach((b) => { b.onclick = () => newSession(b.dataset.view); });
+$$('.rail-btn').forEach((b) => { b.onclick = () => setView(b.dataset.view); });
 document.addEventListener('keydown', (e) => {
   if (!(e.metaKey || e.ctrlKey) || $('.modal-back')) return;
-  const view = { 1: 'chat', 2: 'tasks', 3: 'terminals', 4: 'history', 5: 'live', ',': 'settings' }[e.key];
-  if (view) { e.preventDefault(); newSession(view); }
-  if (e.key.toLowerCase() === 'n' && !e.shiftKey) {
-    e.preventDefault();
-    newSession($('#new-task-btn').classList.contains('active') ? 'tasks' : 'chat');
-  }
+  const view = { 3: 'terminals', 4: 'history', 5: 'live', ',': 'settings' }[e.key];
+  if (view) { e.preventDefault(); setView(view); }
+  if (e.key === '1') { e.preventDefault(); newSession(currentProject()); }
+  if (e.key.toLowerCase() === 'n' && !e.shiftKey) { e.preventDefault(); newSession(); }
   if (e.key.toLowerCase() === 'k') { e.preventDefault(); $('#session-search').focus(); }
 });
 
-// =====================================================================
-// Conversations: chat and Cowork in one thread, with the preview pane
-// =====================================================================
-
-const MODE = {
-  chat: { label: 'Chat', hint: 'Talks, searches the web and reads attached files. Nothing on your computer changes.' },
-  task: { label: 'Agent', hint: 'Works in the folder: makes and edits files, and runs what the permission level allows.' },
-};
-
+// Suggestions only fill the draft. They never change permissions or folders.
 const SUGGESTIONS = [
-  { mode: 'task', text: 'Summarize the attached PDF as a one-page brief, with the key numbers in a table.' },
-  { mode: 'task', text: 'Build a single-page HTML report with charts from the attached CSV.' },
-  { mode: 'chat', text: 'Draw a Mermaid diagram of how a request flows through a mixture-of-experts layer.' },
-  { mode: 'chat', text: 'Explain the attention formula step by step, with the math.' },
+  { label: 'Summarize a PDF', text: 'Summarize the attached PDF as a one-page brief, with the key numbers in a table.' },
+  { label: 'Analyze data', text: 'Build a single-page HTML report with charts from the attached CSV.' },
+  { label: 'Draw a diagram', text: 'Draw a Mermaid diagram of how a request flows through a mixture-of-experts layer.' },
+  { label: 'Explain a concept', text: 'Explain the attention formula step by step, with the math.' },
 ];
 
 function loadNewDefaults() {
-  const s = state.settings || {};
-  let saved = {};
-  try { saved = JSON.parse(localStorage.getItem('agora.newConv') || '{}'); } catch { /* ignore */ }
+  const { defaultAgent, defaultAutonomy } = state.settings;
   return {
-    agent: saved.agent || s.defaultAgent || 'claude',
-    mode: saved.mode === 'task' ? 'task' : 'chat',
-    autonomy: AUTONOMY[saved.autonomy] ? saved.autonomy : (AUTONOMY[s.defaultAutonomy] ? s.defaultAutonomy : 'edits'),
-    cwd: '',
+    agent: localStorage.getItem('agora.provider') || defaultAgent || 'claude',
+    autonomy: AUTONOMY[defaultAutonomy] ? defaultAutonomy : 'ask',
   };
 }
-function saveNewDefaults() {
-  const { agent, mode, autonomy } = state.newConv;
-  localStorage.setItem('agora.newConv', JSON.stringify({ agent, mode, autonomy }));
+
+function permissionOptions(selected) {
+  return Object.entries(AUTONOMY).map(([key, { label, hint }]) =>
+    `<option value="${key}" title="${esc(hint)}" ${selected === key ? 'selected' : ''}>${label}</option>`).join('');
 }
 
 const side = createSide({
@@ -357,7 +330,6 @@ function renderConvMain() {
   const t = id === 'new' ? null : state.tasks.get(id);
   if (id !== 'new' && !t) return selectConv('new');
   const main = $('#chat-main');
-  refreshNav();
   side.setConversation(t ? t.id : null);
 
   if (!t) {
@@ -368,23 +340,23 @@ function renderConvMain() {
         <select id="ch-project" aria-label="Project">${library.options(state.newConv.projectId)}</select>
         <button class="btn small" id="session-options" title="Title, model, worktree and folders">Session options</button>
       </div>
-      <div class="timeline chat-timeline">
-        <div class="chat-empty">
-          <h2>What should we work on?</h2>
-          <p class="muted">${state.newConv.projectId ? `This session uses the instructions and knowledge in <strong>${esc(library.project(state.newConv.projectId)?.name)}</strong>. ` : ''}Use Chat for questions or Agent for files and code.
-          What the agent makes opens in a live preview on the right. Drop files anywhere to attach them.</p>
-          <div class="suggest">${SUGGESTIONS.map((s, i) => `<button data-sg="${i}"><span class="mode-tag">${MODE[s.mode].label}</span>${esc(s.text)}</button>`).join('')}</div>
+      <div class="session-start">
+        <div class="session-welcome">
+          <h2>What can I help with?</h2>
+          ${state.newConv.projectId ? `<p>Using the instructions and knowledge in <strong>${esc(library.project(state.newConv.projectId)?.name)}</strong>.</p>` : ''}
+          ${composerHtml(true)}
+          <div class="suggest">${SUGGESTIONS.map((s, i) => `<button data-sg="${i}" title="${esc(s.text)}">${esc(s.label)}</button>`).join('')}</div>
         </div>
-      </div>
-      ${composerHtml(true)}`;
+      </div>`;
     $('#ch-project').onchange = (e) => chooseProject(e.target.value || null);
     $('#session-options').onclick = () => sessionOptions(state.newConv);
     $$('[data-sg]', main).forEach((b) => {
       b.onclick = () => {
         const s = SUGGESTIONS[+b.dataset.sg];
-        state.newConv.mode = s.mode;
-        state.drafts.set(composerKey(), s.text);
-        renderConvMain();
+        const input = $('#composer [data-input]');
+        input.value = input.value ? input.value + '\n' + s.text : s.text;
+        input.dispatchEvent(new Event('input'));
+        input.focus();
       };
     });
     mountComposer(null);
@@ -408,7 +380,7 @@ function renderConvMain() {
       <span class="badge ${t.agent}">${agentLabel(t.agent)}${t.model ? ' · ' + esc(t.model) : ''}</span>
       <button class="btn small ghost session-project" title="Edit session or move to a project">${esc(library.project(t.projectId)?.name || 'No project')}</button>
       ${t.worktreeBranch ? `<span class="branch">⑂ ${esc(t.worktreeBranch)}</span>` : ''}
-      <span class="link" id="c-cwd" title="${esc(t.cwd)}">📁 ${esc(folderName)}</span>
+      <span class="link" id="c-cwd" title="${esc(t.cwd)}">📁 ${t.ownFolder ? 'Session files' : esc(folderName)}</span>
       ${cost ? `<span>${cost}</span>` : ''}${tokens ? `<span>${tokens}</span>` : ''}
       <span title="${t.live ? 'The agent process is running' : 'Starts again on your next message'}">${t.live ? '● live' : '○ asleep'}</span>
     </div>
@@ -433,21 +405,20 @@ function renderConvMain() {
   mountComposer(t);
 }
 
-// ---------- composer: message, attachments, mode, permissions ----------
+// ---------- composer: message, attachments, folders, permissions ----------
 
 function composerHtml(isNew) {
-  const levels = Object.entries(AUTONOMY).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
   return `
     <div class="composer2" id="composer">
       <div class="pending"></div>
       <div class="att-chips"></div>
+      <div class="extra-folders"></div>
       <textarea rows="1" data-input></textarea>
       <div class="tools">
         <button class="icon-btn" data-attach title="Attach files. You can also drop or paste them.">＋</button>
         ${isNew ? `<div class="seg" data-agent><button data-value="claude">Claude</button><button data-value="codex">Codex</button></div>` : ''}
-        <div class="seg mode-seg" data-mode><button data-value="chat" title="${esc(MODE.chat.hint)}">Chat</button><button data-value="task" title="${esc(MODE.task.hint)}">Agent</button></div>
-        <select class="level-select" data-level title="What the agent may do without asking">${levels}</select>
-        ${isNew ? '<span class="folder-btn" data-folder></span>' : ''}
+        <span class="folder-btn" data-folder></span>
+        <select class="level-select" data-level aria-label="Permissions">${permissionOptions()}</select>
         <span class="spacer"></span>
         <span class="hint" data-hint></span>
         <button class="btn primary" data-send>Send</button>
@@ -474,46 +445,73 @@ function mountComposer(t) {
   input.oninput = () => { state.drafts.set(key, input.value); autosize(input); };
   requestAnimationFrame(() => autosize(input));
 
-  const mode = () => (t ? state.tasks.get(t.id)?.mode || t.mode : nc.mode);
-  const level = () => (t ? state.tasks.get(t.id)?.autonomy || t.autonomy : nc.autonomy);
-  const paint = () => {
-    $$('[data-mode] button', root).forEach((b) => b.classList.toggle('active', b.dataset.value === mode()));
-    $$('[data-agent] button', root).forEach((b) => b.classList.toggle('active', b.dataset.value === nc.agent));
-    const sel = $('[data-level]', root);
-    sel.value = level();
-    sel.hidden = mode() !== 'task';
-    const fb = $('[data-folder]', root);
-    if (fb) {
-      fb.hidden = mode() !== 'task';
-      const name = nc.worktree ? nc.branch : nc.cwd ? nc.cwd.split('/').filter(Boolean).pop() : 'New folder';
-      fb.innerHTML = `<button class="btn small ghost" data-pick title="${esc(nc.cwd ? nc.cwd : `A fresh folder in ${tilde(state.settings?.taskRoot || '~/Agora')}`)}">📁 ${esc(name)}</button>${nc.cwd ? '<button class="x" data-clear title="Use a fresh folder instead">×</button>' : ''}`;
-      $('[data-pick]', fb).onclick = async () => {
-        const p = await attempt(() => api.pickFolder(nc.cwd || undefined));
-        if (p) { nc.cwd = p; nc.customCwd = true; paint(); }
-      };
-      const clr = $('[data-clear]', fb);
-      if (clr) clr.onclick = () => { nc.cwd = ''; nc.customCwd = true; nc.worktree = false; paint(); };
+  const session = t || nc;
+  const level = $('[data-level]', root);
+  const busy = isBusy(t);
+  level.value = session.autonomy;
+  level.title = AUTONOMY[session.autonomy].hint;
+  if (busy) {
+    level.disabled = session.autonomy === 'read';
+    $('option[value=read]', level).disabled = true;
+  }
+
+  const providers = $$('[data-agent] button', root);
+  const paintProvider = () => {
+    for (const b of providers) {
+      b.classList.toggle('active', b.dataset.value === nc.agent);
+      b.setAttribute('aria-pressed', String(b.dataset.value === nc.agent));
     }
-    refreshNav();
     refreshComposer(key);
   };
+  providers.forEach((b) => { b.onclick = () => {
+    nc.agent = b.dataset.value;
+    localStorage.setItem('agora.provider', nc.agent);
+    paintProvider();
+  }; });
 
-  $$('[data-agent] button', root).forEach((b) => { b.onclick = () => { nc.agent = b.dataset.value; saveNewDefaults(); paint(); }; });
-  $$('[data-mode] button', root).forEach((b) => {
-    b.onclick = async () => {
-      const m = b.dataset.value;
-      if (!t) { nc.mode = m; saveNewDefaults(); paint(); return; }
-      if (mode() === m) return;
-      const r = await attempt(() => api.tasks.setMode(t.id, m));
-      if (r) toast(m === 'task' ? 'Agent mode can work with files in this folder from the next message.' : 'Chat: from the next message the agent only reads and searches.');
+  const updateFolders = async (addDirs) => {
+    if (t) await attempt(() => api.tasks.update(t.id, { addDirs }));
+    else { nc.addDirs = addDirs; paintFolders(); }
+  };
+  const paintFolders = () => {
+    const fb = $('[data-folder]', root);
+    const cwd = t ? '' : nc.cwd;
+    const name = cwd ? (nc.worktree ? nc.branch : cwd.split('/').filter(Boolean).pop() || cwd) : 'Add folder';
+    const hint = t ? 'Add a folder to this session. The original working folder and attachments stay in place.'
+      : cwd || 'Choose a working folder or leave it empty to use a separate session folder.';
+    fb.innerHTML = `<button class="btn small ghost" data-pick title="${esc(hint)}" ${busy ? 'disabled' : ''}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h6l3 3h7a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Zm0 3h18"/></svg>
+      <span>${esc(name)}</span></button>${cwd ? '<button class="x" data-clear title="Use a separate session folder">×</button>' : ''}`;
+    $('[data-pick]', fb).onclick = async () => {
+      const p = await attempt(() => api.pickFolder(cwd || undefined));
+      if (!p || !root.isConnected) return;
+      if (t) {
+        if (p === t.cwd || t.addDirs.includes(p)) return toast('This folder is already available.');
+        return updateFolders([...t.addDirs, p]);
+      }
+      nc.cwd = p;
+      nc.customCwd = true;
+      nc.addDirs = nc.addDirs.filter((dir) => dir !== p);
+      paintFolders();
     };
-  });
-  $('[data-level]', root).onchange = async (e) => {
-    const lv = e.target.value;
-    if (lv === 'full' && !confirm('Full access turns off all permission checks and the sandbox. Continue?')) { e.target.value = level(); return; }
-    if (!t) { nc.autonomy = lv; saveNewDefaults(); return; }
-    const r = await attempt(() => api.tasks.setAutonomy(t.id, lv));
-    if (r) toast(`Permissions: ${AUTONOMY[lv].label}`); else e.target.value = level();
+    const clr = $('[data-clear]', fb);
+    if (clr) clr.onclick = () => { nc.cwd = ''; nc.customCwd = true; nc.worktree = false; paintFolders(); };
+    const folders = $('.extra-folders', root);
+    folders.innerHTML = session.addDirs.map((dir, i) => `<span class="chip" title="${esc(dir)}">
+      <span>${esc(dir.split('/').filter(Boolean).pop() || dir)}</span><button data-remove-dir="${i}" title="Remove folder from session" ${busy ? 'disabled' : ''}>×</button></span>`).join('');
+    folders.onclick = (e) => {
+      const i = e.target.dataset.removeDir;
+      if (i !== undefined) updateFolders(session.addDirs.filter((_, j) => j !== +i));
+    };
+  };
+
+  level.onchange = async () => {
+    const lv = level.value;
+    if (lv === 'full' && t && !confirm('Full access turns off permission checks and the sandbox. Continue?')) { level.value = t.autonomy; return; }
+    if (!t) { nc.autonomy = lv; level.title = AUTONOMY[lv].hint; return; }
+    level.disabled = true;
+    const result = await attempt(() => api.tasks.setAutonomy(t.id, lv));
+    if (!result) { level.value = t.autonomy; level.disabled = false; }
   };
 
   const fileInput = $('[data-file]', root);
@@ -529,15 +527,12 @@ function mountComposer(t) {
     const text = input.value.trim();
     const atts = state.attach.get(key) || [];
     if (sendBtn.disabled || (!text && !atts.length)) return;
-    if (!t && nc.mode === 'task' && nc.autonomy === 'full' && !confirm('Full access turns off all permission checks and the sandbox. Start anyway?')) return;
+    if (!t && nc.autonomy === 'full' && !confirm('Full access turns off all permission checks and the sandbox. Start anyway?')) return;
     const payload = atts.map(({ name, path, data }) => (path ? { name, path } : { name, data }));
     input.disabled = true; sendBtn.disabled = true;
     const r = t
       ? await attempt(() => api.tasks.send(t.id, text, payload))
-      : await attempt(() => api.tasks.create({
-        ...nc, cwd: nc.mode === 'task' ? nc.cwd : '', addDirs: nc.mode === 'task' ? nc.addDirs : [],
-        worktree: nc.mode === 'task' && nc.worktree, prompt: text, attachments: payload,
-      }));
+      : await attempt(() => api.tasks.create({ ...nc, prompt: text, attachments: payload }));
     input.disabled = false; sendBtn.disabled = false;
     if (!r) { input.focus(); return; }
     state.drafts.delete(key);
@@ -560,7 +555,8 @@ function mountComposer(t) {
   input.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
 
   renderAttachChips(key);
-  paint();
+  paintFolders();
+  paintProvider();
   if (state.view === 'chat' && !$('.modal-back') && document.activeElement !== $('#session-search')) input.focus();
 }
 
@@ -570,12 +566,11 @@ function refreshComposer(key) {
   if (!root || composerKey() !== key) return;
   const input = $('[data-input]', root);
   const t = state.tasks.get(key);
-  const mode = t ? t.mode : state.newConv.mode;
   const who = agentLabel(t ? t.agent : state.newConv.agent);
   const busy = isBusy(t);
   input.placeholder = t?.status === 'waiting' ? `${who} is waiting for your answer above. Messages you send now are queued.`
     : busy ? `${who} is working. Your message goes out when this turn ends.`
-    : mode === 'task' ? (t ? 'Ask for changes or the next step…' : `Describe what ${who} should make…`) : `Message ${who}…`;
+    : `Message ${who}…`;
   $('[data-send]', root).textContent = busy ? 'Queue' : 'Send';
   $('[data-hint]', root).textContent = busy ? 'Queued messages go out when the agent finishes' : '';
   const pend = $('.pending', root);
@@ -892,7 +887,7 @@ function updateWorking(th) {
   if (!running && w) w.remove();
   if (w) w.innerHTML = t.status === 'waiting'
     ? '<span class="dot waiting"></span>Waiting for you'
-    : `<span class="dot running"></span>${t.status === 'queued' ? 'Waiting for the folder or a free slot…' : t.status === 'stopping' ? 'Stopping…' : `${agentLabel(t.agent)} is ${t.mode === 'task' ? 'working' : 'thinking'}…`}`;
+    : `<span class="dot running"></span>${t.status === 'queued' ? 'Waiting for the folder or a free slot…' : t.status === 'stopping' ? 'Stopping…' : `${agentLabel(t.agent)} is working…`}`;
 }
 
 api.tasks.onUpdate((t) => {
@@ -900,7 +895,7 @@ api.tasks.onUpdate((t) => {
   state.tasks.set(t.id, t);
   // Re-render the header only when something it shows changes; otherwise patch the live parts.
   const changed = !prev || prev.status !== t.status || prev.sessionId !== t.sessionId || prev.title !== t.title || prev.projectId !== t.projectId
-    || prev.autonomy !== t.autonomy || prev.live !== t.live || prev.model !== t.model || prev.mode !== t.mode;
+    || prev.autonomy !== t.autonomy || prev.live !== t.live || prev.model !== t.model || prev.addDirs.join('\n') !== t.addDirs.join('\n');
   library.render();
   if (state.conv.selected === t.id) {
     if (changed) renderConvMain();
@@ -1127,12 +1122,13 @@ async function selectSession(file) {
       <p class="muted" style="margin-top:0">Picks up this conversation in <code>${esc(tilde(s.cwd))}</code> and keeps it going in Agora. Close any terminal still running it first.</p>
       <label class="field"><span>Project</span><select id="m-project">${library.options(null)}</select></label>
       <textarea id="m-prompt" rows="5" placeholder="What should happen next?"></textarea>
-      <label class="field" style="margin-top:10px"><span>Permissions</span><select id="m-aut">${Object.entries(AUTONOMY).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select></label>`, {
+      <label class="field" style="margin-top:10px"><span>Permissions</span><select id="m-aut">${permissionOptions(state.settings.defaultAutonomy)}</select></label>`, {
     okLabel: 'Continue',
     onOk: async (m) => {
       const prompt = $('#m-prompt', m).value.trim();
       if (!prompt) { toast('Write what should happen next.'); return false; }
-      const task = await attempt(() => api.tasks.continueSession({ file: s.file, projectId: $('#m-project', m).value || null, prompt, agent: s.agent, cwd: s.cwd, sessionId: s.sessionId, mode: 'task', autonomy: $('#m-aut', m).value, title: s.title }));
+      if ($('#m-aut', m).value === 'full' && !confirm('Full access turns off permission checks and the sandbox. Continue?')) return false;
+      const task = await attempt(() => api.tasks.continueSession({ file: s.file, projectId: $('#m-project', m).value || null, prompt, agent: s.agent, cwd: s.cwd, sessionId: s.sessionId, autonomy: $('#m-aut', m).value, title: s.title }));
       if (!task) return false;
       state.tasks.set(task.id, task);
       setView('chat');
@@ -1196,16 +1192,16 @@ async function renderSettings() {
     ${status('Claude Code', info.agents?.claude)}
     ${status('Codex', info.agents?.codex)}
     <p class="hint">Install the Claude Code and Codex CLIs, then sign in once in a terminal (<code>claude</code>, <code>codex login</code>). Agora reuses that sign-in and your subscription.</p>
-    <label class="field"><span>Claude CLI path <span class="muted">(terminals, and chats if the option below is on)</span></span><input class="input" data-k="claudePath" value="${esc(s.claudePath)}" placeholder="claude (from PATH)"></label>
+    <label class="field"><span>Claude CLI path <span class="muted">(terminals and optionally sessions)</span></span><input class="input" data-k="claudePath" value="${esc(s.claudePath)}" placeholder="claude (from PATH)"></label>
     <label class="field"><span>Codex CLI path</span><input class="input" data-k="codexPath" value="${esc(s.codexPath)}" placeholder="codex (from PATH)"></label>
-    <h2>Agent (Cowork)</h2>
-    <label class="field"><span>Where new conversations get their folder</span><div class="folder-pick"><input class="input" data-k="taskRoot" value="${esc(s.taskRoot)}"><button class="btn" id="s-root">Choose…</button></div></label>
-    <label class="field"><span>Parallel agent sessions</span><input class="input" type="number" min="1" max="16" data-k="maxParallel" value="${s.maxParallel}" style="width:100px"><div class="hint">Agents in the same folder take turns. Other agents work in parallel up to this limit.</div></label>
-    <label class="field"><span>Default agent</span><select data-k="defaultAgent"><option value="claude" ${s.defaultAgent === 'claude' ? 'selected' : ''}>Claude</option><option value="codex" ${s.defaultAgent === 'codex' ? 'selected' : ''}>Codex</option></select></label>
-    <label class="field"><span>Default permissions</span><select data-k="defaultAutonomy">${Object.entries(AUTONOMY).map(([k, v]) => `<option value="${k}" ${s.defaultAutonomy === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
+    <h2>Sessions</h2>
+    <label class="field"><span>Default location for session files</span><div class="folder-pick"><input class="input" data-k="taskRoot" value="${esc(s.taskRoot)}"><button class="btn" id="s-root">Choose…</button></div></label>
+    <label class="field"><span>Parallel sessions</span><input class="input" type="number" min="1" max="16" data-k="maxParallel" value="${s.maxParallel}" style="width:100px"><div class="hint">Sessions that can edit the same folder take turns. Read-only sessions can run alongside them.</div></label>
+    <label class="field"><span>Default provider</span><select data-k="defaultAgent"><option value="claude" ${s.defaultAgent === 'claude' ? 'selected' : ''}>Claude</option><option value="codex" ${s.defaultAgent === 'codex' ? 'selected' : ''}>Codex</option></select></label>
+    <label class="field"><span>Default permissions</span><select data-k="defaultAutonomy">${permissionOptions(s.defaultAutonomy)}</select></label>
     <label class="field"><span>Default Claude model</span><input class="input" data-k="claudeModel" value="${esc(s.claudeModel)}" placeholder="CLI default"></label>
     <label class="field"><span>Default Codex model</span><input class="input" data-k="codexModel" value="${esc(s.codexModel)}" placeholder="CLI default"></label>
-    <h2>Conversations</h2>
+    <h2>Session activity</h2>
     <label class="field"><span>Put an idle agent to sleep after (minutes)</span><input class="input" type="number" min="1" max="1440" data-k="idleMinutes" value="${s.idleMinutes}" style="width:100px"><div class="hint">The agent process stops to save memory; your next message wakes it with the full conversation.</div></label>
     <label class="field check"><input type="checkbox" data-k="notifications" ${s.notifications ? 'checked' : ''}> <span>Notify me when a conversation finishes or needs me (only while Agora is in the background)</span></label>
     <label class="field check"><input type="checkbox" data-k="claudeUseInstalled" ${s.claudeUseInstalled ? 'checked' : ''}> <span>Run Claude conversations on my installed <code>claude</code> instead of the runtime bundled with Agora</span></label>
@@ -1219,7 +1215,14 @@ async function renderSettings() {
   const save = async () => {
     const patch = {};
     $$('[data-k]', main).forEach((el) => { patch[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value; });
-    state.settings = await attempt(() => api.settings.set(patch)) || state.settings;
+    const previous = state.settings;
+    state.settings = await attempt(() => api.settings.set(patch)) || previous;
+    const { defaultAgent, defaultAutonomy } = state.settings;
+    if (defaultAgent !== previous.defaultAgent) localStorage.removeItem('agora.provider');
+    for (const draft of state.newSessions.values()) {
+      if (defaultAgent !== previous.defaultAgent && !draft.model) draft.agent = defaultAgent;
+      if (draft.autonomy === previous.defaultAutonomy) draft.autonomy = defaultAutonomy;
+    }
   };
   $$('[data-k]', main).forEach((el) => { el.onchange = async () => { await save(); toast('Saved'); if (el.dataset.k.endsWith('Path')) renderSettings(); }; });
   $('#s-root').onclick = async () => {
@@ -1293,7 +1296,7 @@ function fillUsagePopover() {
     </div>`;
   };
   pop.innerHTML = `${section('claude', 'Claude')}${section('codex', 'Codex (ChatGPT plan)')}
-    <div class="u-foot"><span class="muted">Shared by every chat, task and terminal on this account.</span><button class="btn small" id="u-refresh">Refresh</button></div>`;
+    <div class="u-foot"><span class="muted">Shared by every session and terminal on this account.</span><button class="btn small" id="u-refresh">Refresh</button></div>`;
   $('#u-refresh').onclick = async () => {
     $('#u-refresh').disabled = true;
     const r = await attempt(() => api.usage.refresh());
@@ -1304,18 +1307,9 @@ function fillUsagePopover() {
 
 api.usage.onUpdate((u) => { state.usage = u; renderUsage(); });
 
-// Rail badges: conversations waiting for you.
 function renderAttention() {
-  let chats = 0; let tasks = 0;
-  for (const t of state.tasks.values()) if (t.status === 'waiting') { if (isChat(t)) chats++; else tasks++; }
-  for (const [view, n] of [['chat', chats], ['tasks', tasks]]) {
-    const btn = $(`.rail-btn[data-view="${view}"]`);
-    let b = $('.rail-badge', btn);
-    if (n && !b) { b = document.createElement('span'); b.className = 'rail-badge'; btn.appendChild(b); }
-    if (b) { if (n) b.textContent = n; else b.remove(); }
-  }
-  const sb = $('#sb-waiting');
-  if (sb) sb.textContent = chats + tasks ? `${chats + tasks} waiting for you` : '';
+  const n = [...state.tasks.values()].filter((t) => t.status === 'waiting').length;
+  $('#sb-waiting').textContent = n ? `${n} waiting for you` : '';
 }
 
 // Clicking a system notification opens that conversation.
@@ -1331,6 +1325,10 @@ api.onOpen(({ id }) => {
 (async function boot() {
   state.settings = await attempt(() => api.settings.get()) || {};
   state.info = await attempt(() => api.info()) || {};
+  if (state.info.platform !== 'darwin') {
+    $('#new-session kbd').textContent = 'Ctrl+N';
+    $('#new-session').title = 'New session outside a project (Ctrl+N)';
+  }
   const tasks = await attempt(() => api.tasks.list()) || [];
   for (const t of tasks) state.tasks.set(t.id, t);
   state.projects = await attempt(() => api.projects.list()) || [];

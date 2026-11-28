@@ -4,6 +4,7 @@
 // Run with:  npx electron test/e2e/run.js --out=/tmp/agora-e2e
 const { app, BrowserWindow } = require('electron');
 const fs = require('fs');
+const assert = require('node:assert/strict');
 const os = require('os');
 const path = require('path');
 
@@ -71,6 +72,9 @@ async function drive(win) {
   const report = {};
   const IDLE = "!document.querySelector('#chat-timeline .working')";
   await sleep(1500);
+  assert.equal(await js("document.querySelector('#composer [data-level]').value"), 'ask');
+  assert.ok(await js("!document.querySelector('[data-mode], #new-chat-btn, #new-task-btn') && !!document.querySelector('#composer [data-pick]')"));
+  await shot('new-session');
 
   // --- Chat with Claude: a long conversation in one session; a second message waits in the queue.
   await type('#chat-main [data-input]', 'Tell me slowly about mixture of experts');
@@ -88,10 +92,9 @@ async function drive(win) {
   report.chatClaude = await js(`[...document.querySelectorAll('#chat-timeline .ev.user, #chat-timeline .ev.text')].map(e => e.textContent.trim().slice(0, 60))`);
 
   // --- Chat with Codex over app-server.
-  await js(`document.querySelector('#new-chat-btn').click()`);
+  await js(`document.querySelector('#new-session').click()`);
   await sleep(200);
   await js(`document.querySelector('#composer [data-agent] button[data-value=codex]').click()`);
-  await js(`document.querySelector('#composer [data-mode] button[data-value=chat]').click()`);
   await type('#chat-main [data-input]', 'Hello Codex');
   await waitFor(`document.querySelector('#chat-timeline .ev.text')`);
   await type('#chat-main [data-input]', 'Still there?');
@@ -107,29 +110,34 @@ async function drive(win) {
     await sleep(300);
     return js(`[...document.querySelectorAll('#side-files .file .name')].map(e => e.textContent)`);
   };
-  const startCowork = async (agent, level, text) => {
-    await js(`document.querySelector('#new-chat-btn').click()`);
+  const startSession = async (agent, level, text) => {
+    await js(`document.querySelector('#new-session').click()`);
     await sleep(200);
     await js(`document.querySelector('#composer [data-agent] button[data-value=${agent}]').click()`);
-    await js(`document.querySelector('#composer [data-mode] button[data-value=task]').click()`);
     await js(`(() => { const s = document.querySelector('#composer [data-level]'); s.value = '${level}'; s.dispatchEvent(new Event('change')); })()`);
     await type('#composer [data-input]', text);
   };
 
-  // --- Cowork with Claude in "Ask me" mode: approve a command, then answer a question.
-  await startCowork('claude', 'ask', 'Please run ls in this folder');
+  // Go from discussing a topic to running a command in the same Claude session.
+  await js("document.querySelector('#session-list .session-row:last-child .session-open').click()");
+  await waitFor("document.querySelectorAll('#chat-timeline .ev.text').length >= 3");
+  const before = await js("document.querySelector('#session-list .session-row.selected').dataset.session");
+  await type('#composer [data-input]', 'Please run ls in this folder');
   await waitFor(`document.querySelector('#chat-timeline .ev.req.open')`);
   await sleep(300);
   await shot('d-task-approval');
   report.approval = await js(`document.querySelector('#chat-timeline .ev.req.open .req-sum')?.textContent`);
   report.statusWhileWaiting = await js(`document.querySelector('.status-pill.waiting')?.textContent`);
-  report.railBadge = await js(`document.querySelector('.rail-btn[data-view=tasks] .rail-badge')?.textContent`);
+  report.waiting = await js("document.querySelector('#sb-waiting').textContent");
+  assert.equal(report.waiting, '1 waiting for you');
+  assert.equal(await js("document.querySelector('#session-list .session-row.selected').dataset.session"), before);
   await require('./live')({ js, waitFor, shot, projCwd });
   report.live = 'passed';
   await js(`document.querySelector('#chat-timeline .ev.req.open [data-d=allow]').click()`);
   await waitFor(`${IDLE}`);
   await sleep(1200);
   report.files = await sideFiles();
+  assert.ok(report.files.includes('made-by-claude.txt'));
   report.approvalStatus = await js(`document.querySelector('#chat-timeline .ev.req .req-status').textContent`);
   await type('#composer [data-input]', 'Now ask me which format I want');
   await waitFor(`document.querySelector('#chat-timeline .ev.req.question.open')`);
@@ -144,8 +152,8 @@ async function drive(win) {
   await sleep(500);
   report.levelAfter = await js(`document.querySelector('#composer [data-level]').value`);
 
-  // --- Cowork with Codex: command approval over app-server.
-  await startCowork('codex', 'ask', 'Run the build please');
+  // --- Codex command approval over app-server.
+  await startSession('codex', 'ask', 'Run the build please');
   await waitFor(`document.querySelector('#chat-timeline .ev.req.open')`);
   await shot('g-codex-approval');
   await js(`document.querySelector('#chat-timeline .ev.req.open [data-d=always]').click()`);
@@ -183,9 +191,12 @@ async function drive(win) {
   await sleep(600);
   await shot('k-settings');
 
+  // A past draft's Full access must not silently override the configured default.
+  await js("localStorage.setItem('agora.newConv', JSON.stringify({mode: 'task', autonomy: 'full'}))");
   await require('./projects')({ js, waitFor, shot, type, projCwd, win });
   report.projects = 'passed';
   report.errors = errors;
+  assert.deepEqual(errors, []);
   fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));
   api.server.close();

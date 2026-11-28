@@ -46,7 +46,7 @@ function start(port = 0) {
     req.on('end', () => {
       let body = {};
       try { body = JSON.parse(raw || '{}'); } catch { /* not json */ }
-      log.push({ method: req.method, url: req.url, messages: (body.messages || []).length, stream: !!body.stream, system: (JSON.stringify(body.system || []).match(/Agora test context [A-Z]/g) || []).join() });
+      log.push({ method: req.method, url: req.url, messages: (body.messages || []).length, stream: !!body.stream, tools: (body.tools || []).map((tool) => tool.name), system: (JSON.stringify(body.system || []).match(/Agora test context [A-Z]/g) || []).join() });
       if (req.url.startsWith('/api/oauth/usage')) {
         const iso = (h) => new Date(Date.now() + h * 3600e3).toISOString();
         res.writeHead(200, { 'content-type': 'application/json' });

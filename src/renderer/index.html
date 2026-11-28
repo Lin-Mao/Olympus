@@ -13,18 +13,10 @@
   <div id="app">
     <nav id="rail" class="sidebar" aria-label="Sessions">
       <div class="library-head">
-        <div class="app-title"><span class="brand">A</span> Agora
-          <button id="new-session" aria-label="New session" title="New session outside a project">
-            <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>New</button>
-        </div>
-        <div class="new-modes" aria-label="New session">
-          <button class="rail-btn active" data-view="chat" id="new-chat-btn" title="New chat (⌘1)">
-            <svg viewBox="0 0 24 24"><path d="M21 11.5a9 9 0 0 1-13 8L3 21l1.5-5A9 9 0 1 1 21 11.5Z"/></svg>Chat</button>
-          <button class="rail-btn" data-view="tasks" id="new-task-btn" title="New agent session (⌘2)">
-            <svg viewBox="0 0 24 24"><path d="m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4Z"/></svg>Agent</button>
-          <button class="rail-btn" data-view="terminals" title="Terminals (⌘3)">
-            <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>Terminal</button>
-        </div>
+        <div class="app-title"><span class="brand">A</span> Agora</div>
+        <button id="new-session" title="New session outside a project (⌘N)" aria-label="New session">
+          <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>New session<kbd>⌘N</kbd>
+        </button>
         <label class="library-search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
           <input type="search" id="session-search" placeholder="Search sessions" aria-label="Search projects and sessions" autocomplete="off">
         </label>
@@ -33,6 +25,8 @@
       <div class="library-foot">
         <button class="rail-btn" data-view="live" title="What every session is doing (⌘5)">
           <svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Live</button>
+        <button class="rail-btn" data-view="terminals" title="Terminals (⌘3)">
+          <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>Terminals</button>
         <button class="rail-btn" data-view="history" title="CLI history (⌘4)">
           <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2"/></svg>History</button>
         <button class="rail-btn" data-view="settings" title="Settings (⌘,)">

@@ -19,7 +19,7 @@ const { ClaudeSession } = require('../../src/main/sessions/claude-session');
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1',
     HTTPS_PROXY: '', HTTP_PROXY: '', https_proxy: '', http_proxy: '', NO_PROXY: '127.0.0.1,localhost',
   };
-  const task = { agent: 'claude', projectContext: 'Agora test context A', mode: 'task', cwd, autonomy: 'ask', addDirs: [], model: 'claude-sonnet-4-5' };
+  const task = { agent: 'claude', projectContext: 'Agora test context A', cwd, autonomy: 'ask', addDirs: [], model: 'claude-sonnet-4-5' };
   const s = new ClaudeSession(task, { env });
   const events = []; const requests = []; const turns = []; let sid = null;
   s.on('event', (e) => events.push(e));
@@ -35,7 +35,6 @@ const { ClaudeSession } = require('../../src/main/sessions/claude-session');
   await turnEnd();
   s.send('Thanks, that is all');
   await turnEnd();
-  clearTimeout(timeout);
 
   const report = {
     sessionId: sid,
@@ -61,7 +60,7 @@ const { ClaudeSession } = require('../../src/main/sessions/claude-session');
   // Idle close, then resume the same conversation in a new process.
   await new Promise((r) => setTimeout(r, 500));
   const before = api.log.length;
-  const s2 = new ClaudeSession({ ...task, sessionId: sid, projectContext: 'Agora test context B' }, { env });
+  const s2 = new ClaudeSession({ ...task, sessionId: sid, autonomy: 'read', projectContext: 'Agora test context B' }, { env });
   let sid2 = null; s2.on('session', (x) => { sid2 = x; });
   await s2.start();
   const done2 = new Promise((resolve) => s2.once('turnEnd', resolve));
@@ -73,7 +72,24 @@ const { ClaudeSession } = require('../../src/main/sessions/claude-session');
   assert.match(call.system, /Agora test context B/);
   assert.doesNotMatch(call.system, /Agora test context A/);
   assert.ok(call.messages > 5, 'earlier turns were sent as context');
+  assert.ok(call.tools.includes('Read'), 'read access remains available');
+  assert.ok(!call.tools.includes('Bash') && !call.tools.includes('Write') && !call.tools.includes('Edit'), 'no write tools on read-only resume');
   s2.close();
+
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const s3 = new ClaudeSession({ ...task, sessionId: sid, addDirs: [home] }, { env });
+  let sid3;
+  s3.on('session', (id) => { sid3 = id; });
+  await s3.start();
+  const done3 = new Promise((resolve) => s3.once('turnEnd', resolve));
+  s3.send('Thanks again');
+  assert.equal((await done3).isError, false);
+  assert.equal(sid3, sid);
+  const resumed = api.log.filter((l) => l.url.startsWith('/v1/messages') && l.stream).pop();
+  assert.ok(resumed.tools.includes('Bash') && resumed.tools.includes('Write'), 'Ask me restores file and command tools');
+  assert.ok(resumed.messages > call.messages);
+  s3.close();
+  clearTimeout(timeout);
   api.server.close();
   console.log('CLAUDE SDK SMOKE OK');
   process.exit(0);

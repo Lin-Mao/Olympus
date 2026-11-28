@@ -27,7 +27,7 @@ const kinds = (tm, id) => tm.events(id).map((e) => e.kind);
 
 test('one session carries a whole conversation, and messages sent while busy wait their turn', async () => {
   const tm = manager();
-  const t = tm.create({ mode: 'chat', prompt: 'slow hello' });
+  const t = tm.create({ autonomy: 'read', prompt: 'slow hello' });
   await until(() => tm.get(t.id).status === 'running');
   tm.send(t.id, 'second');
   tm.send(t.id, 'third');
@@ -44,7 +44,7 @@ test('approvals pause the conversation until answered', async () => {
   const tm = manager();
   const attention = [];
   tm.on('attention', (task, kind) => attention.push(kind));
-  const t = tm.create({ mode: 'task', prompt: 'approve the test run' });
+  const t = tm.create({ prompt: 'approve the test run' });
   await until(() => tm.get(t.id).status === 'waiting');
   const req = tm.events(t.id).find((e) => e.kind === 'request');
   assert.strictEqual(req.tool, 'Bash');
@@ -60,7 +60,7 @@ test('approvals pause the conversation until answered', async () => {
 
 test('questions are answered from the conversation', async () => {
   const tm = manager();
-  const t = tm.create({ mode: 'task', prompt: 'ask me about the format' });
+  const t = tm.create({ prompt: 'ask me about the format' });
   await until(() => tm.get(t.id).status === 'waiting');
   const req = tm.events(t.id).find((e) => e.kind === 'request');
   assert.strictEqual(req.kind, 'request');
@@ -74,7 +74,7 @@ test('questions are answered from the conversation', async () => {
 
 test('stop ends the turn but keeps the session and the queue', async () => {
   const tm = manager();
-  const t = tm.create({ mode: 'task', prompt: 'approve something risky' });
+  const t = tm.create({ prompt: 'approve something risky' });
   await until(() => tm.get(t.id).status === 'waiting');
   tm.send(t.id, 'queued after');
   await tm.stop(t.id);
@@ -88,7 +88,7 @@ test('stop ends the turn but keeps the session and the queue', async () => {
 
 test('idle sessions close and the next message resumes the same conversation', async () => {
   const tm = manager();
-  const t = tm.create({ mode: 'chat', prompt: 'hello' });
+  const t = tm.create({ autonomy: 'read', prompt: 'hello' });
   await until(() => tm.get(t.id).status === 'done');
   const first = fake.created.at(-1);
   tm.closeSession(t.id);
@@ -102,11 +102,11 @@ test('idle sessions close and the next message resumes the same conversation', a
   assert.strictEqual(second.sid, first.sid);
 });
 
-test('tasks share the parallel limit; chats do not wait', async () => {
+test('sessions share the parallel limit while read-only requests can proceed', async () => {
   const tm = manager({ maxParallel: 1 });
-  const a = tm.create({ mode: 'task', prompt: 'slow one' });
-  const b = tm.create({ mode: 'task', prompt: 'slow two' });
-  const c = tm.create({ mode: 'chat', prompt: 'slow chat' });
+  const a = tm.create({ prompt: 'slow one' });
+  const b = tm.create({ prompt: 'slow two' });
+  const c = tm.create({ autonomy: 'read', prompt: 'slow chat' });
   await until(() => tm.get(a.id).status === 'running');
   assert.strictEqual(tm.get(b.id).status, 'queued');
   await until(() => tm.get(c.id).status === 'running' || tm.get(c.id).status === 'done');
@@ -115,27 +115,32 @@ test('tasks share the parallel limit; chats do not wait', async () => {
 
 test('permission level changes reach the live session', async () => {
   const tm = manager();
-  const t = tm.create({ mode: 'task', prompt: 'hello', autonomy: 'ask' });
+  const t = tm.create({ prompt: 'hello', autonomy: 'ask' });
   await until(() => tm.get(t.id).status === 'done');
   await tm.setAutonomy(t.id, 'edits');
   assert.strictEqual(fake.created.at(-1).autonomy, 'edits');
-  await assert.rejects(() => tm.setAutonomy(tm.create({ mode: 'chat', prompt: 'x' }).id, 'full'), /read-only/);
+  await assert.rejects(() => tm.setAutonomy(t.id, 'invalid'), /Unknown permission/);
+  await tm.setAutonomy(t.id, 'read');
+  assert.strictEqual(t.live, false);
+  assert.strictEqual(t.autonomy, 'read');
 });
 
 test('policy maps levels to each CLI', () => {
-  const task = { mode: 'task', cwd: '/w', addDirs: ['/ctx'] };
+  const task = { cwd: '/w', addDirs: ['/ctx'] };
   assert.strictEqual(claudeOptions({ ...task, autonomy: 'ask' }).permissionMode, 'default');
   assert.strictEqual(claudeOptions({ ...task, autonomy: 'edits' }).permissionMode, 'acceptEdits');
   assert.strictEqual(claudeOptions({ ...task, autonomy: 'full' }).permissionMode, 'bypassPermissions');
   assert.deepStrictEqual(claudeOptions({ ...task, autonomy: 'ask' }).additionalDirectories, ['/ctx']);
-  const chat = claudeOptions({ mode: 'chat' });
-  assert.deepStrictEqual(chat.autoAllow, ['WebSearch', 'WebFetch']);
-  assert.deepStrictEqual(chat.allowedTools, []);
-  assert.ok(chat.disallowedTools.includes('Bash'));
+  const read = claudeOptions({ ...task, autonomy: 'read' });
+  assert.ok(read.tools.includes('WebSearch') && read.tools.includes('Read'));
+  assert.ok(!read.tools.includes('Bash') && !read.tools.includes('Write'));
+  assert.equal(claudeOptions({ ...task, autonomy: 'ask' }).tools, undefined);
+  assert.equal(claudeOptions(task).append, codexPolicy(task).developerInstructions);
+  assert.ok(read.append.includes(claudeOptions(task).append));
   assert.strictEqual(codexPolicy({ ...task, autonomy: 'ask' }).approvalPolicy, 'untrusted');
   assert.strictEqual(codexPolicy({ ...task, autonomy: 'auto' }).approvalsReviewer, 'auto_review');
   assert.deepStrictEqual(codexPolicy({ ...task, autonomy: 'full' }).sandboxPolicy, { type: 'dangerFullAccess' });
-  assert.strictEqual(codexPolicy({ mode: 'chat' }).sandbox, 'read-only');
+  assert.strictEqual(codexPolicy({ autonomy: 'read' }).sandbox, 'read-only');
 });
 
 // ---------- Codex adapter against a fake JSON-RPC peer ----------
@@ -156,7 +161,7 @@ class FakeRpc extends EventEmitter {
 
 test('codex: thread, turn, items and approvals over app-server', async () => {
   const rpc = new FakeRpc();
-  const s = new CodexSession({ agent: 'codex', mode: 'task', cwd: '/w', autonomy: 'ask', addDirs: [] }, { bin: 'codex', env: {}, rpcFactory: () => rpc });
+  const s = new CodexSession({ agent: 'codex', cwd: '/w', autonomy: 'ask', addDirs: [] }, { bin: 'codex', env: {}, rpcFactory: () => rpc });
   const evs = []; const reqs = []; let end = null; let sid = null;
   s.on('event', (e) => evs.push(e)); s.on('request', (r) => reqs.push(r)); s.on('turnEnd', (e) => { end = e; }); s.on('session', (x) => { sid = x; });
   await s.start();
@@ -194,7 +199,7 @@ test('codex: thread, turn, items and approvals over app-server', async () => {
   assert.deepStrictEqual(end, { isError: false, text: 'Done.', interrupted: false });
 
   // A later turn picks up a new permission level.
-  await s.setAutonomy({ agent: 'codex', mode: 'task', cwd: '/w', autonomy: 'full', addDirs: [] });
+  await s.setAutonomy({ agent: 'codex', cwd: '/w', autonomy: 'full', addDirs: [] });
   await s.send('again');
   const t2 = rpc.calls.filter((c) => c[0] === 'turn/start')[1][1];
   assert.strictEqual(t2.approvalPolicy, 'never');
@@ -202,7 +207,7 @@ test('codex: thread, turn, items and approvals over app-server', async () => {
 
 test('codex: resume uses thread/resume', async () => {
   const rpc = new FakeRpc();
-  const s = new CodexSession({ agent: 'codex', mode: 'chat', cwd: '/c', sessionId: 'old-thread', projectContext: 'Resume with instructions' }, { bin: 'codex', env: {}, rpcFactory: () => rpc });
+  const s = new CodexSession({ agent: 'codex', autonomy: 'read', cwd: '/c', sessionId: 'old-thread', projectContext: 'Resume with instructions' }, { bin: 'codex', env: {}, rpcFactory: () => rpc });
   await s.start();
   const r = rpc.calls.find((c) => c[0] === 'thread/resume')[1];
   assert.strictEqual(r.threadId, 'old-thread');
@@ -213,7 +218,7 @@ test('codex: resume uses thread/resume', async () => {
 // ---------- Claude adapter: permission and question callbacks ----------
 
 test('claude: canUseTool waits for approval and maps answers', async () => {
-  const s = new ClaudeSession({ agent: 'claude', mode: 'task', cwd: '/w', autonomy: 'ask', addDirs: [] }, { env: {} });
+  const s = new ClaudeSession({ agent: 'claude', cwd: '/w', autonomy: 'ask', addDirs: [] }, { env: {} });
   const reqs = [];
   s.on('request', (r) => reqs.push(r));
   const ac = new AbortController();
@@ -242,11 +247,12 @@ test('claude: canUseTool waits for approval and maps answers', async () => {
   assert.strictEqual(cancelled, reqs[3].id);
 });
 
-test('claude: chats approve web tools in the callback and never ask', async () => {
-  const s = new ClaudeSession({ agent: 'claude', mode: 'chat', cwd: '/c' }, { env: {} });
+test('claude: read-only permission allows web search and denies write tools in the callback', async () => {
+  const s = new ClaudeSession({ agent: 'claude', autonomy: 'read', cwd: '/c' }, { env: {} });
   let asked = false; s.on('request', () => { asked = true; });
   const r = await s.canUseTool('WebSearch', { query: 'moe' }, { signal: new AbortController().signal });
   assert.strictEqual(r.behavior, 'allow');
+  for (const tool of ['Bash', 'Edit', 'Write', 'Agent']) assert.equal((await s.canUseTool(tool, {})).behavior, 'deny');
   assert.strictEqual(asked, false);
 });
 
@@ -290,7 +296,7 @@ test('usage: polls Claude with the CLI sign-in and reads Codex from a live sessi
     readToken: async () => ({ accessToken: 'tok', expiresAt: Date.now() + 60000, subscriptionType: 'max' }),
     fetchImpl: async (url, opts) => { seen.push([url, opts.headers]); return { ok: true, json: async () => ({ five_hour: { utilization: 30, resets_at: '2026-12-15T05:00:00Z' } }) }; },
   });
-  const t = tm.create({ mode: 'chat', agent: 'codex', prompt: 'hi' });
+  const t = tm.create({ autonomy: 'read', agent: 'codex', prompt: 'hi' });
   await until(() => tm.get(t.id).status === 'done');
   // The fake session also emitted a live rate-limit event for Claude.
   assert.strictEqual(Math.round(usage.get().claude.windows[0].usedPercent), 42);

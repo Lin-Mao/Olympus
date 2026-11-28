@@ -2,7 +2,7 @@
   "name": "agora",
   "productName": "Agora",
   "version": "0.2.0",
-  "description": "Local desktop workspace for Claude Code and Codex: long-running chats and tasks with in-place approvals, parallel terminals, session history, and plan usage.",
+  "description": "Local desktop workspace for Claude Code and Codex: long-running sessions with in-place approvals, parallel terminals, session history, and plan usage.",
   "main": "src/main/main.js",
   "private": true,
   "scripts": {

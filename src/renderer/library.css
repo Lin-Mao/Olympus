@@ -1,23 +1,25 @@
 /* Project and session navigation */
 #rail { width: clamp(252px, 22vw, 308px); background: color-mix(in srgb, var(--bg-2) 58%, var(--bg)); }
-#rail svg, .session-menu svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#rail svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 #rail button, .source button { display: flex; align-items: center; cursor: pointer; background: transparent; border: 0; padding: 0; border-radius: 6px; min-width: 0; }
 #rail button:focus-visible, .library-search:focus-within { outline: 1px solid var(--accent); }
 .library-head { padding: 36px 14px 8px; -webkit-app-region: drag; }
 .library-head > :not(.app-title) { -webkit-app-region: no-drag; }
 .app-title { display: flex; align-items: center; gap: 9px; font-size: 17px; font-weight: 620; letter-spacing: -.025em; margin: 0 3px 19px; }
 .brand { width: 26px; height: 26px; border-radius: 7px; background: linear-gradient(135deg, #e99470, #bc553c); color: white; display: grid; place-items: center; font: bold 18px Georgia, serif; }
-.new-modes, .library-foot { display: flex; gap: 3px; }
-.new-modes { background: var(--bg-0, #101217); border-radius: 9px; padding: 4px; }
+.library-foot { display: flex; gap: 2px; }
+#rail #new-session { width: 100%; padding: 9px 10px; gap: 8px; font-size: 13px; font-weight: 550; background: var(--bg-3); border: 1px solid var(--line); border-radius: 8px; }
+#rail #new-session:hover { background: var(--bg-4); }
+#rail #new-session svg { color: var(--accent-2); stroke-width: 2; }
+#new-session kbd { margin-left: auto; font: 12px var(--sans); color: var(--text-2); }
 #rail .rail-btn { flex: 1; justify-content: center; padding: 8px 2px; gap: 5px; color: var(--text-2); font-size: 12.5px; }
 #rail .rail-btn:hover, #rail .library-action:hover, #rail .library-section button:hover, #rail .empty-project:hover, #rail .add-project:hover { background: var(--bg-3); color: var(--text); }
 #rail .rail-btn.active { color: var(--text); background: var(--bg-4); font-weight: 550; }
 #rail .rail-btn.active svg { color: var(--accent-2); }
-#rail .rail-badge { top: -6px; right: -2px; }
 .library-search { display: flex; align-items: center; border-radius: 8px; background: var(--bg-3); padding: 7px 10px; margin-top: 12px; gap: 8px; color: var(--text-2); }
 .library-search input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; }
 .library-search input::placeholder { color: var(--text-2); }
-.library-foot { border-top: 1px solid var(--line); padding: 10px; }
+.library-foot { border-top: 1px solid var(--line); padding: 10px 6px; }
 #session-list { padding: 0 9px 20px; }
 .library-section { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 5px; padding: 0 5px 0 10px; height: 26px; font-size: 11px; color: var(--text-2); font-weight: 600; text-transform: uppercase; letter-spacing: .08em; }
 .library-section:first-child { margin-top: 10px; }
@@ -74,13 +76,6 @@
   .hist-head .facts .path { overflow-wrap: anywhere; }
   #rail .rail-btn { font-size: 12px; gap: 3px; }
 }
-
-#rail #new-session { margin-left: auto; padding: 4px 9px 4px 6px; gap: 3px; font-size: 12px; font-weight: 500; background: var(--bg-3); border: 1px solid var(--line); -webkit-app-region: no-drag; }
-#rail #new-session:hover { background: var(--bg-4); }
-.session-menu { position: fixed; inset: auto; margin: 0; width: 190px; padding: 6px; background: var(--bg-2); border: 1px solid var(--line); color: var(--text); border-radius: 10px; box-shadow: 0 8px 28px #0007; }
-.session-menu strong { display: block; font-size: 12px; padding: 6px 10px; color: var(--text-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.session-menu button { display: flex; align-items: center; width: 100%; padding: 8px 10px; gap: 9px; background: transparent; border: none; cursor: pointer; border-radius: 6px; }
-.session-menu button:hover, .session-menu button:focus-visible { background: var(--bg-4); }
 
 #branch-fields[hidden] { display: none; }
 .chat-facts .link, .chat-facts .branch { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

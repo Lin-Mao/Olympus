@@ -1,6 +1,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { normalizeLevel } = require('./sessions/policy');
 
 const DEFAULTS = {
   claudePath: '',            // empty = find `claude` on PATH
@@ -8,7 +9,7 @@ const DEFAULTS = {
   taskRoot: path.join(os.homedir(), 'Agora'), // where new task folders are created
   maxParallel: 3,            // tasks running at once; the rest wait in a queue
   defaultAgent: 'claude',
-  defaultAutonomy: 'ask',    // ask | edits | auto | full
+  defaultAutonomy: 'ask',    // read | ask | edits | auto | full
   idleMinutes: 30,           // close an idle agent session after this long; it resumes on the next message
   notifications: true,       // system notification when a conversation finishes or needs you
   claudeUsagePolling: true,  // read Claude plan usage with Claude Code's sign-in
@@ -24,11 +25,12 @@ class Settings {
     try {
       Object.assign(this.data, JSON.parse(fs.readFileSync(this.file, 'utf8')));
     } catch { /* first run */ }
-    if (!['ask', 'edits', 'auto', 'full'].includes(this.data.defaultAutonomy)) this.data.defaultAutonomy = 'ask';
+    this.data.defaultAutonomy = normalizeLevel(this.data.defaultAutonomy);
   }
   get() { return { ...this.data }; }
   set(patch) {
     for (const k of Object.keys(patch || {})) if (k in DEFAULTS) this.data[k] = patch[k];
+    this.data.defaultAutonomy = normalizeLevel(this.data.defaultAutonomy);
     this.data.maxParallel = Math.max(1, Math.min(16, parseInt(this.data.maxParallel, 10) || 3));
     this.data.idleMinutes = Math.max(1, Math.min(1440, parseInt(this.data.idleMinutes, 10) || 30));
     fs.mkdirSync(path.dirname(this.file), { recursive: true });

@@ -1,11 +1,10 @@
-// One navigator for both conversation modes and live terminals.
+// One navigator for sessions and live terminals.
 import { esc } from './md.js';
 
 const api = window.agora;
 const $ = (sel, root = document) => root.querySelector(sel);
 const icons = {
-  chat: '<path d="M21 11.5a9 9 0 0 1-13 8L3 21l1.5-5A9 9 0 1 1 21 11.5Z"/>',
-  task: '<path d="m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4Z"/>',
+  session: '<path d="M21 11.5a9 9 0 0 1-13 8L3 21l1.5-5A9 9 0 1 1 21 11.5Z"/>',
   terminal: '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/>',
   folder: '<path d="M2 7V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Zm0 3h20"/>',
   pin: '<path d="m15 3 6 6-3 1-5 5-1 5-8-8 5-1 5-5Zm-7 13-5 5"/>',
@@ -34,14 +33,13 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
   }
 
   function row(t) {
-    const terminal = t.mode === 'terminal';
+    const terminal = t.terminal;
     const active = state.view === 'terminals' ? state.activeTerm : state.view === 'chat' ? state.conv.selected : null;
     const agent = { claude: 'Claude', codex: 'Codex', shell: 'Shell' }[t.agent];
     const status = { waiting: 'Needs you', running: 'Working', queued: 'Queued', failed: 'Error', stopping: 'Stopping', stopped: 'Stopped', exited: 'Exited' }[t.status];
-    const mode = { chat: 'Chat', task: 'Agent', terminal: 'Terminal' }[t.mode];
     return `<div class="session-row ${active === t.id ? 'selected' : ''}" data-session="${t.id}">
-      <button class="session-open" data-action="open" title="${esc(mode + ' · ' + t.title)}">
-        ${icon(t.mode)}
+      <button class="session-open" data-action="open" title="${esc(t.title)}">
+        ${icon(terminal ? 'terminal' : 'session')}
         <span class="session-label"><span class="session-title">${esc(t.title)}</span>
           <span class="session-meta"><span class="${t.agent}">${agent}</span> ·
           ${status ? `<span class="state-${t.status}">${status}</span>` : terminal ? 'Terminal' : ago(t.updatedAt || t.createdAt)}</span>
@@ -56,11 +54,11 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     const q = search.value.toLowerCase().trim();
     const groups = new Map([[null, []]]);
     const sessions = [...state.tasks.values(), ...Array.from(state.terms.values(), ({ info }) =>
-      ({ ...info, mode: 'terminal', agent: info.kind, status: info.exited ? 'exited' : 'live' }))];
+      ({ ...info, terminal: true, agent: info.kind, status: info.exited ? 'exited' : 'live' }))];
     sessions.sort((a, b) => pinnedFirst(a, b) || (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
     for (const t of sessions) {
       const p = project(t.projectId);
-      if (q && ![t.title, t.agent, t.mode === 'task' ? 'agent' : t.mode, t.cwd, p?.name].some((v) => v?.toLowerCase().includes(q))) continue;
+      if (q && ![t.title, t.agent, t.terminal ? 'terminal' : 'session', t.cwd, ...(t.addDirs || []), p?.name].some((v) => v?.toLowerCase().includes(q))) continue;
       const key = p?.id || null;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(t);
@@ -123,12 +121,12 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     const m = modal(p.id ? 'Project settings' : 'New project', `
       <label class="field"><span>Project name</span><input id="project-name" class="input" maxlength="100" placeholder="e.g. MoE research" value="${esc(p.name)}"></label>
       <div class="field"><label for="project-folder">Default folder <span class="muted">· optional</span></label>
-        <div class="folder-pick"><input id="project-folder" class="input" value="${esc(p.cwd)}" placeholder="For new agents and terminals"><button class="btn" id="pick-project-folder">Choose…</button></div></div>
+        <div class="folder-pick"><input id="project-folder" class="input" value="${esc(p.cwd)}" placeholder="For new sessions and terminals"><button class="btn" id="pick-project-folder">Choose…</button></div></div>
       <label class="field"><span>Instructions</span><textarea rows="3" maxlength="8000" id="project-instructions" placeholder="How should Claude and Codex work here?">${esc(p.instructions)}</textarea></label>
       <div class="field"><div class="knowledge-head"><label for="project-notes">Knowledge</label><span class="size" id="knowledge-size"></span><button class="btn small" id="import-sources">+ Add PDF or text</button></div>
         <textarea rows="3" id="project-notes" placeholder="Add notes, background or references…">${esc(p.notes)}</textarea>
         <div id="project-sources"></div>
-        <p class="hint">Review and trim imported text below each filename. Notes and extracted text can total 64 KB. Agora sends them and your instructions to the selected model in each project chat and agent session. Edits apply on the next message.</p>
+        <p class="hint">Review and trim imported text below each filename. Notes and extracted text can total 64 KB. Agora sends them and your instructions to the selected model in each session in this project. Edits apply on the next message.</p>
       </div>
       <label class="field check"><input type="checkbox" id="project-pin" ${p.pinned ? 'checked' : ''}><span>Pin project</span></label>`, {
       okLabel: p.id ? 'Save changes' : 'Create project',
@@ -142,7 +140,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
         state.projects = [saved, ...state.projects.filter((item) => item.id !== saved.id)];
         projectsChanged();
         reveal(saved.id);
-        if (!p.id) newSession('chat', saved.id);
+        if (!p.id) newSession(saved.id);
         else toast('Project saved');
       },
     });
@@ -203,31 +201,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     }
   }
 
-  function chooseMode(anchor, pid) {
-    const pop = document.createElement('div');
-    pop.popover = 'auto';
-    pop.className = 'session-menu';
-    pop.innerHTML = `<strong>${esc(project(pid)?.name || 'New session')}</strong>
-      <button data-mode="chat">${icon('chat')} Chat</button>
-      <button data-mode="tasks">${icon('task')} Agent</button>
-      <button data-mode="terminals">${icon('terminal')} Terminal</button>`;
-    document.body.appendChild(pop);
-    pop.addEventListener('toggle', () => { if (!pop.matches(':popover-open')) pop.remove(); });
-    pop.onclick = (e) => {
-      const mode = e.target.closest('[data-mode]')?.dataset.mode;
-      if (!mode) return;
-      pop.hidePopover();
-      newSession(mode, pid);
-      reveal(pid);
-    };
-    const rect = anchor.getBoundingClientRect();
-    pop.showPopover();
-    pop.style.left = Math.max(8, rect.right - pop.offsetWidth) + 'px';
-    pop.style.top = Math.min(rect.bottom + 4, window.innerHeight - pop.offsetHeight - 8) + 'px';
-    $('button', pop).focus();
-  }
-
-  $('#new-session').onclick = (e) => chooseMode(e.currentTarget, null);
+  $('#new-session').onclick = () => newSession();
   list.onclick = (e) => {
     const action = e.target.closest('[data-action]')?.dataset.action;
     const id = e.target.closest('[data-session]')?.dataset.session;
@@ -240,7 +214,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
         else if (folded.has(pid)) folded.delete(pid); else folded.add(pid);
         return render();
       case 'open': return openSession(id);
-      case 'new': return chooseMode(e.target.closest('button'), pid);
+      case 'new': return newSession(pid);
       case 'edit': return editSession(state.tasks.get(id) || state.terms.get(id).info);
     }
   };

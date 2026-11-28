@@ -30,7 +30,6 @@ contextBridge.exposeInMainWorld('agora', {
     events: (id) => call('tasks:events', id),
     create: (opts) => call('tasks:create', opts),
     send: (id, text, attachments) => call('tasks:send', id, text, attachments),
-    setMode: (id, mode) => call('tasks:setMode', id, mode),
     stop: (id) => call('tasks:stop', id),
     remove: (id) => call('tasks:remove', id),
     files: (id) => call('tasks:files', id),
