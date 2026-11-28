@@ -105,6 +105,7 @@ class FakeSession extends EventEmitter {
   }
   async setAutonomy(task) { this.autonomy = task.autonomy; }
   async setEffort(task) { this.effort = task.effort; this.efforts = [...(this.efforts || []), task.effort]; }
+  async configure(task, changed) { this.configured = [...(this.configured || []), { changed, model: task.model, effort: task.effort, fast: task.fast }]; }
   async readContext() {
     const used = 1000 * this.sent.length + 40000;
     return { used, max: 1000000, percent: used / 10000, model: 'fake', at: Date.now(), categories: [

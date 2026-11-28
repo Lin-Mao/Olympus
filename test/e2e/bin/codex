@@ -75,6 +75,12 @@ rl.on('line', (line) => {
     }
     case 'turn/interrupt': send({ id, result: {} }); notify('turn/completed', { threadId, turn: { id: params.turnId, status: 'interrupted' } }); break;
     case 'account/rateLimits/read': send({ id, result: { rateLimits } }); break;
+    case 'model/list': send({ id, result: { nextCursor: null, data: [
+      { id: 'gpt-fake', model: 'gpt-fake', displayName: 'GPT-Fake', description: 'Test model', isDefault: true, hidden: false, defaultReasoningEffort: 'medium',
+        supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'ultra'].map((e) => ({ reasoningEffort: e, description: e })), serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed, increased usage' }] },
+      { id: 'gpt-fake-mini', model: 'gpt-fake-mini', displayName: 'GPT-Fake-Mini', description: 'Small test model', isDefault: false, hidden: false, defaultReasoningEffort: 'low',
+        supportedReasoningEfforts: ['low', 'medium'].map((e) => ({ reasoningEffort: e, description: e })), serviceTiers: [] },
+    ] } }); break;
     default: send({ id, error: { code: -32601, message: `fake codex: ${method} not supported` } });
   }
 });

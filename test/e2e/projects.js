@@ -8,6 +8,14 @@ const { execFileSync } = require('node:child_process');
 module.exports = async function testProjects({ js, waitFor, shot, type, projCwd, win }) {
   const sel = (s) => `document.querySelector(${JSON.stringify(s)})`;
   const click = (s) => js(`${sel(s)}.click()`);
+  const pickAgent = (agent) => js(`(async () => {
+    const wait = async (f) => { for (let i = 0; i < 200; i++) { const x = f(); if (x) return x; await new Promise((r) => setTimeout(r, 50)); } throw new Error('model picker did not show ${agent}'); };
+    document.querySelector('#composer [data-model]').click();
+    (await wait(() => document.querySelector('#model-pop [data-provider=${agent}]'))).click();
+    // The list re-renders when a catalog finishes loading, so click whatever row is on screen until it takes.
+    await wait(() => { if (document.querySelector('#composer [data-model] .agent-ico.${agent}')) return true; document.querySelector('#model-pop .mp-row[data-agent=${agent}]')?.click(); return false; });
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  })()`);
   const fill = (s, value, event = 'input') => js(`(() => {
     const field = ${sel(s)};
     field.value = ${JSON.stringify(value)};
@@ -49,7 +57,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await ok();
   await waitFor(`${sel('.project-name')}.textContent === 'Inference research lab' && !${sel('.modal')}`);
   assert.equal(await js(`${sel('#composer [data-level]')}.value`), 'ask');
-  await click('#composer [data-agent] [data-value=codex]');
+  await pickAgent('codex');
   assert.equal(await js(`${sel('#composer [data-pick]')}.title`), projCwd);
   await click('#composer [data-clear]');
   await fill('#composer [data-level]', 'read', 'change');
@@ -93,7 +101,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await ok();
   await waitFor(`!${sel('.modal')}`);
   assert.equal(await js(`${sel('#ch-project')}.value`), projectId);
-  await click('#composer [data-agent] [data-value=codex]');
+  await pickAgent('codex');
   await fill('#composer [data-input]', 'Profile memory use');
   await shot('projects-agent');
   await click('#composer [data-send]');

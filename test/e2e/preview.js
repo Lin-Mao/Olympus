@@ -182,9 +182,14 @@ async function drive(win) {
   r.contextPopover = await js(`document.querySelector('#ctx-pop').innerText.replace(/\\s+/g, ' ').trim()`);
   await shot('10-context');
   await js(`document.body.click()`);
-  r.effortOptions = await js(`[...document.querySelectorAll('#composer [data-effort] option')].map(o => o.textContent)`);
-  await js(`(() => { const s = document.querySelector('#composer [data-effort]'); s.value = 'high'; s.dispatchEvent(new Event('change')); })()`);
-  await waitFor(`document.querySelector('#composer [data-effort]')?.value === 'high' && !document.querySelector('#composer [data-effort]').disabled`);
+  // Model picker: the session's provider is fixed; pick a level on the effort slider.
+  await js(`document.querySelector('#composer [data-model]').click()`);
+  await waitFor(`document.querySelector('#model-pop .mp-slider [data-level]')`);
+  r.pickerCodexLocked = await js(`document.querySelector('#model-pop [data-provider=codex]').disabled`);
+  r.effortOptions = await js(`[...document.querySelectorAll('#model-pop .mp-slider [data-level]')].map(b => b.dataset.level)`);
+  await shot('11-model-picker');
+  await js(`document.querySelector('#model-pop [data-level=high]').click()`);
+  await waitFor(`document.querySelector('#composer [data-model] .mb-effort')?.textContent === 'High'`);
   const convId = await js(`document.querySelector('.session-row.selected')?.dataset.session`);
   r.effortSaved = await js(`window.agora.tasks.list().then(l => l.find(t => t.id === ${JSON.stringify(convId)})?.effort)`);
   r.conversations = await js(`document.querySelectorAll('#session-list .session-row').length`);

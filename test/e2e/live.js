@@ -15,12 +15,19 @@ module.exports = async function testLive({ js, waitFor, shot, projCwd }) {
     rows.push({ ...base, type: 'assistant', timestamp: at(s), message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: `t${i}`, name: 'Bash', input: { command: `bench --run ${i}` } }] } });
     rows.push({ ...base, type: 'user', timestamp: at(s - 30), message: { content: [{ type: 'tool_result', tool_use_id: `t${i}` }] } });
   }
-  rows.push({ ...base, type: 'assistant', timestamp: at(12), message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'z', name: 'Bash', input: { command: 'bench --final' } }] } });
+  rows.push({ ...base, type: 'assistant', timestamp: at(12), message: { model: 'claude-opus-5-5', usage: { input_tokens: 10, cache_read_input_tokens: 120000, output_tokens: 50 }, stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'z', name: 'Bash', input: { command: 'bench --final' } }] } });
   fs.writeFileSync(log, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
   fs.mkdirSync(path.join(home, 'sessions'), { recursive: true });
   // Any live process that is not part of Agora will do.
   const status = (s) => fs.writeFileSync(path.join(home, 'sessions', `${process.ppid}.json`), JSON.stringify({ pid: process.ppid, ...base, name: 'Outside <i>bench</i>', startedAt: Date.now() - 500000, status: s, statusUpdatedAt: Date.now() }));
   status('busy');
+  // A Claude Code session that has been idle for 40 minutes (a process outside Agora's tree).
+  // Started through a shell that exits at once, so its parent is not Agora. Single quotes keep $! for the inner shell.
+  const sleeper = Number(require('node:child_process').execSync(`sh -c 'sleep 300 >/dev/null 2>&1 & echo $!'`).toString().trim());
+  // Never 0 or 1: process.kill(0) would signal this whole process group.
+  assert.ok(Number.isInteger(sleeper) && sleeper > 1, `bad helper pid ${sleeper}`);
+  const oldIdle = { pid: sleeper, sessionId: '88888888-2222-3333-4444-555555555555', cwd: projCwd, name: 'Forgotten session', startedAt: Date.now() - 40 * 60000, status: 'idle', statusUpdatedAt: Date.now() - 40 * 60000 };
+  fs.writeFileSync(path.join(home, 'sessions', `${sleeper}.json`), JSON.stringify(oldIdle));
 
   await js(`document.querySelector('[data-view=live]').click()`);
   await waitFor(`${row('Tell me slowly')} && ${row('Outside <i>bench</i>')}`);
@@ -29,6 +36,25 @@ module.exports = async function testLive({ js, waitFor, shot, projCwd }) {
   assert.equal(await js(`${row('Outside')}.dataset.state`), 'tool');
   assert.equal(await js(`${row('Outside')}.querySelector('.doing').textContent`), 'Bash: bench --final');
   assert.ok(await js(`${row('Outside')}.querySelectorAll('.live-cell.tool').length > 10`));
+  // Model and context from the session's own log.
+  assert.equal(await js(`${row('Outside')}.querySelector('.model-label').textContent`), 'Opus 5.5');
+  // The state column holds only the state icon, its name and how long (nothing leaks into the icon).
+  assert.equal(await js(`[...document.querySelectorAll('#view-live .live-state .live-cell')].map((e) => e.textContent).join('')`), '');
+  assert.equal(await js(`${row('Outside')}.querySelector('.ctx').textContent`), '120k');
+  // Long-idle sessions fold away until opened.
+  await waitFor(`${row('Forgotten session')}`);
+  assert.match(await js(`${row('Forgotten session')}.closest('section').querySelector('h2').textContent`), /Idle for over 30 minutes 1/);
+  assert.equal(await js(`${row('Forgotten session')}.closest('.live-rows').hidden`), true);
+  await js(`${row('Forgotten session')}.closest('section').querySelector('h2').click()`);
+  assert.equal(await js(`${row('Forgotten session')}.closest('.live-rows').hidden`), false);
+  // Filter by provider, and group by project or folder.
+  await js(`document.querySelector('[data-agent-filter] [data-v=codex]').click()`);
+  await waitFor(`!${row('Outside')}`);
+  await js(`document.querySelector('[data-agent-filter] [data-v=all]').click()`);
+  await js(`document.querySelector('[data-group-by] [data-v=project]').click()`);
+  await waitFor(`${row('Outside')}?.closest('section').querySelector('h2').textContent.startsWith(${JSON.stringify(path.basename(projCwd))})`);
+  await shot('l-live-projects');
+  await js(`document.querySelector('[data-group-by] [data-v=state]').click()`);
   assert.equal(await js(`document.querySelector('[data-view=live] .rail-badge').textContent`), '1');
   assert.equal(await js(`getComputedStyle(document.querySelector('[data-view=live] .rail-badge')).position`), 'absolute');
   await js(`(() => { const s = ${row('Outside')}.querySelector('.live-strip'); const b = s.getBoundingClientRect(); s.dispatchEvent(new MouseEvent('mousemove', { clientX: b.right - 2, clientY: b.top + 5 })); })()`);
@@ -39,6 +65,15 @@ module.exports = async function testLive({ js, waitFor, shot, projCwd }) {
 
   status('idle');
   await waitFor(`${row('Outside')}.dataset.state === 'idle' && !${row('Outside')}.querySelector('.new').hidden`);
+  // Hiding a row by hand lasts until the session gets busy again.
+  await js(`${row('Outside')}.querySelector('.hide').click()`);
+  await waitFor(`!${row('Outside')} && document.querySelector('.live-hidden-note').textContent.startsWith('1 hidden')`);
+  // Busy right after idle is ignored for 3 s (the log can lead the status file), so wait first.
+  await new Promise((r) => setTimeout(r, 3500));
+  status('busy');
+  await waitFor(`${row('Outside')} && ${row('Outside')}.dataset.state !== 'idle'`);
+  status('idle');
+  await waitFor(`${row('Outside')}?.dataset.state === 'idle'`);
   await js(`${row('Outside')}.click()`);
   await waitFor(`document.querySelector('#view-history.active #h-tr')?.textContent.includes('benchmarks')`);
   // Back to the conversation that needs an answer.
@@ -46,5 +81,7 @@ module.exports = async function testLive({ js, waitFor, shot, projCwd }) {
   await js(`${row('Tell me slowly')}.click()`);
   await waitFor(`document.querySelector('#view-chat.active #chat-timeline .ev.req.open')`);
   fs.rmSync(path.join(home, 'sessions', `${process.ppid}.json`));
+  fs.rmSync(path.join(home, 'sessions', `${sleeper}.json`));
+  if (sleeper > 1) try { process.kill(sleeper); } catch { /* already gone */ }
   fs.rmSync(log);
 };

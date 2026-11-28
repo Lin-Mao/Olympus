@@ -35,6 +35,27 @@
 .live-what .title, .live-what .doing, .live-what .where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-what .doing { color: var(--text-2); font-size: 12.5px; }
 .live-what .where { color: var(--text-3); font-size: 11.5px; }
+.live-tools { display: flex; gap: 8px; -webkit-app-region: no-drag; }
+.live-tools .seg button { padding: 3px 10px; font-size: 12px; }
+.live-what .name .spacer { flex: 1; }
+.live-what .name .badge { flex: none; white-space: nowrap; }
+.live-what .model-label { flex: none; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.live-what .ctx { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.live-what .ctx svg { width: 14px; height: 14px; }
+.live-what .ctx circle { fill: none; stroke-width: 2.4; }
+.live-what .ctx .bg { stroke: var(--bg-4); }
+.live-what .ctx .fg { stroke: var(--text-2); stroke-linecap: round; }
+.live-what .ctx.mid .fg { stroke: var(--warn); }
+.live-what .ctx.mid { color: var(--warn); }
+.live-what .ctx.high .fg { stroke: var(--err); }
+.live-what .ctx.high { color: var(--err); font-weight: 600; }
+.live-what .hide { flex: none; visibility: hidden; color: var(--text-3); font-size: 15px; line-height: 1; padding: 0 4px; border-radius: 4px; }
+.live-row:hover .hide { visibility: visible; }
+.live-what .hide:hover { color: var(--text); background: var(--bg-4); }
+.live-body h2.fold { cursor: pointer; user-select: none; }
+.live-body h2.fold:hover { color: var(--text); }
+.live-hidden-note { padding: 4px 10px; font-size: 12px; }
+.linklike { border: 0; background: none; padding: 0; color: var(--codex); cursor: pointer; font: inherit; }
 .live-what .new { flex: none; font-size: 11px; color: var(--text); border: 1px solid var(--line-strong); border-radius: 9px; padding: 0 7px; }
 .live-strip { display: grid; grid-template-columns: repeat(60, minmax(0, 1fr)); height: 26px; }
 .live-strip .live-cell { margin-right: 1px; }

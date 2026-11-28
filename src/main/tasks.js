@@ -27,11 +27,12 @@ function removeIfEmpty(dir) {
   } catch { /* already gone */ }
 }
 
-// Reasoning effort levels each provider accepts ('' = the model's default).
-const EFFORTS = { claude: ['low', 'medium', 'high', 'xhigh', 'max'], codex: ['low', 'medium', 'high', 'xhigh'] };
+// Reasoning effort ('' = the model's default). The levels come from each model's catalog entry
+// (Claude: low…max; Codex models add ultra, persistent…), so any plain level name is accepted here.
 function normalizeEffort(agent, effort) {
-  return (EFFORTS[agent === 'codex' ? 'codex' : 'claude'] || []).includes(effort) ? effort : '';
+  return typeof effort === 'string' && /^[a-z]{2,20}$/.test(effort) ? effort : '';
 }
+const cleanModel = (m) => (typeof m === 'string' && /^[\w.:@/-]{0,100}$/.test(m.trim()) ? m.trim() : '');
 
 const BUSY = new Set(['queued', 'running', 'waiting', 'stopping']);
 
@@ -215,9 +216,11 @@ class TaskManager extends EventEmitter {
     const task = {
       id, title, agent, cwd, ownFolder, projectId: project?.id || null, pinned: false,
       worktreeBranch: opts.worktreeBranch || null,
-      model: opts.model || (agent === 'codex' ? s.codexModel : s.claudeModel) || '',
+      model: cleanModel(opts.model) || (agent === 'codex' ? s.codexModel : s.claudeModel) || '',
       autonomy: normalizeLevel(opts.autonomy, normalizeLevel(s.defaultAutonomy)),
       effort: normalizeEffort(agent, opts.effort),
+      fast: !!opts.fast, fastTier: typeof opts.fastTier === 'string' ? opts.fastTier : '',
+      ultracode: agent === 'claude' && !!opts.ultracode,
       addDirs,
       sessionId: opts.sessionId || null,
       status: 'done', createdAt: Date.now(), turns: 0, costUsd: 0, inputTokens: 0, outputTokens: 0,
@@ -431,6 +434,13 @@ class TaskManager extends EventEmitter {
     session.on('requestCancelled', (rid) => this.resolveRequest(id, rid, { decision: 'cancelled' }));
     session.on('rateLimit', (info) => this.emit('rateLimit', 'claude', info));
     session.on('context', (ctx) => { const t = task(); if (t && ctx) { t.context = ctx; this.save(t); } });
+    // Whether Fast is really on: Claude reports it (and why not) at start and after each turn.
+    session.on('fast', (fs) => {
+      const t = task(); if (!t) return;
+      const prev = JSON.stringify(t.fastState || null);
+      t.fastState = fs;
+      if (JSON.stringify(fs) !== prev) this.save(t);
+    });
     session.on('rateLimits', (snap) => this.emit('rateLimit', 'codex', snap));
     session.on('turnEnd', ({ isError, text, interrupted }) => {
       const t = task(); if (!t) return;
@@ -475,15 +485,28 @@ class TaskManager extends EventEmitter {
   }
 
   // Reasoning effort. Claude applies it to the running session at once; Codex from the next turn.
-  async setEffort(id, effort) {
+  async setEffort(id, effort) { return this.configure(id, { effort }); }
+
+  // Model, effort, Fast and Ultracode for this conversation. Claude applies changes to the running
+  // session at once; Codex sends them with the next turn. A change Claude refuses restarts the
+  // session on the next message (it resumes the same conversation).
+  async configure(id, patch = {}) {
     const t = this.must(id);
-    const value = normalizeEffort(t.agent, effort);
-    if (effort && !value) throw new Error(`${t.agent === 'codex' ? 'Codex' : 'Claude'} has no "${effort}" effort level.`);
-    if (value === (t.effort || '')) return t;
-    t.effort = value;
+    const next = {
+      model: patch.model === undefined ? t.model || '' : cleanModel(patch.model),
+      effort: patch.effort === undefined ? t.effort || '' : normalizeEffort(t.agent, patch.effort),
+      fast: patch.fast === undefined ? !!t.fast : !!patch.fast,
+      fastTier: patch.fastTier === undefined ? t.fastTier || '' : String(patch.fastTier || ''),
+      ultracode: patch.ultracode === undefined ? !!t.ultracode : t.agent === 'claude' && !!patch.ultracode,
+    };
+    if (patch.effort && !next.effort) throw new Error(`Unknown effort level "${patch.effort}".`);
+    const changed = Object.keys(next).filter((k) => (t[k] ?? (k === 'fast' || k === 'ultracode' ? false : '')) !== next[k]);
+    if (!changed.length) return t;
+    Object.assign(t, next);
+    if (changed.includes('fast') && !t.fast) t.fastState = null;
     const entry = this.live.get(id);
-    if (entry?.session.setEffort) {
-      try { await entry.session.setEffort(t); } catch { this.closeSession(id, { keepFolder: true }); }
+    if (entry?.session.configure) {
+      try { await entry.session.configure(t, changed); } catch { this.closeSession(id, { keepFolder: true }); }
     }
     this.save(t);
     return t;

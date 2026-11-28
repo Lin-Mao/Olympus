@@ -56,7 +56,7 @@ app.on('browser-window-created', (_e, win) => {
     const level = e.level ?? e.params?.level;
     if (level === 'error' || level === 3) errors.push(e.message || e.params?.message);
   });
-  win.webContents.once('did-finish-load', () => drive(win).catch((err) => { console.error(err); app.exit(1); }));
+  win.webContents.once('did-finish-load', () => drive(win).catch((err) => { console.error(err); console.error('PAGE ERRORS', JSON.stringify(errors)); app.exit(1); }));
 });
 
 async function drive(win) {
@@ -70,6 +70,15 @@ async function drive(win) {
   };
   const type = (sel, text) => js(`(() => { const t = document.querySelector(${JSON.stringify(sel)}); t.value = ${JSON.stringify(text)}; t.dispatchEvent(new Event('input')); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
   const report = {};
+  // Choose Claude or Codex for a new session through the model picker.
+  const pickAgent = (agent) => js(`(async () => {
+    const wait = async (f) => { for (let i = 0; i < 200; i++) { const x = f(); if (x) return x; await new Promise((r) => setTimeout(r, 50)); } throw new Error('model picker did not show ${agent}: ' + String(f).slice(6, 90) + ' pops=' + document.querySelectorAll('#model-pop').length + ' composers=' + document.querySelectorAll('#composer').length + ' button=' + document.querySelector('#composer [data-model]')?.textContent); };
+    document.querySelector('#composer [data-model]').click();
+    (await wait(() => document.querySelector('#model-pop [data-provider=${agent}]'))).click();
+    // The list re-renders when a catalog finishes loading, so click whatever row is on screen until it takes.
+    await wait(() => { if (document.querySelector('#composer [data-model] .agent-ico.${agent}')) return true; document.querySelector('#model-pop .mp-row[data-agent=${agent}]')?.click(); return false; });
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  })()`);
   const IDLE = "!document.querySelector('#chat-timeline .working')";
   await sleep(1500);
   assert.equal(await js("document.querySelector('#composer [data-level]').value"), 'ask');
@@ -94,7 +103,7 @@ async function drive(win) {
   // --- Chat with Codex over app-server.
   await js(`document.querySelector('#new-session').click()`);
   await sleep(200);
-  await js(`document.querySelector('#composer [data-agent] button[data-value=codex]').click()`);
+  await pickAgent('codex');
   await type('#chat-main [data-input]', '帮我分析这篇论文');
   await waitFor(`document.querySelector('#chat-timeline .ev.text')`);
   const paper = await js("window.agora.tasks.list().then(rows => rows.find(t => t.title === '帮我分析这篇论文'))");
@@ -118,7 +127,7 @@ async function drive(win) {
   const startSession = async (agent, level, text) => {
     await js(`document.querySelector('#new-session').click()`);
     await sleep(200);
-    await js(`document.querySelector('#composer [data-agent] button[data-value=${agent}]').click()`);
+    await pickAgent(agent);
     await js(`(() => { const s = document.querySelector('#composer [data-level]'); s.value = '${level}'; s.dispatchEvent(new Event('change')); })()`);
     await type('#composer [data-input]', text);
   };
