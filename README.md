@@ -71,6 +71,7 @@ Change permissions in the message box. A session's permission applies only to th
 ## Data
 
 - Each conversation works in its own folder in `~/Agora/` (configurable), or in the folder selected for the session. Agora removes an automatically created folder if it is still empty when the session goes to sleep.
+- New automatic folders use a UTC date, two to five English keywords and four characters from the session ID, for example `2026-12-14-paper-analysis-a3f2`. The session title stays in its original language. Short English topics are processed locally. When needed, Macs with Swift and an available on-device Apple language model can translate or summarize the title or first line. Naming makes no extra Claude or Codex request. If no suitable label is available, Agora uses `session`. Renaming or resuming a session keeps its original path.
 - File versions for the preview: `tasks/<id>/versions/` inside Electron `userData`
 - Conversation records and event logs: Electron `userData` (`~/Library/Application Support/Agora` on macOS)
 

@@ -16,6 +16,7 @@ const { Projects, projectContext, createWorktree } = require('./projects');
 const { normalizeLevel } = require('./sessions/policy');
 const { ArtifactStore, isDocument, relInside, changedSince, kindOf } = require('./artifacts');
 const { saveAttachments, withAttachmentNote } = require('./attachments');
+const { folderKeywords, englishKeywords, slugify } = require('./folder-name');
 
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
@@ -46,12 +47,16 @@ function sessionFolders(cwd, dirs = []) {
   return folders;
 }
 
-function slugify(s) {
-  return (s || 'task').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'task';
+function selectedFolder(opts, project) {
+  return opts.cwd?.trim() || (!opts.customCwd && project?.cwd) || '';
+}
+
+function sessionTitle(opts) {
+  return opts.title?.trim() || opts.prompt?.trim().split('\n')[0].slice(0, 80) || '';
 }
 
 class TaskManager extends EventEmitter {
-  constructor(dataDir, settings, { sessionFactory } = {}) {
+  constructor(dataDir, settings, { sessionFactory, suggestTitle } = {}) {
     super();
     this.dir = path.join(dataDir, 'tasks');
     this.chatDir = path.join(dataDir, 'chat');   // shared folder of chats made before each had its own
@@ -60,6 +65,7 @@ class TaskManager extends EventEmitter {
     this.settings = settings;
     this.projects = new Projects(dataDir);
     this.createSession = sessionFactory || createSession;
+    this.suggestTitle = suggestTitle;
     this.tasks = new Map();     // id -> record
     this.live = new Map();      // id -> { session, idleTimer }
     this.queue = [];            // task ids waiting for a free slot
@@ -153,39 +159,58 @@ class TaskManager extends EventEmitter {
   // ---------- create and send ----------
 
   async start(opts) {
-    if (!opts.worktree) return this.create(opts);
+    const root = selectedFolder(opts, this.projects.get(opts.projectId));
+    if (!opts.worktree) {
+      if (root || opts.sessionId) return this.create(opts);
+      const label = await folderKeywords(sessionTitle(opts), this.suggestTitle);
+      return this.create(opts, label);
+    }
     if (opts.sessionId || (!opts.prompt?.trim() && !opts.attachments?.length)) throw new Error('Write a message in a new session first.');
     sessionFolders(null, opts.addDirs);
     const branch = opts.branch?.trim();
-    const project = this.projects.get(opts.projectId);
-    const root = opts.cwd?.trim() || (!opts.customCwd && project?.cwd);
     const cwd = await createWorktree(root, branch);
     return this.create({ ...opts, cwd, worktreeBranch: branch });
   }
 
-  create(opts) {
+  allocateFolder(root, label) {
+    fs.mkdirSync(root, { recursive: true });
+    const used = new Set([...this.tasks.values()].map((t) => t.cwd));
+    const prefix = `${new Date().toISOString().slice(0, 10)}-${slugify(label)}`;
+    for (let i = 0; i < 16; i++) {
+      const id = crypto.randomUUID();
+      const cwd = path.join(root, `${prefix}-${id.slice(0, 4)}`);
+      // Sleeping sessions still reserve their path even when the folder is empty.
+      if (used.has(cwd)) continue;
+      try {
+        fs.mkdirSync(cwd);
+        return { id, cwd };
+      } catch (err) {
+        if (err.code !== 'EEXIST') throw err;
+      }
+    }
+    throw new Error('Could not allocate a unique session folder.');
+  }
+
+  create(opts, label) {
     const s = this.settings.get();
-    const id = crypto.randomUUID();
     const prompt = (opts.prompt || '').trim();
     const attachments = opts.attachments || [];
     if (!prompt && !attachments.length) throw new Error('Write a message first.');
     const firstFile = attachments[0] && (attachments[0].name || path.basename(attachments[0].path || ''));
-    const title = (opts.title || '').trim() || (prompt ? prompt.split('\n')[0].slice(0, 80) : firstFile || 'Attached files');
+    const title = sessionTitle(opts) || firstFile || 'Attached files';
     // Every conversation gets a folder: the one picked, or a fresh one in the task root that is
     // removed again if nothing is ever saved in it.
     const project = this.projects.get(opts.projectId);
-    let cwd = (opts.cwd || '').trim() || (!opts.customCwd && project?.cwd);
-    const addDirs = sessionFolders(cwd, opts.addDirs);
-    if (project?.cwd && cwd === project.cwd && !fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
+    const folder = selectedFolder(opts, project);
+    const addDirs = sessionFolders(folder, opts.addDirs);
+    if (project?.cwd && folder === project.cwd && !fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
       throw new Error('The project folder is unavailable. Choose a different work folder.');
     }
-    let ownFolder = false;
-    if (!cwd) {
-      const stamp = new Date().toISOString().slice(0, 10);
-      cwd = path.join(s.taskRoot, `${stamp}-${slugify(title)}-${id.slice(0, 4)}`);
-      ownFolder = true;
-    }
-    fs.mkdirSync(cwd, { recursive: true });
+    const ownFolder = !folder;
+    const { id, cwd } = ownFolder
+      ? this.allocateFolder(s.taskRoot, label ?? englishKeywords(sessionTitle(opts)))
+      : { id: crypto.randomUUID(), cwd: folder };
+    if (!ownFolder) fs.mkdirSync(cwd, { recursive: true });
     const agent = opts.agent === 'codex' ? 'codex' : 'claude';
     const task = {
       id, title, agent, cwd, ownFolder, projectId: project?.id || null, pinned: false,

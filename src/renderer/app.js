@@ -619,11 +619,12 @@ function mountComposer(t) {
     if (!t && nc.autonomy === 'full' && !confirm('Full access turns off all permission checks and the sandbox. Start anyway?')) return;
     const payload = atts.map(({ name, path, data }) => (path ? { name, path } : { name, data }));
     input.disabled = true; sendBtn.disabled = true;
+    if (!t) sendBtn.textContent = 'Starting…';
     const r = t
       ? await attempt(() => api.tasks.send(t.id, text, payload))
       : await attempt(() => api.tasks.create({ ...nc, prompt: text, attachments: payload }));
     input.disabled = false; sendBtn.disabled = false;
-    if (!r) { input.focus(); return; }
+    if (!r) { refreshComposer(key); input.focus(); return; }
     state.drafts.delete(key);
     for (const a of atts) if (a.thumb) URL.revokeObjectURL(a.thumb);
     state.attach.delete(key);
