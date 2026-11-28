@@ -373,7 +373,7 @@ class LiveMonitor extends EventEmitter {
   ownEvent(id, ev) {
     if (ev.imported) return;
     const a = this.ownActivity(id);
-    if (ev.kind === 'user') a.turn(ev.t);
+    if (ev.kind === 'user' && !ev.steered) a.turn(ev.t);
     else if (ev.kind === 'tool') a.start(ev.id, { label: `${ev.name}: ${oneLine(ev.detail?.description || ev.summary)}`.replace(/: $/, '') }, ev.t);
     else if (ev.kind === 'tool_result') a.finish(ev.id, ev.t);
     else if (ev.kind === 'request') {

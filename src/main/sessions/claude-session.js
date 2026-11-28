@@ -43,6 +43,7 @@ class ClaudeSession extends EventEmitter {
     this.env = env;
     this.executable = executable || null; // null: the runtime bundled with the SDK
     this.input = new InputQueue();
+    this.steers = new Set(); // UUIDs submitted to the SDK but not yet consumed
     this.parser = new ClaudeParser();
     this.pending = new Map();   // request id -> { resolve, kind, toolName, input, suggestions }
     this.alwaysAllow = new Set();
@@ -58,6 +59,7 @@ class ClaudeSession extends EventEmitter {
       cwd: this.task.cwd,
       env: { ...this.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'agora' },
       permissionMode: o.permissionMode,
+      extraArgs: { 'replay-user-messages': null },
       allowDangerouslySkipPermissions: this.task.autonomy !== 'read',
       // A recorded prompt otherwise ignores updated project instructions on resume.
       systemPrompt: { type: 'preset', preset: 'claude_code', append: o.append, snapshot: false },
@@ -83,12 +85,18 @@ class ClaudeSession extends EventEmitter {
     let error = null;
     try {
       for await (const msg of this.query) {
+        if (msg.type === 'user' && msg.isReplay) { this.steers.delete(msg.uuid); continue; }
+        if (msg.type === 'command_lifecycle' && msg.state === 'started') this.steers.delete(msg.command_uuid);
         if (msg && msg.fast_mode_state !== undefined && (msg.type === 'result' || (msg.type === 'system' && msg.subtype === 'init'))) {
           this.emit('fast', { state: msg.fast_mode_state, reason: msg.fast_mode_disabled_reason || null });
         }
         for (const ev of this.parser.parseEvent(msg)) {
           if (ev.kind === 'session') { if (ev.sessionId) this.emit('session', ev.sessionId); continue; }
           if (ev.kind === 'rate_limit') { this.emit('rateLimit', ev.info); continue; }
+          // A steer arriving just as Claude finishes can have a separate result.
+          // Keep the folder and queue locked until Claude drains its own input.
+          if (ev.kind === 'result' && !ev.isError && (this.steers.size || msg.queued_turn_count > 0)) continue;
+          if (ev.kind === 'result' && this.steers.size) this.close();
           this.emit('event', ev);
           if (ev.kind === 'result') {
             this.turnActive = false;
@@ -110,10 +118,18 @@ class ClaudeSession extends EventEmitter {
     this.emit('exit', { error: msg, stderr: this.stderrTail });
   }
 
-  send(text) {
-    if (this.closed) throw new Error('This conversation is closed.');
+  send(text, steer = false) {
+    if (this.closed || this.input.closed) throw new Error('This conversation is closed.');
     this.turnActive = true;
-    this.input.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: this.task.sessionId || '' });
+    const uuid = crypto.randomUUID();
+    if (steer) this.steers.add(uuid);
+    // "next" folds into the running loop after tool calls. "now" interrupts active work.
+    this.input.push({ type: 'user', uuid, message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: this.task.sessionId || '', ...(steer ? { priority: 'next' } : {}) });
+  }
+
+  steer(text) {
+    if (!this.turnActive) throw new Error('Claude is no longer working on this turn.');
+    this.send(text, true);
   }
 
   canUseTool(toolName, input, opts = {}) {
@@ -189,6 +205,9 @@ class ClaudeSession extends EventEmitter {
 
   async interrupt() {
     this.cancelPending('Stopped by the user.');
+    // An SDK interrupt can leave unread user messages running. Resume the saved
+    // session next time instead of letting those start after Stop.
+    if (this.steers.size) { this.close(); return; }
     if (this.query && !this.closed) { try { await this.query.interrupt(); } catch { /* already idle */ } }
   }
 

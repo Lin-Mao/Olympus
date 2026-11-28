@@ -246,18 +246,49 @@ class TaskManager extends EventEmitter {
   // attachments: [{ name, path }] or [{ name, data (base64) }], copied into the folder right away.
   send(id, text, attachments = []) {
     const task = this.must(id);
-    text = (text || '').trim();
-    if (!text && !(attachments || []).length) throw new Error('Write a message first.');
-    if ((attachments || []).length && task.cwd === this.chatDir) throw new Error('This older chat has no folder for attachments. Start a new conversation.');
-    const files = saveAttachments(task.cwd, attachments);
-    task.pending.push({ id: crypto.randomUUID(), text, files, t: Date.now() });
+    task.pending.push({ id: crypto.randomUUID(), ...this.message(task, text, attachments), t: Date.now() });
     this.save(task);
     if (!BUSY.has(task.status)) this.kick(id);
     return task;
   }
 
+  message(task, text, attachments) {
+    text = (text || '').trim();
+    if (!text && !(attachments || []).length) throw new Error('Write a message first.');
+    if ((attachments || []).length && task.cwd === this.chatDir) throw new Error('This older chat has no folder for attachments. Start a new conversation.');
+    return { text, files: saveAttachments(task.cwd, attachments) };
+  }
+
+  // Address the exact turn the user saw. Never redirect a late steer to a later turn.
+  async steer(id, { turn: expected, text, attachments = [], pendingId }) {
+    const task = this.must(id);
+    const turn = this.turnInfo.get(id);
+    if (!turn || task.turns !== expected || task.status !== 'running') throw new Error('No matching turn is running.');
+    await turn.ready;
+    if (this.turnInfo.get(id) !== turn || task.status !== 'running') throw new Error('This turn is no longer running.');
+    if (turn.delivery) throw new Error('Still sending the previous message.');
+    const session = this.live.get(id)?.session;
+    if (!session?.steer) throw new Error('This session cannot receive a message mid-turn.');
+    const msg = pendingId ? task.pending.find((p) => p.id === pendingId) : this.message(task, text, attachments);
+    if (!msg) throw new Error('This message has already left the queue.');
+    turn.pendingId = pendingId;
+    try {
+      const prompt = withAttachmentNote(msg.text || 'Please look at the attached files.', msg.files);
+      turn.delivery = Promise.resolve().then(() => session.steer(prompt));
+      await turn.delivery;
+      if (pendingId) task.pending = task.pending.filter((p) => p !== msg);
+      this.appendEvent(task, { kind: 'user', text: msg.text, files: msg.files, steered: true });
+      this.save(task);
+      return task;
+    } finally {
+      delete turn.delivery;
+      delete turn.pendingId;
+    }
+  }
+
   removePending(id, pendingId) {
     const task = this.must(id);
+    if (this.turnInfo.get(id)?.pendingId === pendingId) throw new Error('This message is being sent.');
     task.pending = task.pending.filter((p) => p.id !== pendingId);
     if (!task.pending.length && task.status === 'queued') {
       this.queue = this.queue.filter((taskId) => taskId !== id);
@@ -320,6 +351,11 @@ class TaskManager extends EventEmitter {
     this.save(task);
     const turn = { start: Date.now() - 1000, writes: new Map(), captured: new Set(), starting: true };
     this.turnInfo.set(task.id, turn);
+    turn.ready = this.startTurn(task, turn, msg);
+    await turn.ready;
+  }
+
+  async startTurn(task, turn, msg) {
     const session = await this.ensureSession(task, turn);
     if (this.turnInfo.get(task.id) !== turn) return; // stopped while the agent was starting
     turn.starting = false;
@@ -367,6 +403,7 @@ class TaskManager extends EventEmitter {
   inlineArtifact(id, kind, content) { this.must(id); return this.artifacts.inline(id, kind, content); }
 
   failTurn(task, message) {
+    this.turnInfo.delete(task.id);
     this.appendEvent(task, { kind: 'error', text: message });
     task.status = 'failed';
     task.error = message;
@@ -451,8 +488,15 @@ class TaskManager extends EventEmitter {
       if (JSON.stringify(fs) !== prev) this.save(t);
     });
     session.on('rateLimits', (snap) => this.emit('rateLimit', 'codex', snap));
-    session.on('turnEnd', ({ isError, text, interrupted }) => {
+    session.on('turnEnd', async ({ isError, text, interrupted }) => {
       const t = task(); if (!t) return;
+      // A completion notification can race the steer acknowledgement. Only drain
+      // the next queued message once a successful promotion has removed it.
+      const turn = this.turnInfo.get(id);
+      if (turn?.delivery) {
+        try { await turn.delivery; } catch { /* the caller sees the error and the queue stays intact */ }
+        if (this.turnInfo.get(id) !== turn) return;
+      }
       t.openRequests = [];
       this.captureChanged(t);
       if (t.status === 'stopping' || interrupted) t.status = 'stopped';
@@ -602,11 +646,20 @@ class TaskManager extends EventEmitter {
       this.pumpQueue();
       return;
     }
-    await e.session.interrupt();
+    const turn = this.turnInfo.get(id);
     setTimeout(() => {
       const cur = this.tasks.get(id);
-      if (cur && cur.status === 'stopping') { this.closeSession(id); cur.status = 'stopped'; cur.openRequests = []; this.save(cur); this.pumpQueue(); }
+      if (cur?.status !== 'stopping' || this.turnInfo.get(id) !== turn) return;
+      this.turnInfo.delete(id);
+      this.closeSession(id);
+      cur.status = 'stopped';
+      cur.openRequests = [];
+      this.save(cur);
+      this.pumpQueue();
     }, 15000).unref?.();
+    // During turn/start Codex may not yet have a turn ID for the interrupt.
+    try { await turn?.ready; } catch { return; }
+    if (this.turnInfo.get(id) === turn && t.status === 'stopping') await e.session.interrupt();
   }
 
   remove(id) {

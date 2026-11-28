@@ -158,7 +158,7 @@ api.live.onUpdate(live.update);
 
 function makeDraft(projectId) {
   const result = { ...loadNewDefaults(), projectId, cwd: library.project(projectId)?.cwd || '',
-    customCwd: false, worktree: false, branch: '', addDirs: [], model: '', title: '' };
+    customCwd: false, worktree: false, branch: '', addDirs: [], title: '' };
   state.newSessions.set(projectId, result);
   return result;
 }
@@ -247,7 +247,8 @@ function sessionOptions(nc) {
       if (worktree && (!cwd || !branch)) { toast('Choose a repository and enter a branch name.', true); return false; }
       Object.assign(nc, { cwd, customCwd: cwd !== (library.project(nc.projectId)?.cwd || ''), branch, worktree, addDirs: dirs.filter((d) => d !== cwd) });
       nc.title = $('#c-title', m).value.trim();
-      nc.model = $('#c-model', m).value.trim();
+      const model = $('#c-model', m).value.trim();
+      if (model !== nc.model) Object.assign(nc, { model, effort: '', fast: false, fastTier: '', ultracode: false });
       renderConvMain();
     },
   });
@@ -275,6 +276,16 @@ function sessionOptions(nc) {
 
 $$('.rail-btn').forEach((b) => { b.onclick = () => setView(b.dataset.view); });
 document.addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.target.closest?.('.modal-back, #model-pop')) return;
+  if (e.key === 'Escape' && state.view === 'chat' && !e.repeat && !$('.modal-back, #model-pop, #ctx-pop, #usage-pop')
+      && (e.target === document.body || e.target.closest?.('#composer [data-input], #composer button, #chat-main .chat-head'))) {
+    const task = state.tasks.get(state.conv.selected);
+    if (isBusy(task) && task.status !== 'stopping') {
+      e.preventDefault();
+      attempt(() => api.tasks.stop(task.id));
+    }
+    return;
+  }
   if (!(e.metaKey || e.ctrlKey) || $('.modal-back')) return;
   const view = { 3: 'terminals', 4: 'history', 5: 'live', ',': 'settings' }[e.key];
   if (view) { e.preventDefault(); setView(view); }
@@ -319,7 +330,7 @@ function rememberModel(v) {
   localStorage.setItem(`agora.fast.${v.agent}`, v.fast ? '1' : '');
   localStorage.setItem(`agora.fastTier.${v.agent}`, v.fastTier || '');
 }
-const picker = createModelPicker({ api, toast });
+const picker = createModelPicker({ api, rememberedModel, getPlan: (agent) => state.usage?.[agent]?.plan });
 
 function tokensText(n) {
   if (n == null) return '?';
@@ -472,7 +483,7 @@ function renderConvMain() {
     <div class="chat-head">
       <h1 title="${esc(t.title)}">${esc(t.title)}</h1>
       ${t.status === 'waiting' ? '<span class="status-pill waiting">needs you</span>' : ''}
-      ${busy ? '<button class="btn small danger" id="c-stop">Stop</button>' : ''}
+      ${busy ? '<button class="btn small danger" id="c-stop" title="Stop this turn (Esc)">Stop</button>' : ''}
       <button class="btn small ghost" id="c-term" ${t.sessionId && !busy ? '' : 'disabled'} title="Continue this conversation in a terminal">Terminal</button>
       <button class="btn small ghost" id="c-del" ${busy && t.status !== 'queued' ? 'disabled' : ''}>Delete</button>
       <button class="icon-btn side-btn ${side.isOpen() ? 'on' : ''}" id="c-side" title="Preview and files">◨</button>
@@ -540,7 +551,7 @@ function composerHtml(isNew) {
         <span class="folder-btn" data-folder></span>
         <select class="level-select" data-level aria-label="Permissions">${permissionOptions()}</select>
         <span class="spacer"></span>
-        <span class="hint" data-hint></span>
+        <button class="steer-btn" data-steer hidden></button>
         <button class="ctx-ring" data-context hidden></button>
         <button class="btn primary" data-send>Send</button>
       </div>
@@ -555,6 +566,20 @@ function autosize(ta) {
 
 function draftKey(pid) { return 'new:' + (pid || ''); }
 function composerKey() { return state.conv.selected === 'new' ? draftKey(state.newConv.projectId) : state.conv.selected; }
+const sending = new Set();
+
+function paintSteer(key) {
+  const btn = $('#composer [data-steer]');
+  if (!btn || composerKey() !== key) return;
+  const task = state.tasks.get(key);
+  btn.hidden = task?.status !== 'running';
+  if (btn.hidden) return;
+  const draft = !!$('#composer [data-input]').value.trim() || !!state.attach.get(key)?.length;
+  const promote = !draft && task.pending?.length;
+  btn.disabled = sending.has(key) || (!draft && !promote);
+  btn.title = promote ? 'Send the first queued message to the running turn' : 'Add instructions to this turn without waiting for it to finish';
+  btn.innerHTML = `${promote ? 'Steer queued message' : 'Steer'} <kbd>${state.info.platform === 'darwin' ? '⌘' : 'Ctrl'} Enter</kbd>`;
+}
 
 function mountComposer(t) {
   const root = $('#composer');
@@ -563,7 +588,7 @@ function mountComposer(t) {
   const nc = state.newConv;
   const input = $('[data-input]', root);
   input.value = state.drafts.get(key) || '';
-  input.oninput = () => { state.drafts.set(key, input.value); autosize(input); };
+  input.oninput = () => { state.drafts.set(key, input.value); autosize(input); paintSteer(key); };
   requestAnimationFrame(() => autosize(input));
 
   const session = t || nc;
@@ -599,7 +624,6 @@ function mountComposer(t) {
       onChange: async (v) => {
         if (!t) {
           const draft = state.newConv;
-          if (v.agent !== draft.agent) Object.assign(v, { ...rememberedModel(v.agent), model: v.model });
           Object.assign(draft, { agent: v.agent, model: v.model, effort: v.effort, fast: v.fast, fastTier: v.fastTier, ultracode: v.ultracode });
           rememberModel(draft);
           paintModel();
@@ -668,24 +692,37 @@ function mountComposer(t) {
   };
 
   const sendBtn = $('[data-send]', root);
-  const send = async () => {
+  const send = async (steer = false) => {
     const text = input.value.trim();
-    const atts = state.attach.get(key) || [];
-    if (sendBtn.disabled || (!text && !atts.length)) return;
+    const atts = [...(state.attach.get(key) || [])];
+    const current = state.tasks.get(key);
+    const midTurn = steer && isBusy(current);
+    const pendingId = midTurn && !text && !atts.length ? current.pending?.[0]?.id : undefined;
+    if (sending.has(key) || (!text && !atts.length && !pendingId)) return;
+    if (midTurn && current.status !== 'running') {
+      toast(current.status === 'waiting' ? 'Answer the request above first.' : 'No turn is running yet. Press Enter to queue.');
+      return;
+    }
     if (!t && nc.autonomy === 'full' && !confirm('Full access turns off all permission checks and the sandbox. Start anyway?')) return;
     const payload = atts.map(({ name, path, data }) => (path ? { name, path } : { name, data }));
-    input.disabled = true; sendBtn.disabled = true;
+    sending.add(key);
+    refreshComposer(key);
     if (!t) sendBtn.textContent = 'Starting…';
-    const r = t
-      ? await attempt(() => api.tasks.send(t.id, text, payload))
+    const r = midTurn
+      ? await attempt(() => api.tasks.steer(key, { turn: current.turns, text, attachments: payload, pendingId }))
+      : t ? await attempt(() => api.tasks.send(t.id, text, payload))
       : await attempt(() => api.tasks.create({ ...nc, prompt: text, attachments: payload }));
-    input.disabled = false; sendBtn.disabled = false;
-    if (!r) { refreshComposer(key); input.focus(); return; }
+    sending.delete(key);
+    refreshComposer(key);
+    // A status update can replace the composer while the IPC request is in flight.
+    const active = composerKey() === key && $('#composer [data-input]');
+    if (!r) { if (active) active.focus(); return; }
     state.drafts.delete(key);
     for (const a of atts) if (a.thumb) URL.revokeObjectURL(a.thumb);
-    state.attach.delete(key);
-    input.value = '';
-    autosize(input);
+    const remaining = (state.attach.get(key) || []).filter((a) => !atts.includes(a));
+    if (remaining.length) state.attach.set(key, remaining);
+    else state.attach.delete(key);
+    if (active) { active.value = ''; autosize(active); }
     renderAttachChips(key);
     if (!t) {
       state.newSessions.delete(nc.projectId);
@@ -695,10 +732,15 @@ function mountComposer(t) {
         if (state.conv.selected === 'new') selectConv(r.id);
       }
       library.reveal(nc.projectId);
-    } else input.focus();
+    } else if (active && state.view === 'chat' && !$('.modal-back')) active.focus();
   };
-  sendBtn.onclick = send;
-  input.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
+  sendBtn.onclick = () => send();
+  $('[data-steer]', root).onclick = () => send(true);
+  input.onkeydown = (e) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    if (!e.repeat) send(state.info.platform === 'darwin' ? e.metaKey : e.ctrlKey);
+  };
 
   renderAttachChips(key);
   paintFolders();
@@ -718,7 +760,8 @@ function refreshComposer(key) {
     : busy ? `${who} is working. Your message goes out when this turn ends.`
     : `Message ${who}…`;
   $('[data-send]', root).textContent = busy ? 'Queue' : 'Send';
-  $('[data-hint]', root).textContent = busy ? 'Queued messages go out when the agent finishes' : '';
+  input.disabled = $('[data-send]', root).disabled = $('[data-attach]', root).disabled = sending.has(key);
+  paintSteer(key);
   paintContext(root, t);
   const pend = $('.pending', root);
   const items = t?.pending || [];
@@ -762,6 +805,7 @@ async function addFiles(key, files) {
 function renderAttachChips(key) {
   const box = $('#composer .att-chips');
   if (!box || composerKey() !== key) return;
+  paintSteer(key);
   const list = state.attach.get(key) || [];
   box.innerHTML = list.map((a, i) => `
     <span class="att-chip" title="${esc(a.path || a.name)}">
@@ -852,6 +896,7 @@ function appendEvent(th, ev, live = true) {
   switch (ev.kind) {
     case 'user':
       node = div('ev user', `<div class="bubble">${ev.text ? esc(ev.text) : ''}${ev.files?.length ? `<div class="bubble-files">${ev.files.map((f) => fileChip(th, f)).join('')}</div>` : ''}</div>`);
+      if (ev.steered) node.title = 'Sent to the running turn';
       $$('.file-chip', node).forEach((b) => { b.onclick = () => openFileChip(th, b); });
       break;
     case 'text': {
@@ -1042,7 +1087,7 @@ api.tasks.onUpdate((t) => {
   state.tasks.set(t.id, t);
   // Re-render the header only when something it shows changes; otherwise patch the live parts.
   const changed = !prev || prev.status !== t.status || prev.sessionId !== t.sessionId || prev.title !== t.title || prev.projectId !== t.projectId
-    || prev.autonomy !== t.autonomy || prev.effort !== t.effort || prev.fast !== t.fast || prev.ultracode !== t.ultracode
+    || prev.autonomy !== t.autonomy || prev.effort !== t.effort || prev.fast !== t.fast || prev.fastTier !== t.fastTier || prev.ultracode !== t.ultracode
     || JSON.stringify(prev.fastState || null) !== JSON.stringify(t.fastState || null) || prev.live !== t.live || prev.model !== t.model || prev.addDirs.join('\n') !== t.addDirs.join('\n');
   library.render();
   if (state.conv.selected === t.id) {

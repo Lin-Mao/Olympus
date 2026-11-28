@@ -122,6 +122,7 @@ app.whenReady().then(async () => {
   handle('tasks:events', (id) => tasks.events(id));
   handle('tasks:create', (opts) => tasks.start(opts));
   handle('tasks:send', (id, text, attachments) => tasks.send(id, text, attachments));
+  handle('tasks:steer', (id, message) => tasks.steer(id, message));
 
   // Preview pane
   handle('preview:versions', (id, rel) => tasks.artifactVersions(id, rel));

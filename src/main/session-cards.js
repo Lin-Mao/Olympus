@@ -41,7 +41,7 @@ function clip(text, head, tail = 0) {
 function digest(task, events) {
   const users = events.filter((e) => e.kind === 'user' && e.text?.trim());
   if (!events.some((e) => e.kind === 'text' || e.kind === 'tool')) return null;
-  const lastUser = events.findLastIndex((e) => e.kind === 'user');
+  const lastUser = events.findLastIndex((e) => e.kind === 'user' && !e.steered);
   const turn = events.slice(lastUser + 1);
   const replies = turn.filter((e) => e.kind === 'text' && e.text?.trim());
   const tools = turn.filter((e) => e.kind === 'tool');

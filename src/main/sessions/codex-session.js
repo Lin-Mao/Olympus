@@ -113,17 +113,24 @@ class CodexSession extends EventEmitter {
     if (this.task.model) params.model = this.task.model;
     // Applies to this turn and the ones after it; null goes back to the model's default.
     if (this.task.effort || this.effortSent) { params.effort = this.task.effort || null; this.effortSent = !!this.task.effort; }
-    // Fast = a faster service tier (e.g. "priority": about 2x speed, uses more of the plan).
-    if (this.task.fast) { params.serviceTier = this.task.fastTier || 'priority'; this.tierSent = true; }
-    else if (this.tierSent) { params.serviceTier = 'default'; this.tierSent = false; }
+    // Set the tier even on resume so Standard clears a previously accelerated thread.
+    params.serviceTier = this.task.fast ? this.task.fastTier || 'priority' : 'default';
     try {
       const r = await this.rpc.call('turn/start', params, 30000);
-      if (r?.turn?.id) this.turnId = r.turn.id;
+      if (this.turnActive && r?.turn?.id) this.turnId = r.turn.id;
     } catch (err) {
       this.turnActive = false;
       this.emit('event', { kind: 'error', text: err.message });
       this.emit('turnEnd', { isError: true, text: err.message });
     }
+  }
+
+  async steer(text) {
+    if (this.closed || !this.turnActive || !this.turnId) throw new Error('Codex is no longer working on this turn.');
+    await this.rpc.call('turn/steer', {
+      threadId: this.threadId, expectedTurnId: this.turnId,
+      input: [{ type: 'text', text, text_elements: [] }],
+    }, 15000);
   }
 
   onNotification(method, p) {
@@ -152,6 +159,7 @@ class CodexSession extends EventEmitter {
     if (method === 'account/rateLimits/updated') { this.emit('rateLimits', p.rateLimits); return; }
     if (method === 'turn/completed') {
       const t = p.turn || {};
+      if (!this.turnActive || (this.turnId && t.id && this.turnId !== t.id)) return;
       const u = this.usage || {};
       this.emit('event', { kind: 'usage', inputTokens: u.inputTokens || 0, outputTokens: u.outputTokens || 0, durationMs: t.durationMs });
       let isError = false; let text = this.mapper.lastMessage;
