@@ -1,5 +1,6 @@
 // Live view: what every session is doing now, with the last 10 minutes as colored blocks.
 import { esc } from './md.js';
+import { agentIcon } from './icons.js';
 
 const STATES = {
   needs: { name: 'Needs you', group: 'Needs you' },
@@ -79,8 +80,10 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open })
     text(s.querySelector('.n'), STATES[r.state].name);
     text(s.querySelector('.t'), lasted(now - r.since));
     const badge = b.querySelector('.badge');
-    badge.className = `badge ${r.agent}`;
-    text(badge, agentLabel(r.agent));
+    if (!badge.firstChild) {
+      badge.className = `badge ${r.agent}`;
+      badge.innerHTML = agentIcon(r.agent) + agentLabel(r.agent);
+    }
     text(b.querySelector('.title'), r.title);
     b.querySelector('.title').title = r.title;
     b.querySelector('.new').hidden = !unseen.has(r.key);

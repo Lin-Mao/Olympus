@@ -46,9 +46,9 @@
         <div id="term-tabs" class="tabs"></div>
         <div class="term-actions">
           <select id="term-project" aria-label="Project for new terminals"></select>
-          <button class="btn small" data-new-term="claude">+ Claude</button>
-          <button class="btn small" data-new-term="codex">+ Codex</button>
-          <button class="btn small ghost" data-new-term="shell">+ Shell</button>
+          <button class="btn small" data-new-term="claude" data-icon="claude">Claude</button>
+          <button class="btn small" data-new-term="codex" data-icon="codex">Codex</button>
+          <button class="btn small ghost" data-new-term="shell"><span class="shell-ico">›_</span>Shell</button>
         </div>
       </div>
       <div id="term-stage" class="term-stage">
@@ -74,8 +74,8 @@
           </div>
           <div class="seg" id="hist-filter">
             <button class="active" data-agent="all">All</button>
-            <button data-agent="claude">Claude</button>
-            <button data-agent="codex">Codex</button>
+            <button data-agent="claude" data-icon="claude">Claude</button>
+            <button data-agent="codex" data-icon="codex">Codex</button>
           </div>
           <input id="hist-search" class="input" placeholder="Filter by title, folder or first message">
           <button id="hist-deep" class="btn small ghost">Search inside sessions</button>

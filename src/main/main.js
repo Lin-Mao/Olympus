@@ -66,7 +66,7 @@ app.whenReady().then(async () => {
   preview.register({ tasks, artifacts: tasks.artifacts });
   terms = new TerminalManager(settings);
 
-  usage = new UsageService({ settings, tasks, getEnv, resolveAgents, fetchImpl: (url, opts) => net.fetch(url, opts) });
+  usage = new UsageService({ settings, tasks, getEnv, resolveAgents, fetchImpl: (url, opts) => net.fetch(url, opts), stateFile: path.join(dataDir, 'usage-checks.json') });
   usage.isPaused = () => !win || win.isDestroyed() || !win.isVisible();
 
   tasks.on('task', (t) => { send('task:update', t); updateBadge(); });
@@ -165,11 +165,7 @@ app.whenReady().then(async () => {
   createWindow();
   usage.start();
   live.start();
-  win.on('focus', () => {
-    const u = usage.get();
-    const stale = (p) => !u[p].updatedAt || Date.now() - u[p].updatedAt > 5 * 60 * 1000;
-    if (stale('claude') || stale('codex')) usage.refresh().catch(() => {});
-  });
+  win.on('focus', () => usage.autoRefresh());   // still limited to one check per interval
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
