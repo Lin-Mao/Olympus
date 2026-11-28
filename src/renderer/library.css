@@ -46,15 +46,13 @@
 .state-running { color: var(--ok); }
 .state-failed { color: var(--err); }
 .session-row:not(:hover, :focus-within, .selected) .library-action { opacity: 0; }
-.session-heading, .knowledge-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
-.session-project, #c-project, #ch-project, #term-project { width: auto; max-width: 190px; font-size: 12.5px; color: var(--text-2); background-color: var(--bg-2); }
+.knowledge-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
+.session-project, #ch-project, #term-project { width: auto; max-width: 190px; font-size: 12.5px; color: var(--text-2); background-color: var(--bg-2); }
 .session-project { max-width: 24%; }
 #term-project { max-width: 150px; padding: 4px 7px; }
-#c-cwd, #project-folder { min-width: 0; }
+#c-folder, #project-folder { min-width: 0; }
 #ch-project { padding: 5px 10px; }
-.workspace-option { margin: -10px 0 8px; }
-.workspace-option label.field.check { margin: 0 0 6px; }
-.workspace-option input[type=checkbox], .modal input[type=checkbox] { accent-color: var(--accent); }
+.modal input[type=checkbox] { accent-color: var(--accent); }
 .branch { font: 11.5px var(--mono); color: var(--ok); }
 .modal { max-height: 92vh; overflow-y: auto; }
 .modal.project-editor { width: 550px; }
@@ -71,9 +69,6 @@
 .size.over { color: var(--err); }
 #remove-project { margin-right: auto; }
 @media (max-width: 1150px) {
-  .side-col { width: 225px; padding: 10px; }
-  .task-head .facts { gap: 7px; }
-  .task-head .facts .link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #view-history .sidebar { width: 268px; }
   .hist-head .actions, .hist-head .facts { flex-wrap: wrap; }
   .hist-head .facts .path { overflow-wrap: anywhere; }
@@ -86,3 +81,14 @@
 .session-menu strong { display: block; font-size: 12px; padding: 6px 10px; color: var(--text-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .session-menu button { display: flex; align-items: center; width: 100%; padding: 8px 10px; gap: 9px; background: transparent; border: none; cursor: pointer; border-radius: 6px; }
 .session-menu button:hover, .session-menu button:focus-visible { background: var(--bg-4); }
+
+#branch-fields[hidden] { display: none; }
+.chat-facts .link, .chat-facts .branch { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#side.open { max-width: calc(100% - 400px); }
+@media (max-width: 1100px) {
+  .chat-head, .chat-facts { gap: 6px; padding-inline: 12px; }
+  .chat-head { flex-wrap: wrap; }
+  .chat-head h1 { min-width: 70px; }
+  .chat-timeline { padding-inline: 12px; }
+  .composer2 { margin-inline: 10px; }
+}

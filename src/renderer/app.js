@@ -1,5 +1,6 @@
-import { esc, renderMarkdown } from './md.js';
 import { createLibrary } from './library.js';
+import { esc, renderMarkdown } from './md.js';
+import { createSide, previewBlocks, kindOf, kindIcon, kindLabel } from './preview.js';
 
 const api = window.agora;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -9,15 +10,14 @@ const state = {
   view: 'chat',
   info: null,
   settings: null,
-  projects: [],
   tasks: new Map(),
-  newAgents: new Map(),       // one unsent agent form per project
-  newChats: new Map(),        // one unsent chat per project
-  selected: 'new',            // task id or 'new'
-  events: new Map(),          // task id -> events[]
-  draft: null,                // new-task form state
-  chat: { selected: 'new', agent: null, projectId: null },
-  drafts: new Map(),          // conversation id -> unsent text
+  events: new Map(),          // conversation id -> events[]
+  projects: [],
+  conv: { selected: 'new' },
+  newSessions: new Map(),
+  newConv: null,              // agent, mode, permissions and folder for the next new conversation
+  drafts: new Map(),          // conversation id (or 'new') -> unsent text
+  attach: new Map(),          // conversation id (or 'new') -> files waiting to be sent
   usage: null,
   terms: new Map(),           // term id -> { info, term, fit, pane, lastData }
   activeTerm: null,
@@ -95,37 +95,44 @@ function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false } = {}) {
 
 // ---------- views ----------
 
+const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, projectsChanged, renderTabs });
+
+function currentProject() {
+  if (state.view === 'terminals') return $('#term-project').value || null;
+  if (state.view !== 'chat') return null;
+  return state.conv.selected === 'new' ? state.newConv?.projectId : state.tasks.get(state.conv.selected)?.projectId;
+}
+
+function refreshNav() {
+  const mode = state.conv.selected === 'new' ? state.newConv?.mode : state.tasks.get(state.conv.selected)?.mode;
+  const active = state.view === 'chat' && mode === 'task' ? 'tasks' : state.view;
+  $$('.rail-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === active));
+}
+
 function setView(v) {
   state.view = v;
+  refreshNav();
   library.render();
-  $$('.rail-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   $$('.view').forEach((s) => s.classList.toggle('active', s.id === `view-${v}`));
   if (v === 'terminals') fitActiveTerm();
   if (v === 'history' && !state.hist.sessions.length) loadHistory();
   if (v === 'settings') renderSettings();
-  if (v === 'chat') $('#chat-main [data-input]')?.focus();
 }
 
-const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, projectsChanged, renderTabs });
-
-function currentProject() {
-  if (state.view === 'chat') return state.chat.selected === 'new' ? state.chat.projectId : state.tasks.get(state.chat.selected)?.projectId;
-  if (state.view === 'tasks') return state.selected === 'new' ? state.draft?.projectId : state.tasks.get(state.selected)?.projectId;
-  if (state.view === 'terminals') return $('#term-project').value || null;
-  return null;
+function makeDraft(projectId) {
+  const result = { ...loadNewDefaults(), projectId, cwd: library.project(projectId)?.cwd || '',
+    customCwd: false, worktree: false, branch: '', addDirs: [], model: '', title: '' };
+  state.newSessions.set(projectId, result);
+  return result;
 }
 
 function newSession(view, projectId = currentProject()) {
   const pid = library.project(projectId)?.id || null;
-  if (view === 'chat') {
-    state.chat.projectId = pid;
-    setView(view);
-    selectChat('new');
-  } else if (view === 'tasks') {
-    state.draft = state.newAgents.get(pid) || freshDraft(pid);
-    state.newAgents.set(pid, state.draft);
-    setView(view);
-    selectTask('new');
+  if (view === 'chat' || view === 'tasks') {
+    state.newConv = state.newSessions.get(pid) || makeDraft(pid);
+    state.newConv.mode = view === 'tasks' ? 'task' : 'chat';
+    setView('chat');
+    selectConv('new');
   } else {
     if (view === 'terminals') $('#term-project').value = pid || '';
     setView(view);
@@ -133,10 +140,9 @@ function newSession(view, projectId = currentProject()) {
 }
 
 function openSession(id) {
-  const t = state.tasks.get(id);
-  if (t) {
-    setView(isChat(t) ? 'chat' : 'tasks');
-    if (isChat(t)) selectChat(id); else selectTask(id);
+  if (state.tasks.has(id)) {
+    setView('chat');
+    selectConv(id);
   } else if (state.terms.has(id)) {
     setView('terminals');
     activateTerm(id);
@@ -146,54 +152,176 @@ function openSession(id) {
 function projectsChanged() {
   const term = $('#term-project');
   term.innerHTML = library.options(term.value);
-  for (const [pid, draft] of state.newAgents) {
-    const project = library.project(pid);
-    if (pid && !project) state.newAgents.delete(pid);
-    if (!draft.customCwd) draft.cwd = project?.cwd || '';
+  for (const [pid, draft] of state.newSessions) {
+    const p = library.project(pid);
+    if (pid && !p) {
+      state.newSessions.delete(pid);
+      const key = draftKey(pid);
+      for (const file of state.attach.get(key) || []) if (file.thumb) URL.revokeObjectURL(file.thumb);
+      state.attach.delete(key);
+      state.drafts.delete(key);
+    }
+    if (!draft.customCwd) draft.cwd = p?.cwd || '';
   }
-  if (!library.project(state.chat.projectId)) state.chat.projectId = null;
-  if (state.draft?.projectId && !library.project(state.draft.projectId)) state.draft = freshDraft();
-  if (state.selected === 'new') renderComposer();
-  if (state.chat.selected === 'new') renderChatMain();
-  for (const label of $$('[data-project-name]')) label.textContent = library.project(label.dataset.projectName)?.name || 'No project';
+  if (!state.newSessions.has(state.newConv?.projectId)) state.newConv = state.newSessions.get(null) || makeDraft(null);
+  if (state.conv.selected === 'new') renderConvMain();
+  else {
+    const label = $('#chat-main .session-project');
+    if (label) label.textContent = library.project(state.tasks.get(state.conv.selected)?.projectId)?.name || 'No project';
+  }
 }
 
-function projectButton(t) {
-  return `<button class="btn small ghost session-project" data-project-name="${t.projectId || ''}" title="Edit session or move to project">${esc(library.project(t.projectId)?.name || 'No project')}</button>`;
+// A project selected explicitly in the header can take the current draft with
+// it. Switching from the sidebar always restores that project's own draft.
+function chooseProject(pid) {
+  const nc = state.newConv;
+  const key = draftKey(nc.projectId);
+  const next = draftKey(pid);
+  const stored = state.newSessions.get(pid);
+  if (stored && (state.drafts.get(next) || state.attach.get(next)?.length || stored.worktree || stored.customCwd || stored.addDirs.length || stored.title || stored.model)) {
+    state.newConv = stored;
+    toast('Restored the draft for this project.');
+  } else {
+    for (const map of [state.drafts, state.attach]) {
+      if (map.has(key)) { map.set(next, map.get(key)); map.delete(key); }
+    }
+    state.newSessions.delete(nc.projectId);
+    state.newSessions.set(pid, nc);
+    nc.projectId = pid;
+    if (!nc.customCwd) nc.cwd = library.project(pid)?.cwd || '';
+  }
+  renderConvMain();
+}
+
+function sessionOptions(nc) {
+  const agent = nc.mode === 'task';
+  const dirs = [...nc.addDirs];
+  const m = modal('Session options', `
+    <label class="field"><span>Title</span><input class="input" maxlength="200" id="c-title" value="${esc(nc.title)}" placeholder="Use the first message"></label>
+    <label class="field"><span>Model</span><input class="input" id="c-model" value="${esc(nc.model)}" placeholder="CLI default"></label>
+    ${agent ? `<label class="field"><span>Working folder</span>
+      <div class="folder-pick"><input class="input" id="c-folder" value="${esc(nc.cwd)}" placeholder="New folder in ${esc(tilde(state.settings.taskRoot))}"><button class="btn" id="c-pick">Choose…</button></div>
+      <div class="hint">Agents in the same working folder take turns.</div></label>
+      <label class="field check"><input type="checkbox" id="c-worktree" ${nc.worktree ? 'checked' : ''}><span>Create an isolated Git worktree</span></label>
+      <label class="field" id="branch-fields" ${nc.worktree ? '' : 'hidden'}><span>New branch</span>
+        <input class="input" id="c-branch" value="${esc(nc.branch)}" placeholder="feat/search">
+        <div class="hint">Choose the Git repository root above. The new worktree starts at HEAD, without uncommitted edits.</div>
+      </label>
+      <button class="btn small" id="c-add-dir">+ Add context folder</button><div class="chips" id="c-dirs"></div>` : ''}`, {
+    okLabel: 'Save',
+    onOk: () => {
+      if (agent) {
+        const cwd = $('#c-folder', m).value.trim();
+        const branch = $('#c-branch', m).value.trim();
+        const worktree = $('#c-worktree', m).checked;
+        if (worktree && (!cwd || !branch)) { toast('Choose a repository and enter a branch name.', true); return false; }
+        Object.assign(nc, { cwd, customCwd: cwd !== (library.project(nc.projectId)?.cwd || ''), branch, worktree, addDirs: dirs });
+      }
+      nc.title = $('#c-title', m).value.trim();
+      nc.model = $('#c-model', m).value.trim();
+      renderConvMain();
+    },
+  });
+  if (!agent) return;
+  $('#c-pick', m).onclick = async (e) => {
+    e.preventDefault();
+    const field = $('#c-folder', m);
+    const path = await attempt(() => api.pickFolder(field.value || undefined));
+    if (path) field.value = path;
+  };
+  $('#c-worktree', m).onchange = (e) => {
+    $('#branch-fields', m).hidden = !e.target.checked;
+    if (e.target.checked) $('#c-branch', m).focus();
+  };
+  const chips = $('#c-dirs', m);
+  const paint = () => {
+    chips.innerHTML = dirs.map((dir, i) => `<span class="chip">${esc(tilde(dir))}<button data-i="${i}">×</button></span>`).join('');
+  };
+  chips.onclick = (e) => { if (e.target.dataset.i !== undefined) { dirs.splice(+e.target.dataset.i, 1); paint(); } };
+  $('#c-add-dir', m).onclick = async () => {
+    const dir = await attempt(() => api.pickFolder());
+    if (dir && !dirs.includes(dir)) { dirs.push(dir); paint(); }
+  };
+  paint();
 }
 
 $$('.rail-btn').forEach((b) => { b.onclick = () => newSession(b.dataset.view); });
-
 document.addEventListener('keydown', (e) => {
   if (!(e.metaKey || e.ctrlKey) || $('.modal-back')) return;
   const view = { 1: 'chat', 2: 'tasks', 3: 'terminals', 4: 'history', ',': 'settings' }[e.key];
   if (view) { e.preventDefault(); newSession(view); }
   if (e.key.toLowerCase() === 'n' && !e.shiftKey) {
     e.preventDefault();
-    newSession(state.view === 'tasks' ? 'tasks' : 'chat');
+    newSession($('#new-task-btn').classList.contains('active') ? 'tasks' : 'chat');
   }
   if (e.key.toLowerCase() === 'k') { e.preventDefault(); $('#session-search').focus(); }
 });
 
 // =====================================================================
-// Tasks
+// Conversations: chat and Cowork in one thread, with the preview pane
 // =====================================================================
 
-function freshDraft(projectId = null) {
+const MODE = {
+  chat: { label: 'Chat', hint: 'Talks, searches the web and reads attached files. Nothing on your computer changes.' },
+  task: { label: 'Agent', hint: 'Works in the folder: makes and edits files, and runs what the permission level allows.' },
+};
+
+const SUGGESTIONS = [
+  { mode: 'task', text: 'Summarize the attached PDF as a one-page brief, with the key numbers in a table.' },
+  { mode: 'task', text: 'Build a single-page HTML report with charts from the attached CSV.' },
+  { mode: 'chat', text: 'Draw a Mermaid diagram of how a request flows through a mixture-of-experts layer.' },
+  { mode: 'chat', text: 'Explain the attention formula step by step, with the math.' },
+];
+
+function loadNewDefaults() {
   const s = state.settings || {};
-  return { prompt: '', title: '', agent: s.defaultAgent || 'claude', autonomy: s.defaultAutonomy || 'edits', projectId, cwd: library.project(projectId)?.cwd || '', addDirs: [], model: '', worktree: false, branch: '' };
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem('agora.newConv') || '{}'); } catch { /* ignore */ }
+  return {
+    agent: saved.agent || s.defaultAgent || 'claude',
+    mode: saved.mode === 'task' ? 'task' : 'chat',
+    autonomy: AUTONOMY[saved.autonomy] ? saved.autonomy : (AUTONOMY[s.defaultAutonomy] ? s.defaultAutonomy : 'edits'),
+    cwd: '',
+  };
+}
+function saveNewDefaults() {
+  const { agent, mode, autonomy } = state.newConv;
+  localStorage.setItem('agora.newConv', JSON.stringify({ agent, mode, autonomy }));
 }
 
-async function selectTask(id) {
-  state.selected = id;
+const side = createSide({
+  api, el: $('#side'), resizer: $('#side-resize'),
+  getTask: (id) => state.tasks.get(id),
+  getTodo: (id) => {
+    const evs = state.events.get(id) || [];
+    const todo = [...evs].reverse().find((e) => e.kind === 'todo');
+    return todo ? todo.items : null;
+  },
+  onAsk: (text, item) => quoteIntoComposer(text, item),
+  toast, attempt,
+});
+document.addEventListener('agora:side', (e) => { $('#c-side')?.classList.toggle('on', e.detail.open); });
+
+// The conversation on screen.
+let thread = null;
+function makeThread(el, id) {
+  return { el, id, toolEls: new Map(), requests: new Map(), lastText: null };   // lastText: { node, text }
+}
+
+// Show paths inside the conversation's folder relative to it.
+function rel(th, p) {
+  const t = state.tasks.get(th.id);
+  if (!p || !t) return p || '';
+  const root = t.cwd.endsWith('/') ? t.cwd : t.cwd + '/';
+  // macOS CLIs report realpaths: /var, /tmp and /etc live under /private.
+  return p.split('/private' + root).join('').split(root).join('');
+}
+
+async function selectConv(id) {
+  state.conv.selected = id;
   library.render();
-  if (id === 'new') {
-    taskThread = null;
-    clearInterval(filesTimer);
-    return renderComposer();
-  }
-  await loadEvents(id);
-  if (state.selected === id) renderTaskDetail();
+  if (id !== 'new') await loadEvents(id);
+  if (state.conv.selected === id) renderConvMain();
 }
 
 async function loadEvents(id) {
@@ -206,315 +334,376 @@ async function loadEvents(id) {
   state.events.set(id, [...saved, ...live.filter((e) => (e.seq || 0) > maxSeq)]);
 }
 
-// ---------- new task composer ----------
+function renderConvMain() {
+  const id = state.conv.selected;
+  const t = id === 'new' ? null : state.tasks.get(id);
+  if (id !== 'new' && !t) return selectConv('new');
+  const main = $('#chat-main');
+  refreshNav();
+  side.setConversation(t ? t.id : null);
 
-const EXAMPLES = [
-  'Read the PDFs in my context folder and write a one-page summary of each as summaries.md, with the key numbers in a table.',
-  'Search the web for the latest MoE inference serving papers from the last 3 months and write a reading list with one-line takeaways.',
-  'Turn notes.md in the context folder into a clean LaTeX section, compile-ready, saved as section.tex.',
-];
-
-function renderComposer() {
-  if (!state.draft) state.draft = freshDraft();
-  const d = state.draft;
-  state.newAgents.set(d.projectId, d);
-  const main = $('#task-main');
-  main.innerHTML = `
-    <div class="composer-wrap"><div class="composer">
-      <div class="session-heading"><h1>New agent session</h1>
-        <select id="c-project" aria-label="Project">${library.options(d.projectId)}</select></div>
-      <p class="sub">Give the agent a goal and a folder to work in.</p>
-      <textarea class="goal" id="c-prompt" placeholder="What should get done?">${esc(d.prompt)}</textarea>
-      <div class="opts">
-        <label class="field"><span>Agent</span>
-          <div class="seg" id="c-agent">
-            <button data-value="claude" class="${d.agent === 'claude' ? 'active' : ''}">Claude</button>
-            <button data-value="codex" class="${d.agent === 'codex' ? 'active' : ''}">Codex</button>
-          </div>
-        </label>
-        <label class="field"><span>Permissions</span>
-          <select id="c-autonomy">${Object.entries(AUTONOMY).map(([k, v]) => `<option value="${k}" ${d.autonomy === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
-          <div class="hint" id="c-autonomy-hint">${esc(AUTONOMY[d.autonomy].hint)}</div>
-        </label>
-        <label class="field full"><span>Work folder</span>
-          <div class="folder-pick">
-            <input class="input" id="c-cwd" placeholder="New folder in ${esc(tilde(state.settings?.taskRoot || '~/Agora'))}" value="${esc(d.cwd)}">
-            <button class="btn" id="c-cwd-pick">Choose…</button>
-          </div>
-          <div class="hint">Leave blank for a new folder. Agents using the same folder take turns.</div>
-        </label>
-        <div class="full workspace-option">
-          <label class="field check"><input type="checkbox" id="c-worktree" ${d.worktree ? 'checked' : ''}><span>Create an isolated Git worktree</span></label>
-          <div id="branch-fields" ${d.worktree ? '' : 'hidden'}>
-            <input class="input" id="c-branch" aria-label="New branch" placeholder="New branch, e.g. feat/search" value="${esc(d.branch)}">
-            <div class="hint">Choose a Git repo above. Agora creates a sibling worktree from HEAD. Uncommitted edits stay in the original folder.</div>
-          </div>
+  if (!t) {
+    thread = null;
+    main.innerHTML = `
+      <div class="chat-head">
+        <h1>${esc(state.newConv.title || 'New session')}</h1>
+        <select id="ch-project" aria-label="Project">${library.options(state.newConv.projectId)}</select>
+        <button class="btn small" id="session-options" title="Title, model, worktree and folders">Session options</button>
+      </div>
+      <div class="timeline chat-timeline">
+        <div class="chat-empty">
+          <h2>What should we work on?</h2>
+          <p class="muted">${state.newConv.projectId ? `This session uses the instructions and knowledge in <strong>${esc(library.project(state.newConv.projectId)?.name)}</strong>. ` : ''}Use Chat for questions or Agent for files and code.
+          What the agent makes opens in a live preview on the right. Drop files anywhere to attach them.</p>
+          <div class="suggest">${SUGGESTIONS.map((s, i) => `<button data-sg="${i}"><span class="mode-tag">${MODE[s.mode].label}</span>${esc(s.text)}</button>`).join('')}</div>
         </div>
-        <label class="field full"><span>Context folders <span class="muted">(optional, the agent can read and use these)</span></span>
-          <div><button class="btn small" id="c-add-dir">+ Add folder</button></div>
-          <div class="chips" id="c-dirs">${d.addDirs.map((p, i) => `<span class="chip">${esc(tilde(p))}<button data-i="${i}">×</button></span>`).join('')}</div>
-        </label>
-        <label class="field"><span>Title <span class="muted">(optional)</span></span>
-          <input class="input" id="c-title" value="${esc(d.title)}" placeholder="From the first line of the task">
-        </label>
-        <label class="field"><span>Model <span class="muted">(optional)</span></span>
-          <input class="input" id="c-model" value="${esc(d.model)}" placeholder="CLI default">
-        </label>
       </div>
-      <div class="composer-foot">
-        <span class="muted">${navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'}+Enter to start</span>
-        <button class="btn primary" id="c-start">Start agent</button>
-      </div>
-      <div class="examples"><h4>Examples</h4>${EXAMPLES.map((x) => `<button data-ex>${esc(x)}</button>`).join('')}</div>
-    </div></div>`;
+      ${composerHtml(true)}`;
+    $('#ch-project').onchange = (e) => chooseProject(e.target.value || null);
+    $('#session-options').onclick = () => sessionOptions(state.newConv);
+    $$('[data-sg]', main).forEach((b) => {
+      b.onclick = () => {
+        const s = SUGGESTIONS[+b.dataset.sg];
+        state.newConv.mode = s.mode;
+        state.drafts.set(composerKey(), s.text);
+        renderConvMain();
+      };
+    });
+    mountComposer(null);
+    return;
+  }
 
-  const prompt = $('#c-prompt');
-  prompt.oninput = () => { d.prompt = prompt.value; };
-  prompt.focus();
-  $$('#c-agent button').forEach((b) => { b.onclick = (e) => { e.preventDefault(); d.agent = b.dataset.value; $$('#c-agent button').forEach((x) => x.classList.toggle('active', x === b)); }; });
-  $('#c-autonomy').onchange = (e) => { d.autonomy = e.target.value; $('#c-autonomy-hint').textContent = AUTONOMY[d.autonomy].hint; };
-  $('#c-project').onchange = (e) => {
-    const pid = e.target.value || null;
-    const existing = state.newAgents.get(pid);
-    if (existing?.prompt || existing?.title || existing?.customCwd || existing?.worktree || existing?.addDirs.length) {
-      state.draft = existing;
-      toast('Restored the draft for this project.');
-    } else {
-      state.newAgents.delete(d.projectId);
-      d.projectId = pid;
-      if (!d.customCwd) d.cwd = library.project(pid)?.cwd || '';
-    }
-    renderComposer();
-  };
-  $('#c-worktree').onchange = (e) => {
-    d.worktree = e.target.checked;
-    $('#branch-fields').hidden = !d.worktree;
-    if (d.worktree) $('#c-branch').focus();
-  };
-  $('#c-branch').oninput = (e) => { d.branch = e.target.value; };
-  $('#c-cwd').oninput = (e) => { d.cwd = e.target.value; d.customCwd = true; };
-  $('#c-title').oninput = (e) => { d.title = e.target.value; };
-  $('#c-model').oninput = (e) => { d.model = e.target.value; };
-  $('#c-cwd-pick').onclick = async (e) => {
-    e.preventDefault();
-    const p = await attempt(() => api.pickFolder(d.cwd || undefined));
-    if (p) { d.cwd = p; d.customCwd = true; $('#c-cwd').value = p; }
-  };
-  $('#c-add-dir').onclick = async (e) => {
-    e.preventDefault();
-    const p = await attempt(() => api.pickFolder());
-    if (p && !d.addDirs.includes(p)) { d.addDirs.push(p); renderComposer(); }
-  };
-  $$('#c-dirs button').forEach((b) => { b.onclick = (e) => { e.preventDefault(); d.addDirs.splice(+b.dataset.i, 1); renderComposer(); }; });
-  $$('[data-ex]').forEach((b) => { b.onclick = () => { d.prompt = b.textContent; prompt.value = d.prompt; prompt.focus(); }; });
-  const start = async () => {
-    if (!d.prompt.trim()) { prompt.focus(); return toast('Describe the task first.'); }
-    if (d.autonomy === 'full' && !confirm('Full access turns off all permission checks and the sandbox. Start anyway?')) return;
-    if (!d.autonomy) d.autonomy = 'ask';
-    const button = $('#c-start');
-    if (!button || button.disabled) return;
-    button.disabled = true;
-    const task = await attempt(() => api.tasks.create({ ...d }));
-    button.disabled = false;
-    if (task) {
-      state.tasks.set(task.id, task);
-      state.newAgents.delete(d.projectId);
-      if (state.draft === d) {
-        state.draft = freshDraft(d.projectId);
-        if (state.selected === 'new') selectTask(task.id);
-      }
-      library.reveal(task.projectId);
-    }
-  };
-  $('#c-start').onclick = start;
-  main.onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); start(); } };
-}
-
-// ---------- task detail ----------
-
-// A rendered conversation: the timeline element and the task or chat it shows.
-// The task view and the chat view each keep one.
-function makeThread(el, id, chat = false) {
-  return { el, id, chat, toolEls: new Map(), requests: new Map(), lastText: null };   // lastText: { node, text }
-}
-let taskThread = null;
-let chatThread = null;
-let filesTimer = null;
-
-// Show paths inside the task folder relative to it.
-function rel(th, p) {
-  const t = state.tasks.get(th.id);
-  if (!p || !t) return p || '';
-  const root = t.cwd.endsWith('/') ? t.cwd : t.cwd + '/';
-  // macOS CLIs report realpaths: /var, /tmp and /etc live under /private.
-  return p.split('/private' + root).join('').split(root).join('');
-}
-
-function renderTaskDetail() {
-  const t = state.tasks.get(state.selected);
-  const main = $('#task-main');
-  main.onkeydown = null;
-  if (!t) { state.selected = 'new'; return renderComposer(); }
   const busy = isBusy(t);
   const cost = t.costUsd ? `$${t.costUsd.toFixed(2)}` : '';
   const tokens = (t.inputTokens || t.outputTokens) ? `${Math.round((t.inputTokens || 0) / 1000)}k in · ${Math.round((t.outputTokens || 0) / 1000)}k out` : '';
+  const folderName = t.cwd.split('/').filter(Boolean).pop() || t.cwd;
   main.innerHTML = `
-    <div class="task-head">
-      <div class="top">
-        <span class="dot ${t.status}"></span>
-        <h1 title="${esc(t.title)}">${esc(t.title)}</h1>
-        <span class="status-pill ${t.status}">${esc(STATUS_LABEL[t.status] || t.status)}</span>
-        ${busy ? '<button class="btn small danger" id="t-stop">Stop</button>' : ''}
-        <button class="btn small" id="t-term" ${t.sessionId && !busy ? '' : 'disabled'} title="Continue this conversation interactively in a terminal">Open in terminal</button>
-        <button class="btn small ghost" id="t-del" ${busy ? 'disabled' : ''}>Delete</button>
-      </div>
-      <div class="facts">
-        <span class="badge ${t.agent}">${agentLabel(t.agent)}${t.model ? ' · ' + esc(t.model) : ''}</span>
-        ${projectButton(t)}
-        ${t.worktreeBranch ? `<span class="branch">⑂ ${esc(t.worktreeBranch)}</span>` : ''}
-        <select id="t-level" class="level-select" title="Permissions for this conversation; changes apply right away">${Object.entries(AUTONOMY).map(([k, v]) => `<option value="${k}" ${t.autonomy === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
-        <span class="link" id="t-cwd" title="Show in Finder">${esc(tilde(t.cwd))}</span>
-        ${cost ? `<span>${cost}</span>` : ''}${tokens ? `<span>${tokens}</span>` : ''}
-        <span title="${t.live ? 'The agent process is running' : 'Starts again on your next message'}">${t.live ? '● live' : '○ asleep'}</span>
-      </div>
+    <div class="chat-head">
+      <h1 title="${esc(t.title)}">${esc(t.title)}</h1>
+      ${t.status === 'waiting' ? '<span class="status-pill waiting">needs you</span>' : ''}
+      ${busy ? '<button class="btn small danger" id="c-stop">Stop</button>' : ''}
+      <button class="btn small ghost" id="c-term" ${t.sessionId && !busy ? '' : 'disabled'} title="Continue this conversation in a terminal">Terminal</button>
+      <button class="btn small ghost" id="c-del" ${busy && t.status !== 'queued' ? 'disabled' : ''}>Delete</button>
+      <button class="icon-btn side-btn ${side.isOpen() ? 'on' : ''}" id="c-side" title="Preview and files">◨</button>
     </div>
-    <div class="task-body">
-      <div class="timeline-col">
-        <div class="timeline" id="timeline"></div>
-        ${composerHtml('t')}
-      </div>
-      <div class="side-col">
-        <section id="t-progress"></section>
-        <section>
-          <h3>Files <button class="btn small ghost" id="t-open-folder">Open folder</button></h3>
-          <div id="t-files"><div class="muted">…</div></div>
-        </section>
-        ${t.addDirs?.length ? `<section><h3>Context folders</h3>${t.addDirs.map((p) => `<div class="file" data-reveal="${esc(p)}"><span class="name">${esc(tilde(p))}</span></div>`).join('')}</section>` : ''}
-      </div>
-    </div>`;
+    <div class="chat-facts">
+      <span class="badge ${t.agent}">${agentLabel(t.agent)}${t.model ? ' · ' + esc(t.model) : ''}</span>
+      <button class="btn small ghost session-project" title="Edit session or move to a project">${esc(library.project(t.projectId)?.name || 'No project')}</button>
+      ${t.worktreeBranch ? `<span class="branch">⑂ ${esc(t.worktreeBranch)}</span>` : ''}
+      <span class="link" id="c-cwd" title="${esc(t.cwd)}">📁 ${esc(folderName)}</span>
+      ${cost ? `<span>${cost}</span>` : ''}${tokens ? `<span>${tokens}</span>` : ''}
+      <span title="${t.live ? 'The agent process is running' : 'Starts again on your next message'}">${t.live ? '● live' : '○ asleep'}</span>
+    </div>
+    <div class="timeline chat-timeline" id="chat-timeline"></div>
+    ${composerHtml(false)}`;
 
-  $('#task-main .session-project').onclick = () => library.editSession(t);
-  $('#t-cwd').onclick = () => api.openPath(t.cwd);
-  $('#t-open-folder').onclick = () => api.openPath(t.cwd);
-  $$('[data-reveal]').forEach((el) => { el.onclick = () => api.openPath(el.dataset.reveal); });
-  if ($('#t-stop')) $('#t-stop').onclick = () => attempt(() => api.tasks.stop(t.id));
-  $('#t-term').onclick = async () => {
+  $('#chat-main .session-project').onclick = () => library.editSession(t);
+  $('#c-cwd').onclick = () => attempt(() => api.openPath(t.cwd));
+  $('#c-side').onclick = () => side.toggle();
+  if ($('#c-stop')) $('#c-stop').onclick = () => attempt(() => api.tasks.stop(t.id));
+  $('#c-term').onclick = async () => {
     await attempt(() => api.tasks.release(t.id));
     openTerminal({ kind: t.agent, cwd: t.cwd, projectId: t.projectId, resumeId: t.sessionId, title: `${agentLabel(t.agent)} · ${t.title}` });
   };
-  $('#t-del').onclick = () => modal('Delete agent session?', `<p class="muted">Removes "${esc(t.title)}" from Agora. Files in <code>${esc(tilde(t.cwd))}</code> are kept.</p>`, {
+  $('#c-del').onclick = () => modal('Delete conversation?', `<p class="muted">Removes "${esc(t.title)}" from Agora. Files in <code>${esc(tilde(t.cwd))}</code> are kept.</p>`, {
     okLabel: 'Delete', danger: true,
     onOk: async () => { await attempt(() => api.tasks.remove(t.id)); },
   });
-  $('#t-level').onchange = async (e) => {
-    const level = e.target.value;
-    if (level === 'full' && !confirm('Full access turns off all permission checks and the sandbox for this conversation. Continue?')) { e.target.value = t.autonomy; return; }
-    const r = await attempt(() => api.tasks.setAutonomy(t.id, level));
-    if (r) toast(`Permissions: ${AUTONOMY[level].label}`);
-    else e.target.value = t.autonomy;
-  };
 
-  taskThread = makeThread($('#timeline'), t.id);
-  renderTimeline(taskThread);
-  mountComposer($('#task-main .followup'), t.id, 't');
-  refreshFiles();
-  clearInterval(filesTimer);
-  filesTimer = setInterval(() => {
-    const cur = state.tasks.get(state.selected);
-    if (cur && isBusy(cur) && state.view === 'tasks') refreshFiles();
-  }, 3000);
+  thread = makeThread($('#chat-timeline'), t.id);
+  renderTimeline(thread);
+  mountComposer(t);
 }
 
-// ---------- shared message box: always open, queues while the agent works ----------
+// ---------- composer: message, attachments, mode, permissions ----------
 
-function composerHtml(scope, extraClass = '') {
+function composerHtml(isNew) {
+  const levels = Object.entries(AUTONOMY).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
   return `
-    <div class="followup ${extraClass}" data-scope="${scope}">
+    <div class="composer2" id="composer">
       <div class="pending"></div>
-      <div class="box">
-        <textarea rows="2" data-input></textarea>
+      <div class="att-chips"></div>
+      <textarea rows="1" data-input></textarea>
+      <div class="tools">
+        <button class="icon-btn" data-attach title="Attach files. You can also drop or paste them.">＋</button>
+        ${isNew ? `<div class="seg" data-agent><button data-value="claude">Claude</button><button data-value="codex">Codex</button></div>` : ''}
+        <div class="seg mode-seg" data-mode><button data-value="chat" title="${esc(MODE.chat.hint)}">Chat</button><button data-value="task" title="${esc(MODE.task.hint)}">Agent</button></div>
+        <select class="level-select" data-level title="What the agent may do without asking">${levels}</select>
+        ${isNew ? '<span class="folder-btn" data-folder></span>' : ''}
+        <span class="spacer"></span>
+        <span class="hint" data-hint></span>
         <button class="btn primary" data-send>Send</button>
       </div>
-      <div class="hint" data-hint></div>
+      <input type="file" multiple hidden data-file>
     </div>`;
 }
 
-function composerPlaceholder(t) {
-  if (!t) return '';
-  const who = agentLabel(t.agent);
-  if (t.status === 'waiting') return `${who} is waiting for your answer above. Messages you send now are queued.`;
-  if (isBusy(t)) return `${who} is working. Your message will be sent when this turn ends.`;
-  return isChat(t) ? `Message ${who}…` : 'Ask for changes or the next step…';
+function autosize(ta) {
+  ta.style.height = 'auto';
+  ta.style.height = `${Math.min(260, Math.max(44, ta.scrollHeight + 2))}px`;
 }
 
-function mountComposer(root, id, scope) {
+function draftKey(pid) { return 'new:' + (pid || ''); }
+function composerKey() { return state.conv.selected === 'new' ? draftKey(state.newConv.projectId) : state.conv.selected; }
+
+function mountComposer(t) {
+  const root = $('#composer');
   if (!root) return;
+  const key = composerKey();
+  const nc = state.newConv;
   const input = $('[data-input]', root);
-  input.value = state.drafts.get(id) || '';
-  input.oninput = () => state.drafts.set(id, input.value);
+  input.value = state.drafts.get(key) || '';
+  input.oninput = () => { state.drafts.set(key, input.value); autosize(input); };
+  requestAnimationFrame(() => autosize(input));
+
+  const mode = () => (t ? state.tasks.get(t.id)?.mode || t.mode : nc.mode);
+  const level = () => (t ? state.tasks.get(t.id)?.autonomy || t.autonomy : nc.autonomy);
+  const paint = () => {
+    $$('[data-mode] button', root).forEach((b) => b.classList.toggle('active', b.dataset.value === mode()));
+    $$('[data-agent] button', root).forEach((b) => b.classList.toggle('active', b.dataset.value === nc.agent));
+    const sel = $('[data-level]', root);
+    sel.value = level();
+    sel.hidden = mode() !== 'task';
+    const fb = $('[data-folder]', root);
+    if (fb) {
+      fb.hidden = mode() !== 'task';
+      const name = nc.worktree ? nc.branch : nc.cwd ? nc.cwd.split('/').filter(Boolean).pop() : 'New folder';
+      fb.innerHTML = `<button class="btn small ghost" data-pick title="${esc(nc.cwd ? nc.cwd : `A fresh folder in ${tilde(state.settings?.taskRoot || '~/Agora')}`)}">📁 ${esc(name)}</button>${nc.cwd ? '<button class="x" data-clear title="Use a fresh folder instead">×</button>' : ''}`;
+      $('[data-pick]', fb).onclick = async () => {
+        const p = await attempt(() => api.pickFolder(nc.cwd || undefined));
+        if (p) { nc.cwd = p; nc.customCwd = true; paint(); }
+      };
+      const clr = $('[data-clear]', fb);
+      if (clr) clr.onclick = () => { nc.cwd = ''; nc.customCwd = true; nc.worktree = false; paint(); };
+    }
+    refreshNav();
+    refreshComposer(key);
+  };
+
+  $$('[data-agent] button', root).forEach((b) => { b.onclick = () => { nc.agent = b.dataset.value; saveNewDefaults(); paint(); }; });
+  $$('[data-mode] button', root).forEach((b) => {
+    b.onclick = async () => {
+      const m = b.dataset.value;
+      if (!t) { nc.mode = m; saveNewDefaults(); paint(); return; }
+      if (mode() === m) return;
+      const r = await attempt(() => api.tasks.setMode(t.id, m));
+      if (r) toast(m === 'task' ? 'Agent mode can work with files in this folder from the next message.' : 'Chat: from the next message the agent only reads and searches.');
+    };
+  });
+  $('[data-level]', root).onchange = async (e) => {
+    const lv = e.target.value;
+    if (lv === 'full' && !confirm('Full access turns off all permission checks and the sandbox. Continue?')) { e.target.value = level(); return; }
+    if (!t) { nc.autonomy = lv; saveNewDefaults(); return; }
+    const r = await attempt(() => api.tasks.setAutonomy(t.id, lv));
+    if (r) toast(`Permissions: ${AUTONOMY[lv].label}`); else e.target.value = level();
+  };
+
+  const fileInput = $('[data-file]', root);
+  $('[data-attach]', root).onclick = () => fileInput.click();
+  fileInput.onchange = () => { addFiles(key, [...fileInput.files]); fileInput.value = ''; };
+  input.onpaste = (e) => {
+    const files = [...(e.clipboardData?.files || [])];
+    if (files.length) { e.preventDefault(); addFiles(key, files); }
+  };
+
+  const sendBtn = $('[data-send]', root);
   const send = async () => {
     const text = input.value.trim();
-    if (!text) return;
+    const atts = state.attach.get(key) || [];
+    if (sendBtn.disabled || (!text && !atts.length)) return;
+    if (!t && nc.mode === 'task' && nc.autonomy === 'full' && !confirm('Full access turns off all permission checks and the sandbox. Start anyway?')) return;
+    const payload = atts.map(({ name, path, data }) => (path ? { name, path } : { name, data }));
+    input.disabled = true; sendBtn.disabled = true;
+    const r = t
+      ? await attempt(() => api.tasks.send(t.id, text, payload))
+      : await attempt(() => api.tasks.create({
+        ...nc, cwd: nc.mode === 'task' ? nc.cwd : '', addDirs: nc.mode === 'task' ? nc.addDirs : [],
+        worktree: nc.mode === 'task' && nc.worktree, prompt: text, attachments: payload,
+      }));
+    input.disabled = false; sendBtn.disabled = false;
+    if (!r) { input.focus(); return; }
+    state.drafts.delete(key);
+    for (const a of atts) if (a.thumb) URL.revokeObjectURL(a.thumb);
+    state.attach.delete(key);
     input.value = '';
-    state.drafts.delete(id);
-    const r = await attempt(() => api.tasks.send(id, text));
-    if (!r) { input.value = text; state.drafts.set(id, text); }
-    input.focus();
+    autosize(input);
+    renderAttachChips(key);
+    if (!t) {
+      state.newSessions.delete(nc.projectId);
+      state.tasks.set(r.id, r);
+      if (nc === state.newConv) {
+        state.newConv = makeDraft(nc.projectId);
+        if (state.conv.selected === 'new') selectConv(r.id);
+      }
+      library.reveal(nc.projectId);
+    } else input.focus();
   };
-  $('[data-send]', root).onclick = send;
+  sendBtn.onclick = send;
   input.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
-  refreshComposer(id);
+
+  renderAttachChips(key);
+  paint();
+  if (state.view === 'chat' && !$('.modal-back') && document.activeElement !== $('#session-search')) input.focus();
 }
 
 // Update placeholder, hint and the queued messages without touching what is being typed.
-function refreshComposer(id) {
-  const t = state.tasks.get(id);
-  for (const root of $$('.followup[data-scope]')) {
-    const th = root.dataset.scope === 't' ? taskThread : chatThread;
-    if (!th || th.id !== id || !t) continue;
-    const input = $('[data-input]', root);
-    input.placeholder = composerPlaceholder(t);
-    $('[data-send]', root).textContent = isBusy(t) ? 'Queue' : 'Send';
-    $('[data-hint]', root).textContent = isBusy(t)
-      ? 'Enter queues the message · it goes out when the agent finishes'
-      : 'Enter to send · Shift+Enter for a new line';
-    const pend = $('.pending', root);
-    const items = t.pending || [];
-    pend.innerHTML = items.length ? `<div class="pending-head">Queued (${items.length})</div>` + items.map((p) => `
-      <div class="pending-item" data-pid="${p.id}">
-        <span class="ptext">${esc(p.text)}</span>
-        ${isBusy(t) ? '' : '<button class="btn small" data-now>Send now</button>'}
-        <button class="x" title="Remove from queue">×</button>
-      </div>`).join('') : '';
-    $$('.pending-item', pend).forEach((el) => {
-      $('.x', el).onclick = () => attempt(() => api.tasks.removePending(id, el.dataset.pid));
-      const now = $('[data-now]', el);
-      if (now) now.onclick = () => attempt(() => api.tasks.sendPendingNow(id, el.dataset.pid));
-    });
-  }
+function refreshComposer(key) {
+  const root = $('#composer');
+  if (!root || composerKey() !== key) return;
+  const input = $('[data-input]', root);
+  const t = state.tasks.get(key);
+  const mode = t ? t.mode : state.newConv.mode;
+  const who = agentLabel(t ? t.agent : state.newConv.agent);
+  const busy = isBusy(t);
+  input.placeholder = t?.status === 'waiting' ? `${who} is waiting for your answer above. Messages you send now are queued.`
+    : busy ? `${who} is working. Your message goes out when this turn ends.`
+    : mode === 'task' ? (t ? 'Ask for changes or the next step…' : `Describe what ${who} should make…`) : `Message ${who}…`;
+  $('[data-send]', root).textContent = busy ? 'Queue' : 'Send';
+  $('[data-hint]', root).textContent = busy ? 'Queued messages go out when the agent finishes' : '';
+  const pend = $('.pending', root);
+  const items = t?.pending || [];
+  pend.innerHTML = items.length ? `<div class="pending-head">Queued (${items.length})</div>` + items.map((p) => `
+    <div class="pending-item" data-pid="${p.id}">
+      <span class="ptext">${esc(p.text || '')}${p.files?.length ? ` <span class="muted">+${p.files.length} file${p.files.length > 1 ? 's' : ''}</span>` : ''}</span>
+      ${busy ? '' : '<button class="btn small" data-now>Send now</button>'}
+      <button class="x" title="Remove from queue">×</button>
+    </div>`).join('') : '';
+  $$('.pending-item', pend).forEach((el) => {
+    $('.x', el).onclick = () => attempt(() => api.tasks.removePending(key, el.dataset.pid));
+    const now = $('[data-now]', el);
+    if (now) now.onclick = () => attempt(() => api.tasks.sendPendingNow(key, el.dataset.pid));
+  });
 }
+
+// ---------- attachments ----------
+
+async function addFiles(key, files) {
+  const list = state.attach.get(key) || [];
+  for (const f of files) {
+    const p = api.pathForFile(f);
+    const item = { name: f.name || `pasted-${Date.now()}.png`, size: f.size, type: f.type };
+    if (p) item.path = p;
+    else {
+      if (f.size > 25 * 1024 * 1024) { toast(`${item.name} is too large to paste. Drop it from Finder instead.`, true); continue; }
+      item.data = await new Promise((resolve) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result).split(',')[1] || '');
+        r.readAsDataURL(f);
+      });
+    }
+    if (f.type.startsWith('image/')) item.thumb = URL.createObjectURL(f);
+    list.push(item);
+  }
+  state.attach.set(key, list);
+  renderAttachChips(key);
+  $('#composer [data-input]')?.focus();
+}
+
+function renderAttachChips(key) {
+  const box = $('#composer .att-chips');
+  if (!box || composerKey() !== key) return;
+  const list = state.attach.get(key) || [];
+  box.innerHTML = list.map((a, i) => `
+    <span class="att-chip" title="${esc(a.path || a.name)}">
+      ${a.thumb ? `<img src="${a.thumb}" alt="">` : `<span class="ficon">${kindIcon(kindOf(a.name))}</span>`}
+      <span class="nm">${esc(a.name)}</span><span class="muted">${bytes(a.size || 0)}</span>
+      <button class="x" data-i="${i}" title="Remove">×</button>
+    </span>`).join('');
+  $$('.x', box).forEach((b) => {
+    b.onclick = () => {
+      const [gone] = list.splice(+b.dataset.i, 1);
+      if (gone?.thumb) URL.revokeObjectURL(gone.thumb);
+      renderAttachChips(key);
+    };
+  });
+}
+
+// Drop files anywhere on the conversation to attach them.
+(function setupDrop() {
+  const main = $('#chat-main');
+  let depth = 0;
+  main.addEventListener('dragenter', (e) => { if (e.dataTransfer?.types?.includes('Files')) { depth++; main.classList.add('dropping'); } });
+  main.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) main.classList.remove('dropping'); });
+  main.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
+  main.addEventListener('drop', (e) => {
+    depth = 0;
+    main.classList.remove('dropping');
+    if (!e.dataTransfer?.files?.length) return;
+    e.preventDefault();
+    addFiles(composerKey(), [...e.dataTransfer.files]);
+  });
+})();
+
+// "Ask about this" from the preview: quote the selection into the message box.
+function quoteIntoComposer(text, item) {
+  const input = $('#composer [data-input]');
+  if (!input) return;
+  const where = item ? (item.rel.startsWith('__inline/') ? item.title : item.rel) : '';
+  const quote = text.split('\n').map((l) => `> ${l}`).join('\n');
+  input.value = `${where ? `In ${where}:\n` : ''}${quote}\n\n${input.value}`;
+  state.drafts.set(composerKey(), input.value);
+  autosize(input);
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
+// ---------- timeline ----------
 
 function renderTimeline(th) {
   const el = th.el;
   el.innerHTML = '';
   for (const ev of state.events.get(th.id) || []) appendEvent(th, ev, false);
   updateWorking(th);
-  if (!th.chat) renderProgress();
   el.scrollTop = el.scrollHeight;
 }
 
-function appendEvent(th, ev, scroll = true) {
+function fileChip(th, f) {
+  const k = kindOf(f);
+  return `<button class="file-chip" data-file="${esc(f)}" data-kind="${k || ''}"><span class="ficon">${kindIcon(k)}</span>${esc(f.split('/').pop())}</button>`;
+}
+
+function openFileChip(th, btn) {
+  const t = state.tasks.get(th.id);
+  if (btn.dataset.kind) side.open({ rel: btn.dataset.file, kind: btn.dataset.kind, title: btn.dataset.file.split('/').pop() });
+  else if (t) api.openPath(`${t.cwd}/${btn.dataset.file}`);
+}
+
+// Cards under a reply for HTML / SVG / Mermaid blocks it contains.
+function blockCards(th, blocks) {
+  const wrap = div('block-cards', blocks.map((b, i) => `
+    <button class="artifact-card" data-b="${i}">
+      <span class="art-ico">${kindIcon(b.kind)}</span>
+      <span class="art-text"><span class="art-name">${esc(b.title)}</span><span class="art-meta">${kindLabel(b.kind)} · click to preview</span></span>
+    </button>`).join(''));
+  $$('[data-b]', wrap).forEach((btn) => { btn.onclick = () => openBlock(th.id, blocks[+btn.dataset.b]); });
+  return wrap;
+}
+
+async function openBlock(id, b) {
+  const r = await attempt(() => api.preview.inline(id, b.kind, b.code));
+  if (r && thread?.id === id) side.open({ rel: r.rel, kind: b.kind, title: b.title });
+}
+
+function appendEvent(th, ev, live = true) {
   const el = th.el;
   if (!el?.isConnected) return;
   const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
   let node = null;
   switch (ev.kind) {
     case 'user':
-      node = div('ev user', `<div class="bubble">${esc(ev.text)}</div>`); break;
-    case 'text':
+      node = div('ev user', `<div class="bubble">${ev.text ? esc(ev.text) : ''}${ev.files?.length ? `<div class="bubble-files">${ev.files.map((f) => fileChip(th, f)).join('')}</div>` : ''}</div>`);
+      $$('.file-chip', node).forEach((b) => { b.onclick = () => openFileChip(th, b); });
+      break;
+    case 'text': {
       node = div('ev text', `<div class="md">${renderMarkdown(ev.text)}</div>`);
       th.lastText = { node, text: ev.text.trim() };
+      const blocks = previewBlocks(ev.text);
+      if (blocks.length) {
+        node.appendChild(blockCards(th, blocks));
+        if (live) openBlock(th.id, blocks[blocks.length - 1]);
+      }
       break;
+    }
     case 'thinking':
       node = div('ev thinking', esc(ev.text));
       node.onclick = () => node.classList.toggle('open');
@@ -534,33 +723,35 @@ function appendEvent(th, ev, scroll = true) {
         st.className = 'st ' + (ev.isError ? 'err' : 'ok');
         const pre = $('pre', tn);
         pre.textContent = (pre.textContent ? pre.textContent + '\n\n── output ──\n' : '') + (ev.text || '(no output)');
-        return;
       }
       return;
     }
     case 'file_change':
       node = div('ev files', ev.changes.map((c) => `${c.change === 'add' ? '+' : c.change === 'delete' ? '−' : '~'} ${esc(rel(th, c.path))}`).join('<br>'));
-      if (scroll && !th.chat) refreshFiles();
+      if (live) side.refreshFiles();
+      break;
+    case 'artifact':
+      node = div('ev', `
+        <button class="artifact-card">
+          <span class="art-ico">${kindIcon(ev.fileKind)}</span>
+          <span class="art-text"><span class="art-name">${esc(ev.rel)}</span><span class="art-meta">${kindLabel(ev.fileKind)} · ${ev.version > 1 ? `version ${ev.version}` : 'new'}</span></span>
+          <span class="art-open">Open</span>
+        </button>`);
+      $('.artifact-card', node).onclick = () => side.open({ rel: ev.rel, kind: ev.fileKind, title: ev.rel.split('/').pop() });
+      if (live) side.open({ rel: ev.rel, kind: ev.fileKind, title: ev.rel.split('/').pop() }, { auto: true });
       break;
     case 'todo':
-      if (!th.chat) renderProgress();
+      if (live) side.refreshFiles();
       return;
     case 'usage':
       return;
     case 'result':
       if (!ev.text && !ev.isError) return;
-      if (th.chat) {
-        // In a chat the result is just the reply, which usually arrived already as text.
-        if (ev.isError) { node = div('ev error', esc(ev.text || 'The agent reported an error.')); break; }
-        if (th.lastText && th.lastText.text === ev.text.trim()) return;
-        node = div('ev text', `<div class="md">${renderMarkdown(ev.text)}</div>`);
-        th.lastText = { node, text: ev.text.trim() };
-        break;
-      }
+      if (ev.isError) { node = div('ev error', esc(ev.text || 'The agent reported an error.')); break; }
       // Both CLIs repeat the final assistant message as the result; show it once.
-      if (th.lastText && ev.text && th.lastText.text === ev.text.trim()) th.lastText.node.remove();
-      node = div(`ev result ${ev.isError ? 'err' : ''}`, `<div class="label">${ev.isError ? 'Stopped' : 'Finished'}</div><div class="md">${renderMarkdown(ev.text || '')}</div>`);
-      if (scroll) refreshFiles();
+      if (th.lastText && th.lastText.text === ev.text.trim()) return;
+      node = div('ev text', `<div class="md">${renderMarkdown(ev.text)}</div>`);
+      th.lastText = { node, text: ev.text.trim() };
       break;
     case 'request':
       node = requestCard(th, ev);
@@ -582,7 +773,7 @@ function appendEvent(th, ev, scroll = true) {
   if (ev.imported) node.classList.add('imported');
   const working = $('.working', el);
   if (working) el.insertBefore(node, working); else el.appendChild(node);
-  if (scroll && nearBottom) el.scrollTop = el.scrollHeight;
+  if (live && nearBottom) el.scrollTop = el.scrollHeight;
 }
 
 function div(cls, html) { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; return d; }
@@ -600,8 +791,8 @@ function requestCard(th, ev) {
         <div class="q" data-qid="${esc(q.id)}">
           ${q.header ? `<span class="chip-h">${esc(q.header)}</span>` : ''}
           <div class="q-text">${esc(q.question)}</div>
-          ${(q.options || []).map((o, oi) => `
-            <label class="opt"><input type="${q.multiSelect ? 'checkbox' : 'radio'}" name="q${qi}-${ev.id}" value="${esc(o.label)}" ${!q.multiSelect && oi === 0 ? '' : ''}>
+          ${(q.options || []).map((o) => `
+            <label class="opt"><input type="${q.multiSelect ? 'checkbox' : 'radio'}" name="q${qi}-${ev.id}" value="${esc(o.label)}">
               <span><b>${esc(o.label)}</b>${o.description ? ` <span class="muted">${esc(o.description)}</span>` : ''}</span></label>`).join('')}
           <input class="input other" placeholder="Other answer (optional)">
         </div>`).join('')}
@@ -682,39 +873,8 @@ function updateWorking(th) {
   if (running && !w) { w = div('working', ''); el.appendChild(w); }
   if (!running && w) w.remove();
   if (w) w.innerHTML = t.status === 'waiting'
-    ? `<span class="dot waiting"></span>Waiting for you`
-    : `<span class="dot running"></span>${t.status === 'queued' ? 'Waiting for a free slot…' : t.status === 'stopping' ? 'Stopping…' : `${agentLabel(t.agent)} is ${th.chat ? 'thinking' : 'working'}…`}`;
-}
-
-function renderProgress() {
-  const box = $('#t-progress');
-  if (!box) return;
-  const evs = state.events.get(state.selected) || [];
-  const todo = [...evs].reverse().find((e) => e.kind === 'todo');
-  if (!todo || !todo.items.length) { box.innerHTML = ''; return; }
-  const done = todo.items.filter((i) => i.done).length;
-  box.innerHTML = `<h3>Progress <span class="muted">${done}/${todo.items.length}</span></h3><ul class="todo">${todo.items.map((i) => `<li class="${i.done ? 'done' : i.active ? 'active' : ''}">${esc(i.text)}</li>`).join('')}</ul>`;
-}
-
-async function refreshFiles() {
-  const id = state.selected;
-  const box = $('#t-files');
-  if (!box || id === 'new') return;
-  const files = await api.tasks.files(id).catch(() => []);
-  if (state.selected !== id || !$('#t-files')) return;
-  if (!files.length) { box.innerHTML = '<div class="muted" style="font-size:12px">No files yet.</div>'; return; }
-  box.innerHTML = files.slice(0, 200).map((f) => `
-    <div class="file" data-path="${esc(f.path)}" title="${esc(f.rel)}">
-      <span class="${f.newer ? 'new' : 'old'}" title="${f.newer ? 'Created or changed during this task' : ''}"></span>
-      <span class="name">${esc(f.rel)}</span><span class="size">${bytes(f.size)}</span>
-      <button class="reveal" title="Show in Finder">↗</button>
-    </div>`).join('');
-  $$('.file', box).forEach((el) => {
-    el.onclick = (e) => {
-      if (e.target.classList.contains('reveal')) api.reveal(el.dataset.path);
-      else api.openPath(el.dataset.path);
-    };
-  });
+    ? '<span class="dot waiting"></span>Waiting for you'
+    : `<span class="dot running"></span>${t.status === 'queued' ? 'Waiting for the folder or a free slot…' : t.status === 'stopping' ? 'Stopping…' : `${agentLabel(t.agent)} is ${t.mode === 'task' ? 'working' : 'thinking'}…`}`;
 }
 
 api.tasks.onUpdate((t) => {
@@ -722,17 +882,12 @@ api.tasks.onUpdate((t) => {
   state.tasks.set(t.id, t);
   // Re-render the header only when something it shows changes; otherwise patch the live parts.
   const changed = !prev || prev.status !== t.status || prev.sessionId !== t.sessionId || prev.title !== t.title || prev.projectId !== t.projectId
-    || prev.autonomy !== t.autonomy || prev.live !== t.live || prev.model !== t.model;
-  const th = isChat(t) ? chatThread : taskThread;
+    || prev.autonomy !== t.autonomy || prev.live !== t.live || prev.model !== t.model || prev.mode !== t.mode;
   library.render();
-  if (isChat(t)) {
-    if (state.chat.selected === t.id) { if (changed) renderChatMain(); else { updateWorking(chatThread); refreshComposer(t.id); refreshRequestCards(chatThread); } }
-  } else {
-    if (state.selected === t.id) {
-      if (changed) renderTaskDetail(); else { updateWorking(taskThread); refreshComposer(t.id); refreshRequestCards(taskThread); }
-    }
+  if (state.conv.selected === t.id) {
+    if (changed) renderConvMain();
+    else { updateWorking(thread); refreshComposer(t.id); refreshRequestCards(thread); }
   }
-  if (th && th.id === t.id && changed) refreshRequestCards(th);
   renderAttention();
 });
 api.tasks.onEvent((id, ev) => {
@@ -740,119 +895,40 @@ api.tasks.onEvent((id, ev) => {
   if (!list) return;
   if (ev.seq && list.some((e) => e.seq === ev.seq)) return; // already have it
   list.push(ev);
-  for (const th of [taskThread, chatThread]) if (th?.id === id) appendEvent(th, ev);
+  if (thread?.id === id) appendEvent(thread, ev);
 });
 api.tasks.onRemoved((id) => {
-  const wasChat = isChat(state.tasks.get(id));
   state.tasks.delete(id);
   state.events.delete(id);
+  state.attach.delete(id);
   state.drafts.delete(id);
+  side.forget(id);
+  if (state.conv.selected === id) selectConv('new'); else library.render();
   renderAttention();
-  if (wasChat) { if (state.chat.selected === id) selectChat('new'); else library.render(); return; }
-  if (state.selected === id) selectTask('new'); else library.render();
 });
-
-// =====================================================================
-// Chat
-// =====================================================================
-
-async function selectChat(id) {
-  state.chat.selected = id;
-  library.render();
-  if (id !== 'new') await loadEvents(id);
-  if (state.chat.selected === id) renderChatMain();
-}
-
-function renderChatMain() {
-  const id = state.chat.selected;
-  const c = id === 'new' ? null : state.tasks.get(id);
-  if (id !== 'new' && !c) return selectChat('new');
-  if (!state.chat.agent) state.chat.agent = state.settings?.defaultAgent || 'claude';
-  const agent = c ? c.agent : state.chat.agent;
-  const busy = isBusy(c);
-  const main = $('#chat-main');
-  main.innerHTML = `
-    <div class="chat-head">
-      ${c ? `<h1 title="${esc(c.title)}">${esc(c.title)}</h1>
-        <span class="badge ${c.agent}">${agentLabel(c.agent)}${c.model ? ' · ' + esc(c.model) : ''}</span>
-        ${projectButton(c)}
-        ${c.status === 'waiting' ? '<span class="status-pill waiting">needs you</span>' : ''}
-        ${busy ? '<button class="btn small danger" id="ch-stop">Stop</button>' : ''}
-        <button class="btn small ghost" id="ch-del" ${busy ? 'disabled' : ''}>Delete</button>`
-      : `<h1>New chat</h1>
-        <select id="ch-project" aria-label="Project">${library.options(state.chat.projectId)}</select>
-        <div class="seg" id="ch-agent">
-          <button data-value="claude" class="${agent === 'claude' ? 'active' : ''}">Claude</button>
-          <button data-value="codex" class="${agent === 'codex' ? 'active' : ''}">Codex</button>
-        </div>`}
-    </div>
-    <div class="timeline chat-timeline" id="chat-timeline">${c ? '' : `
-      <div class="chat-empty">
-        <h2>What's on your mind?</h2>
-        <p class="muted">${state.chat.projectId ? `This chat uses the instructions and knowledge in <strong>${esc(library.project(state.chat.projectId)?.name)}</strong>.` : 'Ask a question or explore an idea.'}
-          ${agentLabel(agent)} can search the web. Use Agent to work with files.</p>
-      </div>`}</div>
-    ${composerHtml('c', 'chat-input')}`;
-
-  chatThread = c ? makeThread($('#chat-timeline'), c.id, true) : null;
-  if (chatThread) renderTimeline(chatThread);
-
-  $$('#ch-agent button').forEach((b) => {
-    b.onclick = () => { state.chat.agent = b.dataset.value; renderChatMain(); };
-  });
-  if (c) $('#chat-main .session-project').onclick = () => library.editSession(c);
-  if ($('#ch-stop')) $('#ch-stop').onclick = () => attempt(() => api.tasks.stop(c.id));
-  if ($('#ch-del')) $('#ch-del').onclick = () => modal('Delete chat?', `<p class="muted">Removes "${esc(c.title)}" from Agora.</p>`, {
-    okLabel: 'Delete', danger: true,
-    onOk: async () => { await attempt(() => api.tasks.remove(c.id)); },
-  });
-
-  const root = $('#chat-main .followup');
-  if (c) {
-    mountComposer(root, c.id, 'c');
-  } else {
-    // First message of a new chat creates it.
-    const input = $('[data-input]', root);
-    input.placeholder = `Message ${agentLabel(agent)}…`;
-    $('[data-hint]', root).textContent = 'Enter to send · Shift+Enter for a new line';
-    const projectId = state.chat.projectId;
-    input.value = state.newChats.get(projectId) || '';
-    input.oninput = () => { state.newChats.set(projectId, input.value); };
-    $('#ch-project').onchange = (e) => {
-      state.chat.projectId = e.target.value || null;
-      if (input.value && !state.newChats.has(state.chat.projectId)) {
-        state.newChats.set(state.chat.projectId, input.value);
-        state.newChats.delete(projectId);
-      }
-      renderChatMain();
-    };
-    const send = async () => {
-      const text = input.value.trim();
-      if (!text || input.disabled) return;
-      input.disabled = true;
-      const r = await attempt(() => api.tasks.create({ mode: 'chat', projectId, agent: state.chat.agent, prompt: text }));
-      input.disabled = false;
-      if (!r) return input.focus();
-      state.newChats.delete(projectId);
-      state.tasks.set(r.id, r);
-      if (input.isConnected) selectChat(r.id);
-      library.reveal(projectId);
-    };
-    $('[data-send]', root).onclick = send;
-    input.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
-  }
-  if (state.view === 'chat' && !$('.modal-back') && document.activeElement !== $('#session-search')) $('[data-input]', root).focus();
-}
 
 // =====================================================================
 // Terminals
 // =====================================================================
 
-const TERM_THEME = {
-  background: '#0f1115', foreground: '#e6e8ec', cursor: '#d97757', selectionBackground: '#3a3f4b',
-  black: '#1b1e24', red: '#ef6b6b', green: '#5cc28a', yellow: '#e5b54a', blue: '#5fa8ff', magenta: '#c792ea', cyan: '#56c2d6', white: '#d7dae0',
-  brightBlack: '#5c6370', brightRed: '#ff8080', brightGreen: '#7ee2a8', brightYellow: '#ffd479', brightBlue: '#82bcff', brightMagenta: '#dcb0ff', brightCyan: '#7fd8e8', brightWhite: '#ffffff',
+const TERM_THEMES = {
+  dark: {
+    background: '#0f1115', foreground: '#e6e8ec', cursor: '#d97757', selectionBackground: '#3a3f4b',
+    black: '#1b1e24', red: '#ef6b6b', green: '#5cc28a', yellow: '#e5b54a', blue: '#5fa8ff', magenta: '#c792ea', cyan: '#56c2d6', white: '#d7dae0',
+    brightBlack: '#5c6370', brightRed: '#ff8080', brightGreen: '#7ee2a8', brightYellow: '#ffd479', brightBlue: '#82bcff', brightMagenta: '#dcb0ff', brightCyan: '#7fd8e8', brightWhite: '#ffffff',
+  },
+  light: {
+    background: '#f4f5f7', foreground: '#1f2328', cursor: '#c9643f', selectionBackground: '#c8d3e6',
+    black: '#1f2328', red: '#cf222e', green: '#116329', yellow: '#8a6100', blue: '#0550ae', magenta: '#8250df', cyan: '#1b7c83', white: '#6e7781',
+    brightBlack: '#57606a', brightRed: '#a40e26', brightGreen: '#1a7f37', brightYellow: '#9a6700', brightBlue: '#0969da', brightMagenta: '#a475f9', brightCyan: '#3192aa', brightWhite: '#8c959f',
+  },
 };
+// Follow the OS appearance; live-update open terminals when it changes.
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+const termTheme = () => TERM_THEMES[darkQuery.matches ? 'dark' : 'light'];
+darkQuery.addEventListener('change', () => {
+  for (const t of state.terms.values()) t.term.options.theme = termTheme();
+});
 
 async function openTerminal({ kind, cwd, resumeId, title, projectId = null }) {
   if (!cwd) cwd = library.project(projectId)?.cwd;
@@ -868,7 +944,7 @@ async function openTerminal({ kind, cwd, resumeId, title, projectId = null }) {
   $('#term-stage').appendChild(pane);
   const term = new window.Terminal({
     fontFamily: 'ui-monospace, "SF Mono", Menlo, monospace', fontSize: 13, lineHeight: 1.15,
-    cursorBlink: true, allowProposedApi: true, scrollback: 10000, theme: TERM_THEME, macOptionIsMeta: true,
+    cursorBlink: true, allowProposedApi: true, scrollback: 10000, theme: termTheme(), macOptionIsMeta: true,
   });
   const fit = new window.FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -1022,26 +1098,27 @@ async function selectSession(file) {
       <div class="facts"><span class="badge ${s.agent}">${agentLabel(s.agent)}</span><span>${esc(tilde(s.cwd || 'unknown folder'))}</span>${s.gitBranch ? `<span>⎇ ${esc(s.gitBranch)}</span>` : ''}<span>${new Date(s.updatedAt).toLocaleString()}</span><span>${bytes(s.size)}</span></div>
       <div class="actions">
         <button class="btn primary small" id="h-resume" ${s.cwd ? '' : 'disabled'}>Resume in terminal</button>
-        <button class="btn small" id="h-task" ${s.cwd ? '' : 'disabled'}>Continue as agent</button>
+        <button class="btn small" id="h-task" ${s.cwd ? '' : 'disabled'}>Continue in Agora</button>
         <button class="btn small ghost" id="h-file">Show session file</button>
       </div>
     </div>
     <div class="transcript" id="h-tr"><div class="muted">Loading…</div></div>`;
   $('#h-resume').onclick = () => openTerminal({ kind: s.agent, cwd: s.cwd, resumeId: s.sessionId, title: `${agentLabel(s.agent)} · ${s.title}` });
   $('#h-file').onclick = () => api.reveal(s.file);
-  $('#h-task').onclick = () => modal('Continue as agent', `
+  $('#h-task').onclick = () => modal('Continue in Agora', `
       <p class="muted" style="margin-top:0">Picks up this conversation in <code>${esc(tilde(s.cwd))}</code> and keeps it going in Agora. Close any terminal still running it first.</p>
       <label class="field"><span>Project</span><select id="m-project">${library.options(null)}</select></label>
       <textarea id="m-prompt" rows="5" placeholder="What should happen next?"></textarea>
       <label class="field" style="margin-top:10px"><span>Permissions</span><select id="m-aut">${Object.entries(AUTONOMY).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select></label>`, {
-    okLabel: 'Start agent',
+    okLabel: 'Continue',
     onOk: async (m) => {
       const prompt = $('#m-prompt', m).value.trim();
       if (!prompt) { toast('Write what should happen next.'); return false; }
-      const task = await attempt(() => api.tasks.continueSession({ file: s.file, projectId: $('#m-project', m).value || null, prompt, agent: s.agent, cwd: s.cwd, sessionId: s.sessionId, autonomy: $('#m-aut', m).value, title: s.title }));
+      const task = await attempt(() => api.tasks.continueSession({ file: s.file, projectId: $('#m-project', m).value || null, prompt, agent: s.agent, cwd: s.cwd, sessionId: s.sessionId, mode: 'task', autonomy: $('#m-aut', m).value, title: s.title }));
       if (!task) return false;
       state.tasks.set(task.id, task);
-      openSession(task.id);
+      setView('chat');
+      selectConv(task.id);
       library.reveal(task.projectId);
       return true;
     },
@@ -1103,9 +1180,9 @@ async function renderSettings() {
     <p class="hint">Install the Claude Code and Codex CLIs, then sign in once in a terminal (<code>claude</code>, <code>codex login</code>). Agora reuses that sign-in and your subscription.</p>
     <label class="field"><span>Claude CLI path <span class="muted">(terminals, and chats if the option below is on)</span></span><input class="input" data-k="claudePath" value="${esc(s.claudePath)}" placeholder="claude (from PATH)"></label>
     <label class="field"><span>Codex CLI path</span><input class="input" data-k="codexPath" value="${esc(s.codexPath)}" placeholder="codex (from PATH)"></label>
-    <h2>Agent sessions</h2>
-    <label class="field"><span>Folder for new agent sessions</span><div class="folder-pick"><input class="input" data-k="taskRoot" value="${esc(s.taskRoot)}"><button class="btn" id="s-root">Choose…</button></div></label>
-    <label class="field"><span>Parallel agent sessions</span><input class="input" type="number" min="1" max="16" data-k="maxParallel" value="${s.maxParallel}" style="width:100px"><div class="hint">Agents in the same folder take turns. Other sessions run in parallel up to this limit.</div></label>
+    <h2>Agent (Cowork)</h2>
+    <label class="field"><span>Where new conversations get their folder</span><div class="folder-pick"><input class="input" data-k="taskRoot" value="${esc(s.taskRoot)}"><button class="btn" id="s-root">Choose…</button></div></label>
+    <label class="field"><span>Parallel agent sessions</span><input class="input" type="number" min="1" max="16" data-k="maxParallel" value="${s.maxParallel}" style="width:100px"><div class="hint">Agents in the same folder take turns. Other agents work in parallel up to this limit.</div></label>
     <label class="field"><span>Default agent</span><select data-k="defaultAgent"><option value="claude" ${s.defaultAgent === 'claude' ? 'selected' : ''}>Claude</option><option value="codex" ${s.defaultAgent === 'codex' ? 'selected' : ''}>Codex</option></select></label>
     <label class="field"><span>Default permissions</span><select data-k="defaultAutonomy">${Object.entries(AUTONOMY).map(([k, v]) => `<option value="${k}" ${s.defaultAutonomy === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
     <label class="field"><span>Default Claude model</span><input class="input" data-k="claudeModel" value="${esc(s.claudeModel)}" placeholder="CLI default"></label>
@@ -1198,7 +1275,7 @@ function fillUsagePopover() {
     </div>`;
   };
   pop.innerHTML = `${section('claude', 'Claude')}${section('codex', 'Codex (ChatGPT plan)')}
-    <div class="u-foot"><span class="muted">Shared by every chat, agent and terminal on this account.</span><button class="btn small" id="u-refresh">Refresh</button></div>`;
+    <div class="u-foot"><span class="muted">Shared by every chat, task and terminal on this account.</span><button class="btn small" id="u-refresh">Refresh</button></div>`;
   $('#u-refresh').onclick = async () => {
     $('#u-refresh').disabled = true;
     const r = await attempt(() => api.usage.refresh());
@@ -1239,11 +1316,12 @@ api.onOpen(({ id }) => {
   const tasks = await attempt(() => api.tasks.list()) || [];
   for (const t of tasks) state.tasks.set(t.id, t);
   state.projects = await attempt(() => api.projects.list()) || [];
-  projectsChanged();
-  library.render();
+  state.newConv = makeDraft(null);
+  $('#term-project').innerHTML = library.options(null);
   renderAttention();
   state.usage = await attempt(() => api.usage.get()) || null;
   renderUsage();
+  selectConv('new');
   if (!state.info.agents?.claude && !state.info.agents?.codex) {
     toast('Neither claude nor codex was found. Check Settings.', true);
   }

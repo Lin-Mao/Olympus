@@ -2,6 +2,10 @@
 //   "approve ..."  -> asks to run a shell command first
 //   "ask ..."      -> asks a multiple-choice question first
 //   "slow ..."     -> takes 600 ms to answer
+//   "make ..."     -> writes report.html with the Write tool, then answers
+//   "script ..."   -> makes chart.svg without a tool call (like a shell command would)
+//   "docs ..."     -> makes notes.md (math, Mermaid, a table), data.csv and figure.svg
+//   "draw ..."     -> replies with an HTML code block
 //   anything else  -> answers right away
 const { EventEmitter } = require('events');
 const crypto = require('crypto');
@@ -30,9 +34,9 @@ class FakeSession extends EventEmitter {
     const turn = this.turn;
     const reply = async () => {
       if (turn.stopped) return;
-      this.emit('event', { kind: 'text', text: `Reply to: ${text}` });
+      this.emit('event', { kind: 'text', text: turn.replyText || `Reply to: ${text}` });
       this.emit('event', { kind: 'usage', inputTokens: 100, outputTokens: 10, costUsd: 0.01 });
-      this.emit('event', { kind: 'result', text: `Reply to: ${text}`, isError: false });
+      this.emit('event', { kind: 'result', text: turn.replyText || `Reply to: ${text}`, isError: false });
       this.emit('rateLimit', { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.42, resetsAt: 1900000000 }, seven_day: { utilization: 0.18, resetsAt: 1900500000 } } });
       this.emit('turnEnd', { isError: false, text });
     };
@@ -51,6 +55,36 @@ class FakeSession extends EventEmitter {
         await reply();
       });
       setTimeout(() => this.emit('request', { id, kind: 'question', questions: [{ id: 'Which format?', header: 'Format', question: 'Which format?', multiSelect: false, options: [{ label: 'Markdown', description: 'Plain text' }, { label: 'LaTeX', description: 'For the paper' }] }] }), 20);
+    } else if (/^make /i.test(text)) {
+      const file = require('path').join(this.task.cwd, 'report.html');
+      setTimeout(() => {
+        this.emit('event', { kind: 'tool', id: 'w1', name: 'Write', summary: file });
+        require('fs').writeFileSync(file, `<h1>${text.split('\n')[0]}</h1>`);
+        this.emit('event', { kind: 'tool_result', id: 'w1', text: 'File created', isError: false });
+        reply();
+      }, 20);
+    } else if (/^docs/i.test(text)) {
+      const fs = require('fs'); const p = require('path');
+      setTimeout(() => {
+        fs.writeFileSync(p.join(this.task.cwd, 'data.csv'), 'model,experts,latency_ms\n"Mixtral, 8x7B",8,41.5\nDeepSeek-V3,256,38.2\n');
+        fs.writeFileSync(p.join(this.task.cwd, 'figure.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><rect width="120" height="60" fill="#d97757"/></svg>');
+        fs.writeFileSync(p.join(this.task.cwd, 'notes.md'), [
+          '# MoE notes', '', 'Inline math $E = mc^2$ and a sum:', '', '$$\\sum_{i=1}^{n} x_i^2$$', '',
+          '| Model | Experts |', '|---|---|', '| Mixtral | 8 |', '| DeepSeek-V3 | 256 |', '',
+          '![figure](figure.svg)', '', 'See [the data](data.csv).', '',
+          '```mermaid', 'graph LR', '  T[Token] --> R{Router}', '  R --> E1[Expert 1]', '  R --> E2[Expert 2]', '```', '',
+          '```python', 'def route(x):', '    return topk(gate(x), k=2)', '```',
+        ].join('\n'));
+        reply();
+      }, 20);
+    } else if (/^draw/i.test(text)) {
+      this.turn.replyText = 'Here is a small page:\n\n```html\n<!doctype html><html><head><title>Mini chart</title></head><body><h1>Mini chart</h1><p id="c"></p><script>document.getElementById("c").textContent = "scripts run: " + (1 + 1)</script></body></html>\n```';
+      setTimeout(reply, 30);
+    } else if (/^script /i.test(text)) {
+      setTimeout(() => {
+        require('fs').writeFileSync(require('path').join(this.task.cwd, 'chart.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+        reply();
+      }, 20);
     } else {
       setTimeout(reply, /^slow/i.test(text) ? 600 : 30);
     }

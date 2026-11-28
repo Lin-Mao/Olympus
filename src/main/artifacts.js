@@ -1,0 +1,156 @@
+// Files a conversation produces, and every version of them, so the preview pane can show the
+// latest one and step back through earlier ones.
+//
+// Versions live next to the conversation record:
+//   tasks/<id>/versions/index.json        { files: { "<rel path>": [{ n, t, size, hash, blob }] } }
+//   tasks/<id>/versions/<hash><ext>        file contents (identical versions share a blob)
+//   tasks/<id>/inline/<hash>.<ext>         previews made from code blocks in a reply
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+const KINDS = {
+  '.html': 'html', '.htm': 'html',
+  '.md': 'markdown', '.markdown': 'markdown',
+  '.svg': 'svg',
+  '.mmd': 'mermaid', '.mermaid': 'mermaid',
+  '.pdf': 'pdf',
+  '.png': 'image', '.jpg': 'image', '.jpeg': 'image', '.gif': 'image', '.webp': 'image', '.bmp': 'image', '.ico': 'image',
+  '.csv': 'csv', '.tsv': 'csv',
+  '.json': 'code', '.jsonl': 'code', '.yaml': 'code', '.yml': 'code', '.toml': 'code', '.xml': 'code',
+  '.py': 'code', '.js': 'code', '.mjs': 'code', '.cjs': 'code', '.ts': 'code', '.tsx': 'code', '.jsx': 'code',
+  '.css': 'code', '.scss': 'code', '.sh': 'code', '.bash': 'code', '.zsh': 'code', '.sql': 'code',
+  '.c': 'code', '.h': 'code', '.cc': 'code', '.cpp': 'code', '.hpp': 'code', '.cu': 'code', '.cuh': 'code',
+  '.java': 'code', '.kt': 'code', '.go': 'code', '.rs': 'code', '.rb': 'code', '.php': 'code', '.swift': 'code',
+  '.r': 'code', '.jl': 'code', '.lua': 'code', '.pl': 'code', '.scala': 'code', '.m': 'code',
+  '.tex': 'code', '.bib': 'code', '.sty': 'code', '.cls': 'code', '.ipynb': 'code', '.ini': 'code', '.cfg': 'code',
+  '.txt': 'text', '.log': 'text', '.rst': 'text',
+};
+// Kinds worth opening on their own when the agent makes them. Code and plain text only show on request.
+const DOCUMENT_KINDS = new Set(['html', 'markdown', 'svg', 'mermaid', 'pdf', 'image', 'csv']);
+const MAX_SNAPSHOT = 25 * 1024 * 1024;
+const MAX_VERSIONS = 50;
+const SKIP_DIRS = new Set(['node_modules', '__pycache__', 'attachments', 'venv', '.venv', 'dist', 'build', 'out', 'target']);
+
+function kindOf(p) {
+  return KINDS[path.extname(p || '').toLowerCase()] || null;
+}
+const isDocument = (kind) => DOCUMENT_KINDS.has(kind);
+
+function real(p) {
+  try { return fs.realpathSync(p); } catch { return null; }
+}
+
+// Resolve a path the agent reported (absolute or relative to cwd) to a path relative to cwd.
+// Returns null for anything outside the folder.
+function relInside(cwd, p) {
+  if (!p) return null;
+  const root = real(cwd);
+  const abs = real(path.isAbsolute(p) ? p : path.join(cwd, p));
+  if (!root || !abs) return null;
+  const rel = path.relative(root, abs);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  return rel.split(path.sep).join('/');
+}
+
+// Absolute path for a relative path, refusing anything that escapes the folder (.., symlinks).
+function resolveInside(cwd, rel) {
+  const root = real(cwd);
+  if (!root || typeof rel !== 'string') return null;
+  const abs = path.resolve(root, rel);
+  const r = real(abs);
+  if (!r) return null;
+  const back = path.relative(root, r);
+  if (back.startsWith('..') || path.isAbsolute(back)) return null;
+  return r;
+}
+
+class ArtifactStore {
+  constructor(tasksDir) { this.tasksDir = tasksDir; }
+
+  dir(id) { return path.join(this.tasksDir, id, 'versions'); }
+
+  index(id) {
+    try { return JSON.parse(fs.readFileSync(path.join(this.dir(id), 'index.json'), 'utf8')); } catch { return { files: {} }; }
+  }
+
+  writeIndex(id, idx) {
+    fs.mkdirSync(this.dir(id), { recursive: true });
+    fs.writeFileSync(path.join(this.dir(id), 'index.json'), JSON.stringify(idx));
+  }
+
+  // Record the current contents of a file as a new version if it changed.
+  // Returns { rel, kind, version, versions, size } for a new version, or null.
+  snapshot(id, cwd, p) {
+    const rel = relInside(cwd, p);
+    if (!rel) return null;
+    const kind = kindOf(rel);
+    if (!kind) return null;
+    const abs = resolveInside(cwd, rel);
+    let st;
+    try { st = fs.statSync(abs); } catch { return null; }
+    if (!st.isFile() || st.size > MAX_SNAPSHOT) return null;
+    const buf = fs.readFileSync(abs);
+    const hash = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 24);
+    const idx = this.index(id);
+    const list = idx.files[rel] || (idx.files[rel] = []);
+    if (list.length && list[list.length - 1].hash === hash) return null;
+    const blob = hash + path.extname(rel).toLowerCase();
+    fs.mkdirSync(this.dir(id), { recursive: true });
+    const blobPath = path.join(this.dir(id), blob);
+    if (!fs.existsSync(blobPath)) fs.writeFileSync(blobPath, buf);
+    const n = (list.length ? list[list.length - 1].n : 0) + 1;
+    list.push({ n, t: Date.now(), size: st.size, hash, blob });
+    if (list.length > MAX_VERSIONS) list.splice(0, list.length - MAX_VERSIONS);
+    this.writeIndex(id, idx);
+    return { rel, kind, version: n, versions: list.length, size: st.size };
+  }
+
+  versions(id, rel) {
+    return (this.index(id).files[rel] || []).map(({ n, t, size }) => ({ n, t, size }));
+  }
+
+  versionPath(id, rel, n) {
+    const v = (this.index(id).files[rel] || []).find((x) => x.n === Number(n));
+    return v ? path.join(this.dir(id), v.blob) : null;
+  }
+
+  // A preview made from a code block in a reply (HTML, SVG or Mermaid).
+  inline(id, kind, content) {
+    const ext = { html: '.html', svg: '.svg', mermaid: '.mmd' }[kind];
+    if (!ext) throw new Error('Only HTML, SVG and Mermaid blocks can be previewed.');
+    const dir = path.join(this.tasksDir, id, 'inline');
+    fs.mkdirSync(dir, { recursive: true });
+    const name = crypto.createHash('sha256').update(String(content)).digest('hex').slice(0, 16) + ext;
+    const file = path.join(dir, name);
+    if (!fs.existsSync(file)) fs.writeFileSync(file, String(content));
+    return { rel: `__inline/${name}`, kind };
+  }
+
+  inlinePath(id, name) {
+    if (!/^[0-9a-f]{16}\.(html|svg|mmd)$/.test(name)) return null;
+    const file = path.join(this.tasksDir, id, 'inline', name);
+    return fs.existsSync(file) ? file : null;
+  }
+}
+
+// Document files under cwd changed at or after `since` (for files made by scripts or shell commands).
+function changedSince(cwd, since, limit = 50) {
+  const out = [];
+  const walk = (dir, depth) => {
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (out.length >= limit) return;
+      if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) { if (depth < 3) walk(full, depth + 1); continue; }
+      if (!e.isFile() || !isDocument(kindOf(e.name))) continue;
+      try { if (fs.statSync(full).mtimeMs >= since) out.push(full); } catch { /* vanished */ }
+    }
+  };
+  walk(cwd, 0);
+  return out;
+}
+
+module.exports = { ArtifactStore, kindOf, isDocument, relInside, resolveInside, changedSince };

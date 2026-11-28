@@ -13,12 +13,19 @@ const COWORK_PROMPT = (cwd) => [
   'Save every deliverable (documents, data, code, figures) as files in that folder, using clear file names.',
   'When you finish a piece of work, reply with a short summary and the list of files you produced or changed.',
   'If you need a decision from the user, ask with the AskUserQuestion tool instead of guessing.',
+  'Agora shows the files you write in a live preview pane next to the chat: HTML, Markdown (with $LaTeX$ math and Mermaid),',
+  'SVG, PDF, images and CSV. For a visual deliverable (report, dashboard, chart, slides), prefer one self-contained HTML file.',
+  'In the preview, scripts and styles load only from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh, and nothing else can reach the network.',
+  'Files the user attaches are saved in the attachments/ folder.',
 ].join(' ');
 
 const CHAT_PROMPT = [
   'You are chatting with the user in Agora, a desktop chat app. This is a conversation, not a coding task.',
-  'Answer directly and conversationally, using Markdown when it helps. There is no project folder:',
-  'do not create or edit files. Search the web when the question needs current information.',
+  'Answer directly and conversationally, using Markdown (with $LaTeX$ math) when it helps.',
+  'Do not create or edit files in this mode. Search the web when the question needs current information.',
+  'When a visual would help (a small web page, chart, diagram or styled document), put it in one fenced',
+  '```html, ```svg or ```mermaid block: Agora shows it as a live preview next to the chat.',
+  'Files the user attaches are saved in the attachments/ folder of the current directory; read them with your tools.',
 ].join(' ');
 
 const CLAUDE_CHAT_TOOLS = ['WebSearch', 'WebFetch'];

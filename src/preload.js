@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 async function call(channel, ...args) {
   const r = await ipcRenderer.invoke(channel, ...args);
@@ -29,7 +29,8 @@ contextBridge.exposeInMainWorld('agora', {
     list: () => call('tasks:list'),
     events: (id) => call('tasks:events', id),
     create: (opts) => call('tasks:create', opts),
-    send: (id, text) => call('tasks:send', id, text),
+    send: (id, text, attachments) => call('tasks:send', id, text, attachments),
+    setMode: (id, mode) => call('tasks:setMode', id, mode),
     stop: (id) => call('tasks:stop', id),
     remove: (id) => call('tasks:remove', id),
     files: (id) => call('tasks:files', id),
@@ -59,6 +60,13 @@ contextBridge.exposeInMainWorld('agora', {
     onUpdate: (fn) => on('usage:update', fn),
   },
   onOpen: (fn) => on('app:open', fn),
+  // Path of a file dropped or picked in the window (empty for pasted images).
+  pathForFile: (file) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },
+  preview: {
+    versions: (id, rel) => call('preview:versions', id, rel),
+    inline: (id, kind, content) => call('preview:inline', id, kind, content),
+    exportPdf: (id, rel, v) => call('preview:exportPdf', id, rel, v),
+  },
   history: {
     list: () => call('history:list'),
     transcript: (file, agent) => call('history:transcript', file, agent),

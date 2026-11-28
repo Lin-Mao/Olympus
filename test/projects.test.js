@@ -82,7 +82,8 @@ test('project knowledge reaches both modes without granting folder access. Edits
   const chat = tm.create({ mode: 'chat', agent: 'codex', prompt: 'hello', projectId: a.id });
   const task = tm.create({ prompt: 'hello', projectId: a.id });
   await Promise.all([done(chat), done(task)]);
-  assert.equal(chat.cwd, tm.chatDir);
+  assert.notEqual(chat.cwd, cwd);
+  assert.ok(chat.ownFolder);
   assert.equal(task.cwd, cwd);
   const liveTask = (item) => tm.live.get(item.id).session.task;
   assert.equal(codexPolicy(liveTask(chat)).sandbox, 'read-only');

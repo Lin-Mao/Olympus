@@ -1,0 +1,187 @@
+// End-to-end test of conversations and the preview pane: launches the real app with scripted agent
+// sessions (test/fixtures/fake-session.js), drives the UI, checks what the preview frames render,
+// and saves screenshots. Run with:  npx electron test/e2e/preview.js --out=/tmp/agora-preview
+const { app, BrowserWindow, dialog } = require('electron');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const outDir = path.resolve(process.argv.find((a) => a.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'agora-preview'));
+fs.mkdirSync(outDir, { recursive: true });
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-pv-'));
+const userData = path.join(tmp, 'userData');
+fs.mkdirSync(userData, { recursive: true });
+fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ taskRoot: path.join(tmp, 'Agora'), defaultAutonomy: 'edits', claudeUsagePolling: false }));
+process.env.AGORA_SESSION_FACTORY = path.join(__dirname, '..', 'fixtures', 'fake-session.js');
+process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude-home');
+process.env.CODEX_HOME = path.join(tmp, 'codex-home');
+app.setPath('userData', userData);
+
+// "Export as PDF" saves here instead of asking.
+const exported = path.join(tmp, 'exported.pdf');
+dialog.showSaveDialog = async () => ({ canceled: false, filePath: exported });
+
+const errors = [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let started = false;
+
+app.on('browser-window-created', (_e, win) => {
+  win.webContents.on('console-message', (e) => {
+    const level = e.level ?? e.params?.level;
+    if (level === 'error' || level === 3) errors.push(e.message || e.params?.message);
+  });
+  win.webContents.once('did-finish-load', () => {
+    if (started) return;
+    started = true;
+    drive(win).catch((err) => { console.error(err); fs.writeFileSync(path.join(outDir, 'error.txt'), String(err.stack || err)); app.exit(1); });
+  });
+});
+
+async function drive(win) {
+  const wc = win.webContents;
+  wc.setBackgroundThrottling(false);
+  const js = (code) => wc.executeJavaScript(code);
+  const shot = async (name) => { await sleep(400); const img = await wc.capturePage(); fs.writeFileSync(path.join(outDir, name + '.png'), img.toPNG()); };
+  const waitFor = async (expr, ms = 15000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) { if (await js(`!!(${expr})`)) return true; await sleep(120); }
+    throw new Error(`timed out: ${expr}`);
+  };
+  // The preview frame, and code run inside it.
+  const frame = () => wc.mainFrame.framesInSubtree.find((f) => f !== wc.mainFrame && f.url.startsWith('agora-preview://'));
+  const inFrame = async (code, ms = 15000) => {
+    const end = Date.now() + ms;
+    let last;
+    while (Date.now() < end) {
+      const f = frame();
+      if (f) { try { last = await f.executeJavaScript(code); if (last) return last; } catch (e) { last = e.message; } }
+      await sleep(150);
+    }
+    throw new Error(`frame check failed: ${code} (last: ${last})`);
+  };
+  const say = (text) => js(`(() => { const t = document.querySelector('#composer [data-input]'); t.value = ${JSON.stringify(text)}; t.dispatchEvent(new Event('input')); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
+  const idle = () => waitFor(`(() => { const id = document.querySelector('#session-list .session-row.selected')?.dataset.session; return id && !document.querySelector('#chat-timeline .working'); })()`);
+  const r = {};
+
+  await sleep(800);
+  await shot('1-new');
+
+  // 1. Chat mode: a reply with an HTML block opens as a live preview, scripts run.
+  await say('draw a chart');
+  await waitFor(`document.querySelector('#side.open iframe')`);
+  r.inlineUrl = (await js(`document.querySelector('#pv-iframe').src`)).replace(/[0-9a-f-]{36}/, '<id>');
+  r.inlineText = await inFrame(`document.body.innerText.includes('scripts run: 2') && document.body.innerText`);
+  r.blockCards = await js(`document.querySelectorAll('#chat-timeline .block-cards .artifact-card').length`);
+  await shot('2-chat-inline-preview');
+  const chatId = await js(`document.querySelector('#session-list .session-row.selected').dataset.session`);
+
+  // 2. Switch the same conversation to Cowork; the agent writes report.html, which opens and versions.
+  await js(`document.querySelector('#composer [data-mode] button[data-value=task]').click()`);
+  await waitFor(`document.querySelector('#composer [data-mode] button[data-value=task].active')`);
+  r.levelShown = await js(`!document.querySelector('#composer [data-level]').hidden`);
+  await say('make a report');
+  await waitFor(`[...document.querySelectorAll('#chat-timeline .ev > .artifact-card .art-name')].some(e => e.textContent === 'report.html')`);
+  await idle();
+  r.report = await inFrame(`document.querySelector('h1')?.textContent`);
+  await say('make it better');
+  await waitFor(`document.querySelectorAll('#chat-timeline .ev > .artifact-card').length >= 2`);
+  await idle();
+  await waitFor(`document.querySelector('.pv-ver')`);
+  r.versionLabel = await js(`document.querySelector('.pv-ver span').textContent`);
+  r.reportV2 = await inFrame(`document.querySelector('h1')?.textContent.includes('better') && document.querySelector('h1').textContent`);
+  await js(`document.querySelector('.pv-ver [data-ver="-1"]').click()`);
+  r.reportV1 = await inFrame(`document.querySelector('h1')?.textContent.includes('make a report') && document.querySelector('h1').textContent`);
+  r.versionLabelOld = await js(`document.querySelector('.pv-ver span').textContent`);
+  await shot('3-cowork-versions');
+  await js(`document.querySelector('.pv-ver [data-ver="1"]').click()`);
+
+  // 3. Documents: Markdown with math, Mermaid, a table and a relative image; CSV; SVG.
+  await say('docs please');
+  await idle();
+  await waitFor(`[...document.querySelectorAll('#chat-timeline .art-name')].map(e => e.textContent).includes('notes.md')`);
+  await js(`[...document.querySelectorAll('#chat-timeline .artifact-card')].find(c => c.querySelector('.art-name').textContent === 'notes.md').click()`);
+  r.markdown = await inFrame(`(() => {
+    const k = document.querySelectorAll('.katex').length, svg = document.querySelector('.mermaid svg'), td = document.querySelectorAll('table td').length;
+    const img = document.querySelector('img'); const code = document.querySelector('pre code .hljs-keyword');
+    return k >= 2 && svg && img && img.complete && img.naturalWidth > 0 && code ? { katex: k, mermaid: true, tableCells: td, image: img.naturalWidth, highlighted: true } : null;
+  })()`, 20000);
+  await shot('4-markdown');
+  // Select text in the preview and ask about it.
+  await inFrame(`(() => { const p = [...document.querySelectorAll('td')].find(td => td.textContent === 'DeepSeek-V3'); const rg = document.createRange(); rg.selectNodeContents(p); const s = getSelection(); s.removeAllRanges(); s.addRange(rg); document.dispatchEvent(new MouseEvent('mouseup')); return true; })()`);
+  await waitFor(`document.querySelector('.ask-btn')`);
+  await shot('5-ask-about-this');
+  await js(`document.querySelector('.ask-btn').click()`);
+  r.quoted = await js(`document.querySelector('#composer [data-input]').value`);
+  await js(`(() => { const t = document.querySelector('#composer [data-input]'); t.value = ''; t.dispatchEvent(new Event('input')); })()`);
+  // A link inside the Markdown opens the CSV in the pane.
+  await inFrame(`(() => { [...document.querySelectorAll('a')].find(a => a.textContent === 'the data').click(); return true; })()`);
+  r.csv = await inFrame(`document.querySelectorAll('table.grid tbody tr').length === 2 && [...document.querySelectorAll('table.grid th')].map(t => t.textContent).join('|') + ' / ' + document.querySelector('table.grid tbody td:nth-child(2)').textContent`);
+  await shot('6-csv');
+  // Source view.
+  await js(`document.querySelector('[data-source]').click()`);
+  r.source = await inFrame(`document.querySelector('.code-file') && document.body.innerText.slice(0, 30)`);
+  await js(`document.querySelector('[data-source]').click()`);
+
+  // 4. Files tab lists everything, with kinds.
+  await js(`document.querySelector('[data-tab=files]').click()`);
+  await waitFor(`document.querySelectorAll('#side-files .file').length >= 4`);
+  r.files = await js(`[...document.querySelectorAll('#side-files .file .name')].map(e => e.textContent).sort()`);
+  await shot('7-files');
+  await js(`[...document.querySelectorAll('#side-files .file')].find(f => f.dataset.rel === 'figure.svg').click()`);
+  r.svg = await inFrame(`document.querySelector('img')?.naturalWidth`);
+
+  // 5. Attach a PDF (through the same IPC the composer uses) and open it from the message.
+  const pdfWin = new BrowserWindow({ show: false });
+  await pdfWin.loadURL('data:text/html,<h1>Attached paper</h1><p>Mixture of experts.</p>');
+  const pdfPath = path.join(tmp, 'paper.pdf');
+  fs.writeFileSync(pdfPath, await pdfWin.webContents.printToPDF({}));
+  pdfWin.destroy();
+  await js(`window.agora.tasks.send(${JSON.stringify(chatId)}, 'summarize the paper', [{ name: 'paper.pdf', path: ${JSON.stringify(pdfPath)} }])`);
+  await waitFor(`document.querySelector('#chat-timeline .file-chip')`);
+  await idle();
+  await js(`document.querySelector('#chat-timeline .file-chip').click()`);
+  await waitFor(`document.querySelector('#pv-iframe')?.src.includes('paper.pdf')`);
+  await sleep(1500);
+  r.pdfFrameSandboxed = await js(`document.querySelector('#pv-iframe').hasAttribute('sandbox')`);
+  await shot('8-pdf');
+
+  // 6. Export the Markdown document as PDF.
+  await js(`[...document.querySelectorAll('#chat-timeline .artifact-card')].find(c => c.querySelector('.art-name')?.textContent === 'notes.md').click()`);
+  await waitFor(`document.querySelector('#pv-iframe')?.src.includes('notes.md')`);
+  await js(`document.querySelector('[data-pdf]').click()`);
+  const end = Date.now() + 15000;
+  while (!fs.existsSync(exported) && Date.now() < end) await sleep(200);
+  r.exportedPdf = fs.existsSync(exported) ? fs.readFileSync(exported).slice(0, 5).toString() + ` ${fs.statSync(exported).size} bytes` : 'missing';
+
+  // 7. Isolation: a page cannot read another conversation's files or reach the network.
+  await js(`document.querySelector('#new-chat-btn').click()`);
+  await sleep(200);
+  await js(`document.querySelector('#composer [data-mode] button[data-value=task]').click()`);
+  await say('make another report');
+  await waitFor(`document.querySelector('#chat-timeline .ev > .artifact-card')`);
+  await idle();
+  r.isolation = await inFrame(`(async () => {
+    const other = await fetch('agora-preview://${chatId}/report.html').then(r => 'read ' + r.status).catch(() => 'blocked');
+    const net = await fetch('https://example.com/').then(r => 'reached ' + r.status).catch(() => 'blocked');
+    const own = await fetch(location.href.split('?')[0]).then(r => 'own ' + r.status).catch(e => 'own failed ' + e.message);
+    return [other, net, own].join(', ');
+  })()`);
+
+  // 8. Pasting an image into the message box attaches it.
+  await js(`(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'clip.png', { type: 'image/png' }));
+    document.querySelector('#composer [data-input]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  })()`);
+  await waitFor(`document.querySelector('#composer .att-chip')`);
+  r.pastedChip = await js(`document.querySelector('#composer .att-chip .nm').textContent`);
+  await shot('9-paste');
+
+  r.conversations = await js(`document.querySelectorAll('#session-list .session-row').length`);
+  r.errors = errors;
+  fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(r, null, 2));
+  console.log(JSON.stringify(r, null, 2));
+  app.exit(0);
+}
+
+require('../../src/main/main.js');

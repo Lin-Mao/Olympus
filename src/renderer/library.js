@@ -35,8 +35,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
 
   function row(t) {
     const terminal = t.mode === 'terminal';
-    const active = state.view === 'terminals' ? state.activeTerm : state.view === 'chat' ? state.chat.selected
-      : state.view === 'tasks' ? state.selected : null;
+    const active = state.view === 'terminals' ? state.activeTerm : state.view === 'chat' ? state.conv.selected : null;
     const agent = { claude: 'Claude', codex: 'Codex', shell: 'Shell' }[t.agent];
     const status = { waiting: 'Needs you', running: 'Working', queued: 'Queued', failed: 'Error', stopping: 'Stopping', stopped: 'Stopped', exited: 'Exited' }[t.status];
     const mode = { chat: 'Chat', task: 'Agent', terminal: 'Terminal' }[t.mode];
