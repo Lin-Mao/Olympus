@@ -1,7 +1,7 @@
 // End-to-end test of conversations and the preview pane: launches the real app with scripted agent
 // sessions (test/fixtures/fake-session.js), drives the UI, checks what the preview frames render,
 // and saves screenshots. Run with:  npx electron test/e2e/preview.js --out=/tmp/agora-preview
-const { app, BrowserWindow, dialog } = require('electron');
+const { app, BrowserWindow, dialog, nativeTheme } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -16,10 +16,14 @@ process.env.AGORA_SESSION_FACTORY = path.join(__dirname, '..', 'fixtures', 'fake
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude-home');
 process.env.CODEX_HOME = path.join(tmp, 'codex-home');
 app.setPath('userData', userData);
+nativeTheme.themeSource = 'light';   // the same on every machine; dark is checked on its own below
 
 // "Export as PDF" saves here instead of asking.
 const exported = path.join(tmp, 'exported.pdf');
 dialog.showSaveDialog = async () => ({ canceled: false, filePath: exported });
+
+// Keep drawing when other windows cover this one; otherwise preview frames come out empty in screenshots.
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 
 const errors = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -47,8 +51,9 @@ async function drive(win) {
     while (Date.now() < end) { if (await js(`!!(${expr})`)) return true; await sleep(120); }
     throw new Error(`timed out: ${expr}`);
   };
-  // The preview frame, and code run inside it.
-  const frame = () => wc.mainFrame.framesInSubtree.find((f) => f !== wc.mainFrame && f.url.startsWith('agora-preview://'));
+  // The preview frame (the newest, while one fades into the next), and code run inside it.
+  const frame = () => wc.mainFrame.framesInSubtree.filter((f) => f.parent === wc.mainFrame && f.url.startsWith('agora-preview://')).pop();
+  const settled = () => waitFor(`document.querySelectorAll('.pv-frame iframe').length === 1 && !document.querySelector('.pv-frame iframe.loading')`);
   const inFrame = async (code, ms = 15000) => {
     const end = Date.now() + ms;
     let last;
@@ -85,13 +90,21 @@ async function drive(win) {
   await waitFor(`document.querySelectorAll('#chat-timeline .ev > .artifact-card').length >= 2`);
   await idle();
   await waitFor(`document.querySelector('.pv-ver')`);
-  r.versionLabel = await js(`document.querySelector('.pv-ver span').textContent`);
+  r.versionLabel = await js(`document.querySelector('.pv-pill span').textContent`);
   r.reportV2 = await inFrame(`document.querySelector('h1')?.textContent.includes('better') && document.querySelector('h1').textContent`);
-  await js(`document.querySelector('.pv-ver [data-ver="-1"]').click()`);
+  await settled();
+  await js(`document.querySelector('.pv-pill').click()`);
+  await shot('3-version-menu');
+  await js(`document.querySelector('.pv-menu [data-ver="1"]').click()`);
+  // The page that was showing stays until the next one is ready.
+  r.framesWhileSwitching = await js(`document.querySelectorAll('.pv-frame iframe:not(.loading)').length`);
   r.reportV1 = await inFrame(`document.querySelector('h1')?.textContent.includes('make a report') && document.querySelector('h1').textContent`);
-  r.versionLabelOld = await js(`document.querySelector('.pv-ver span').textContent`);
+  r.versionLabelOld = await js(`document.querySelector('.pv-pill span').textContent`);
+  r.oldVersionNote = await js(`!document.querySelector('.pv-note').hidden`);
+  await settled();
   await shot('3-file-versions');
-  await js(`document.querySelector('.pv-ver [data-ver="1"]').click()`);
+  await js(`document.querySelector('.pv-note button').click()`);
+  r.backToLatest = await js(`document.querySelector('.pv-pill span').textContent + (document.querySelector('.pv-note').hidden ? '' : ' note still shown')`);
 
   // 3. Documents: Markdown with math, Mermaid, a table and a relative image; CSV; SVG.
   await say('docs please');
@@ -103,7 +116,25 @@ async function drive(win) {
     const img = document.querySelector('img'); const code = document.querySelector('pre code .hljs-keyword');
     return k >= 2 && svg && img && img.complete && img.naturalWidth > 0 && code ? { katex: k, mermaid: true, tableCells: td, image: img.naturalWidth, highlighted: true } : null;
   })()`, 20000);
+  await settled();
   await shot('4-markdown');
+  // Reloading keeps the reading position.
+  await inFrame(`(() => { scrollTo(0, 200); return scrollY > 0; })()`);
+  await sleep(400);
+  const readAt = await inFrame(`scrollY`);
+  await js(`document.querySelector('[data-reload]').click()`);
+  await sleep(300);
+  await settled();
+  await sleep(800);
+  r.scrollKept = { before: readAt, after: await inFrame(`scrollY`) };
+  // Documents follow a dark app.
+  nativeTheme.themeSource = 'dark';
+  await inFrame(`document.documentElement.classList.contains('dark') && document.querySelector('.mermaid svg') && true`);
+  r.darkBackground = await inFrame(`getComputedStyle(document.body).backgroundColor`);
+  await inFrame(`(() => { scrollTo(0, 0); return true; })()`);
+  await shot('4-markdown-dark');
+  nativeTheme.themeSource = 'light';
+  await inFrame(`!document.documentElement.classList.contains('dark') && document.querySelector('.mermaid svg') && true`);
   // Select text in the preview and ask about it.
   await inFrame(`(() => { const p = [...document.querySelectorAll('td')].find(td => td.textContent === 'DeepSeek-V3'); const rg = document.createRange(); rg.selectNodeContents(p); const s = getSelection(); s.removeAllRanges(); s.addRange(rg); document.dispatchEvent(new MouseEvent('mouseup')); return true; })()`);
   await waitFor(`document.querySelector('.ask-btn')`);
@@ -114,19 +145,49 @@ async function drive(win) {
   // A link inside the Markdown opens the CSV in the pane.
   await inFrame(`(() => { [...document.querySelectorAll('a')].find(a => a.textContent === 'the data').click(); return true; })()`);
   r.csv = await inFrame(`document.querySelectorAll('table.grid tbody tr').length === 2 && [...document.querySelectorAll('table.grid th')].map(t => t.textContent).join('|') + ' / ' + document.querySelector('table.grid tbody td:nth-child(2)').textContent`);
+  await settled();
   await shot('6-csv');
+  // Sorting: down, up, then back to the file's order.
+  r.csvSorted = [];
+  for (let i = 0; i < 3; i++) {
+    r.csvSorted.push(await inFrame(`(() => { document.querySelector('table.grid th:nth-child(2)').click(); return [...document.querySelectorAll('table.grid tbody td:nth-child(2)')].map(t => t.textContent).join('|'); })()`));
+  }
   // Source view.
-  await js(`document.querySelector('[data-source]').click()`);
+  await js(`document.querySelector('[data-view=code]').click()`);
   r.source = await inFrame(`document.querySelector('.code-file') && document.body.innerText.slice(0, 30)`);
-  await js(`document.querySelector('[data-source]').click()`);
+  await settled();
+  await shot('6-csv-code');
+  await js(`document.querySelector('[data-view=preview]').click()`);
 
   // 4. Files tab lists everything, with kinds.
   await js(`document.querySelector('[data-tab=files]').click()`);
   await waitFor(`document.querySelectorAll('#side-files .file').length >= 4`);
   r.files = await js(`[...document.querySelectorAll('#side-files .file .name')].map(e => e.textContent).sort()`);
   await shot('7-files');
+  // Dark, then a narrow pane.
+  nativeTheme.themeSource = 'dark';
+  await shot('7-files-dark');
+  nativeTheme.themeSource = 'light';
+  await js(`document.querySelector('.pv-tab').querySelector('.pv-tab-main').click()`);
+  await js(`document.querySelector('#side').style.width = '320px'`);
+  await shot('7-narrow');
+  r.narrowOverflow = await js(`(() => { const b = document.querySelector('#pv-bar'); return b.scrollWidth - b.clientWidth; })()`);
+  await js(`document.querySelector('.pv-tab[data-rel="report.html"] .pv-tab-main').click()`);
+  await waitFor(`document.querySelector('.pv-ver')`);
+  await js(`document.querySelector('#side').style.width = '320px'`);
+  await shot('7-narrow-versions');
+  r.narrowOverflow += await js(`(() => { const b = document.querySelector('#pv-bar'); return b.scrollWidth - b.clientWidth; })()`);
+  await js(`document.querySelector('[data-tab=files]').click()`);
+  await waitFor(`document.querySelectorAll('#side-files .file').length >= 4`);
   await js(`[...document.querySelectorAll('#side-files .file')].find(f => f.dataset.rel === 'figure.svg').click()`);
   r.svg = await inFrame(`document.querySelector('img')?.naturalWidth`);
+  await settled();
+  await shot('7-svg');
+  // Tabs: closing the one showing moves to a neighbour.
+  const tabs = () => js(`[...document.querySelectorAll('.pv-tab')].map(t => (t.classList.contains('active') ? '*' : '') + t.dataset.rel.split('/').pop())`);
+  r.tabs = await tabs();
+  await js(`document.querySelector('.pv-tab.active .pv-tab-x').click()`);
+  r.tabsAfterClose = await tabs();
 
   // 5. Attach a PDF (through the same IPC the composer uses) and open it from the message.
   const pdfWin = new BrowserWindow({ show: false });
@@ -193,6 +254,18 @@ async function drive(win) {
   assert.equal(r.levelShown, true);
   assert.equal(r.conversations, 2);
   assert.equal(r.isolation, 'blocked, blocked, own 200');
+  assert.equal(r.narrowOverflow, 0);
+  assert.equal(r.framesWhileSwitching, 1);
+  assert.equal(r.versionLabel, 'Version 2');
+  assert.equal(r.versionLabelOld, 'Version 1');
+  assert.equal(r.oldVersionNote, true);
+  assert.equal(r.backToLatest, 'Version 2');
+  assert.ok(r.scrollKept.before > 0 && Math.abs(r.scrollKept.before - r.scrollKept.after) < 3);
+  assert.equal(r.darkBackground, 'rgb(21, 23, 28)');
+  assert.equal(r.csvSorted[0].split('|').reverse().join('|'), r.csvSorted[1]);
+  assert.deepEqual(r.tabs.filter((t) => t.startsWith('*')), ['*figure.svg']);
+  assert.equal(r.tabsAfterClose.length, r.tabs.length - 1);
+  assert.equal(r.tabsAfterClose.filter((t) => t.startsWith('*')).length, 1);
   assert.match(r.exportedPdf, /^%PDF-/);
   assert.equal(r.reportV2, 'make it better');
   assert.equal(r.reportV1, 'make a report');

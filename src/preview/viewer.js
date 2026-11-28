@@ -31,6 +31,20 @@
     return esc(code);
   }
 
+  function info(text) {
+    const el = document.createElement('div');
+    el.className = 'info';
+    el.textContent = text;
+    document.body.append(el);
+  }
+
+  function mermaidColors() {
+    const font = { fontFamily: getComputedStyle(document.body).fontFamily, fontSize: '14px' };
+    return document.documentElement.classList.contains('dark')
+      ? { ...font, darkMode: true, background: '#15171c', primaryColor: '#232a38', primaryBorderColor: '#53658a', primaryTextColor: '#e2e5ea', secondaryColor: '#2b2833', tertiaryColor: '#1b1e24', lineColor: '#8a93a3' }
+      : { ...font, background: '#ffffff', primaryColor: '#eef3fc', primaryBorderColor: '#9ab4de', primaryTextColor: '#1f2328', secondaryColor: '#f6f1ea', tertiaryColor: '#f7f8fa', lineColor: '#7d8491' };
+  }
+
   let mermaidLoading = null;
   function renderMermaid(nodes) {
     if (!nodes.length) return;
@@ -41,7 +55,7 @@
         s.onload = resolve;
         s.onerror = () => reject(new Error('Could not load Mermaid.'));
         document.head.appendChild(s);
-      }).then(() => mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'default' }));
+      }).then(() => mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'base', themeVariables: mermaidColors() }));
     }
     mermaidLoading.then(() => mermaid.run({ nodes })).catch((err) => {
       for (const n of nodes) n.outerHTML = `<pre class="error">${esc(err.message || err)}</pre>`;
@@ -117,10 +131,39 @@
     const [head, ...body] = rows;
     const num = (s) => /^-?[\d,.]+%?$/.test(s.trim());
     root.className = 'table-wrap';
-    root.innerHTML = `<table class="grid"><thead><tr><th class="rn"></th>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${
-      body.slice(0, 5000).map((r, i) => `<tr><td class="rn">${i + 1}</td>${head.map((_, j) => `<td class="${num(r[j] || '') ? 'num' : ''}">${esc(r[j] ?? '')}</td>`).join('')}</tr>`).join('')
-    }</tbody></table>`;
+    const rowsShown = body.slice(0, 5000).map((cells, i) => ({ cells, n: i + 1 }));
+    // A column is numeric when every value in it is; its header lines up with the numbers.
+    const numeric = head.map((_, j) => rowsShown.some((r) => r.cells[j]?.trim()) && rowsShown.every((r) => !r.cells[j]?.trim() || num(r.cells[j])));
+    const cls = (j) => (numeric[j] ? ' class="num"' : '');
+    const fill = (list) => list.map((r) => `<tr><td class="rn">${r.n}</td>${head.map((_, j) => `<td${cls(j)}>${esc(r.cells[j] ?? '')}</td>`).join('')}</tr>`).join('');
+    root.innerHTML = `<table class="grid"><thead><tr><th class="rn"></th>${head.map((h, j) => `<th${cls(j)} data-j="${j}" tabindex="0" title="Sort by ${esc(h)}">${esc(h)}</th>`).join('')}</tr></thead><tbody>${fill(rowsShown)}</tbody></table>`;
+    // Click a header to sort: ascending, descending, then the file's own order.
+    const ths = [...root.querySelectorAll('th[data-j]')];
+    const value = (r, j) => { const s = (r.cells[j] ?? '').trim(); return numeric[j] && s ? parseFloat(s.replace(/[,%]/g, '')) : s; };
+    const sort = (th) => {
+      const j = Number(th.dataset.j);
+      const dir = { ascending: 'descending', descending: null }[th.getAttribute('aria-sort')];
+      const next = dir === undefined ? 'ascending' : dir;
+      for (const x of ths) x.removeAttribute('aria-sort');
+      let list = rowsShown;
+      if (next) {
+        th.setAttribute('aria-sort', next);
+        const sign = next === 'ascending' ? 1 : -1;
+        list = [...rowsShown].sort((a, b) => {
+          const x = value(a, j); const y = value(b, j);
+          if (x === '' || y === '') return (x === '') - (y === '');   // empty cells last
+          return sign * (numeric[j] ? x - y : x.localeCompare(y, undefined, { numeric: true }));
+        });
+      }
+      root.querySelector('tbody').innerHTML = fill(list);
+    };
+    for (const th of ths) {
+      th.onclick = () => sort(th);
+      th.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sort(th); } };
+    }
+    const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
     if (body.length > 5000) banner('Showing the first 5,000 rows.');
+    else info(`${count(body.length, 'row')} · ${count(head.length, 'column')}`);
   }
 
   // ---------- dispatch ----------
@@ -131,6 +174,7 @@
       root.className = 'image-wrap';
       root.innerHTML = `<img src="${esc(src.url)}" alt="${esc(src.name)}">`;
       root.querySelector('img').onclick = (e) => e.currentTarget.classList.toggle('actual');
+      root.querySelector('img').onload = (e) => info(`${e.target.naturalWidth} × ${e.target.naturalHeight}`);
       break;
     case 'mermaid':
       root.className = 'diagram';
@@ -139,8 +183,9 @@
       break;
     default: {
       root.className = 'code-file';
-      const lines = src.text.split('\n').length;
-      root.innerHTML = `<pre><code class="hljs" style="--gutter:${String(lines).length}ch">${highlight(src.text, LANG[ext])}</code></pre>`;
+      const lines = src.text.replace(/\n$/, '').split('\n').length;
+      // Line numbers live in an attribute, so copying the code leaves them out.
+      root.innerHTML = `<pre class="ln" aria-hidden="true" data-n="${Array.from({ length: lines }, (_, i) => i + 1).join('&#10;')}"></pre><pre><code class="hljs">${highlight(src.text, LANG[ext])}</code></pre>`;
     }
   }
   if (src.truncated) banner('This file is large; only the first 5 MB are shown.');

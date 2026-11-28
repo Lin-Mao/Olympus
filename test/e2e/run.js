@@ -111,10 +111,12 @@ async function drive(win) {
   const sideFiles = async () => {
     if (!(await js(`!!document.querySelector('#side.open')`))) await js(`document.querySelector('#c-side').click()`);
     await js(`document.querySelector('#side [data-tab=files]').click()`);
-    await waitFor(`document.querySelector('#side-files .file, #side-files .muted.small')`);
+    await waitFor(`document.querySelector('#side-files .file, #side-files .pv-empty')`);
     await sleep(300);
     return js(`[...document.querySelectorAll('#side-files .file .name')].map(e => e.textContent)`);
   };
+  await sideFiles();   // nothing made yet
+  await shot('c2-pane-empty');
   const startSession = async (agent, level, text) => {
     await js(`document.querySelector('#new-session').click()`);
     await sleep(200);
@@ -168,6 +170,8 @@ async function drive(win) {
   report.codexStatus = await js(`document.querySelector('#chat-timeline .ev.req .req-status').textContent`);
   report.codexFiles = await sideFiles();
   report.progress = await js(`[...document.querySelectorAll('#side-files h3')].map(h => h.textContent.trim().replace(/\\s+/g, ' ')).join(' | ')`);
+
+  await shot('h2-pane-progress');
 
   // --- Usage bar and popover.
   await js(`window.agora.usage.refresh()`);

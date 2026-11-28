@@ -2,7 +2,7 @@ import { createLibrary } from './library.js';
 import { createLive } from './live.js';
 import { agentIcon, decorateIcons } from './icons.js';
 import { esc, renderMarkdown } from './md.js';
-import { createSide, previewBlocks, kindOf, kindIcon, kindLabel } from './preview.js';
+import { createSide, previewBlocks, kindOf, kindIcon, kindLabel, uiIcon } from './preview.js';
 
 const api = window.agora;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -442,7 +442,7 @@ function renderConvMain() {
       ${busy ? '<button class="btn small danger" id="c-stop">Stop</button>' : ''}
       <button class="btn small ghost" id="c-term" ${t.sessionId && !busy ? '' : 'disabled'} title="Continue this conversation in a terminal">Terminal</button>
       <button class="btn small ghost" id="c-del" ${busy && t.status !== 'queued' ? 'disabled' : ''}>Delete</button>
-      <button class="icon-btn side-btn ${side.isOpen() ? 'on' : ''}" id="c-side" title="Preview and files">◨</button>
+      <button class="icon-btn side-btn ${side.isOpen() ? 'on' : ''}" id="c-side" title="Preview and files" aria-label="Preview and files">${uiIcon('panel')}</button>
     </div>
     <div class="chat-facts">
       ${agentBadge(t.agent, t.model ? ' · ' + esc(t.model) : '')}

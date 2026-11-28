@@ -1,5 +1,6 @@
-// Runs inside preview frames. Tells Agora about text selections ("Ask about this") and asks it to
-// open links to other files in the same folder in the preview pane instead of inside the frame.
+// Runs inside preview frames. Tells Agora about text selections ("Ask about this") and the scroll
+// position, and asks it to open links to other files in the same folder in the preview pane
+// instead of inside the frame.
 (function () {
   if (window.parent === window) return;
   const post = (m) => window.parent.postMessage(m, '*');
@@ -13,6 +14,22 @@
     shown = true;
     post({ agora: 'selection', text: text.slice(0, 4000), rect: { x: r.left, y: r.top, w: r.width, h: r.height } });
   }
+
+  // Keep the reading position when the pane reloads this file.
+  const scroller = () => document.querySelector('.table-wrap') || document.scrollingElement || document.documentElement;
+  let moved = false;
+  let timer = null;
+  document.addEventListener('scroll', () => {
+    if (timer) return;
+    timer = setTimeout(() => { timer = null; const s = scroller(); post({ agora: 'scroll', x: s.scrollLeft, y: s.scrollTop }); }, 120);
+  }, true);
+  for (const type of ['wheel', 'mousedown', 'keydown']) window.addEventListener(type, () => { moved = true; }, { capture: true, passive: true });
+  window.addEventListener('message', (e) => {
+    if (e.source !== window.parent || !e.data || e.data.agora !== 'restore') return;
+    const go = () => { if (!moved) scroller().scrollTo({ left: e.data.x, top: e.data.y, behavior: 'instant' }); };
+    go();
+    for (const ms of [150, 600]) setTimeout(go, ms);   // math and diagrams may still be growing the page
+  });
 
   document.addEventListener('mouseup', () => setTimeout(report, 0));
   document.addEventListener('keyup', (e) => { if (e.shiftKey || e.key === 'Shift') report(); });

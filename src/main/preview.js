@@ -23,6 +23,7 @@ const LIBS = {
   'mermaid.js': path.join(NM, 'mermaid/dist/mermaid.min.js'),
   'hljs.js': path.join(NM, '@highlightjs/cdn-assets/highlight.min.js'),
   'hljs.css': path.join(NM, '@highlightjs/cdn-assets/styles/github.min.css'),
+  'hljs-dark.css': path.join(NM, '@highlightjs/cdn-assets/styles/github-dark.min.css'),
   'viewer.js': path.join(ROOT, 'src/preview/viewer.js'),
   'viewer.css': path.join(ROOT, 'src/preview/viewer.css'),
   'bridge.js': path.join(ROOT, 'src/preview/bridge.js'),
@@ -72,6 +73,25 @@ function withBridge(html) {
   return /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, `${tag}</body>`) : html + tag;
 }
 
+// Viewer pages follow the app's theme inside the pane. On their own (PDF export) they stay light.
+const THEME = `(() => {
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  let on = null;
+  const apply = () => {
+    const now = window.parent !== window && dark.matches;
+    if (now === on) return;
+    if (on !== null && document.querySelector('.mermaid')) { on = now; location.reload(); return; }   // diagrams are drawn in their colors
+    on = now;
+    document.documentElement.classList.toggle('dark', on);
+    const hl = document.getElementById('hl-dark');
+    if (hl) hl.media = on ? 'all' : 'not all';
+  };
+  apply();
+  dark.addEventListener('change', apply);
+  // Chromium can hold that event back in a frame that is not drawing, so the pane says it too.
+  window.addEventListener('message', (e) => { if (e.source === window.parent && e.data && e.data.agora === 'theme') apply(); });
+})();`;
+
 function viewerPage(id, rel, kind, file, v) {
   const name = rel.split('/').pop();
   const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/') + 1) : '';
@@ -93,11 +113,12 @@ function viewerPage(id, rel, kind, file, v) {
     code: ['hljs.js'],
     text: [],
   }[kind] || [];
-  const css = kind === 'markdown' ? `<link rel="stylesheet" href="${LIB}/katex/katex.min.css"><link rel="stylesheet" href="${LIB}/hljs.css">`
-    : kind === 'code' ? `<link rel="stylesheet" href="${LIB}/hljs.css">` : '';
+  const css = (kind === 'markdown' ? `<link rel="stylesheet" href="${LIB}/katex/katex.min.css">` : '')
+    + (['markdown', 'code'].includes(kind) ? `<link rel="stylesheet" href="${LIB}/hljs.css"><link rel="stylesheet" href="${LIB}/hljs-dark.css" id="hl-dark" media="not all">` : '');
   const katex = kind === 'markdown' ? `<script src="${LIB}/katex/katex.min.js"></script>` : '';
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(name)}</title><base href="${esc(base)}">
-<link rel="stylesheet" href="${LIB}/viewer.css">${css}</head>
+${css}<link rel="stylesheet" href="${LIB}/viewer.css">
+<script>${THEME}</script></head>
 <body class="kind-${kind}"><main id="root"></main>
 <script type="application/json" id="agora-src">${json}</script>
 ${libs.map((l) => `<script src="${LIB}/${l}"></script>`).join('')}${katex}
