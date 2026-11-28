@@ -24,7 +24,7 @@ const artifacts = (tm, id) => tm.events(id).filter((e) => e.kind === 'artifact')
 
 test('files the agent writes become versioned artifacts', async () => {
   const tm = manager();
-  const t = tm.create({ mode: 'task', prompt: 'make a report' });
+  const t = tm.create({ prompt: 'make a report' });
   await until(() => tm.get(t.id).status === 'done');
   assert.deepStrictEqual(artifacts(tm, t.id).map((a) => [a.rel, a.fileKind, a.version]), [['report.html', 'html', 1]]);
 
@@ -42,7 +42,7 @@ test('files the agent writes become versioned artifacts', async () => {
 
 test('documents made without a tool call are picked up when the turn ends', async () => {
   const tm = manager();
-  const t = tm.create({ mode: 'task', prompt: 'script a chart' });
+  const t = tm.create({ prompt: 'script a chart' });
   await until(() => tm.get(t.id).status === 'done');
   assert.deepStrictEqual(artifacts(tm, t.id).map((a) => a.rel), ['chart.svg']);
 });
@@ -51,7 +51,7 @@ test('attachments are copied into the folder and named in the message', async ()
   const tm = manager();
   const src = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'agora-src-')), 'paper.pdf');
   fs.writeFileSync(src, '%PDF-1.4 fake');
-  const t = tm.create({ mode: 'chat', prompt: 'summarize this', attachments: [{ name: 'paper.pdf', path: src }, { name: 'shot.png', data: Buffer.from('png').toString('base64') }] });
+  const t = tm.create({ autonomy: 'read', prompt: 'summarize this', attachments: [{ name: 'paper.pdf', path: src }, { name: 'shot.png', data: Buffer.from('png').toString('base64') }] });
   await until(() => tm.get(t.id).status === 'done');
   const user = tm.events(t.id).find((e) => e.kind === 'user');
   assert.deepStrictEqual(user.files, ['attachments/paper.pdf', 'attachments/shot.png']);
@@ -63,23 +63,23 @@ test('attachments are copied into the folder and named in the message', async ()
   assert.strictEqual(withAttachmentNote('hi', []), 'hi');
 });
 
-test('a plain chat leaves no folder behind, and switching to Cowork restarts the agent with file tools', async () => {
+test('read-only to Ask me resumes the same session with file tools and restores an empty folder', async () => {
   const tm = manager();
-  const t = tm.create({ mode: 'chat', prompt: 'hello' });
+  const t = tm.create({ autonomy: 'read', prompt: 'hello' });
   await until(() => tm.get(t.id).status === 'done');
   const cwd = tm.get(t.id).cwd;
   assert.ok(tm.get(t.id).ownFolder);
-  assert.deepStrictEqual(claudeOptions(tm.get(t.id)).disallowedTools.includes('Write'), true);
+  assert.ok(!claudeOptions(t).tools.includes('Write'));
 
-  tm.setMode(t.id, 'task');
-  assert.strictEqual(tm.get(t.id).mode, 'task');
+  await tm.setAutonomy(t.id, 'ask');
+  assert.strictEqual(t.autonomy, 'ask');
   assert.ok(!fs.existsSync(cwd), 'empty folder removed when the chat session closed');
-  assert.deepStrictEqual(claudeOptions(tm.get(t.id)).disallowedTools, []);
+  assert.strictEqual(claudeOptions(t).tools, undefined);
 
   tm.send(t.id, 'make the report');
   await until(() => tm.get(t.id).status === 'done' && artifacts(tm, t.id).length === 1);
   const sessions = fake.created.filter((s) => s.task.id === t.id);
-  assert.strictEqual(sessions.length, 2, 'a new session for the new mode');
+  assert.strictEqual(sessions.length, 2, 'restart with the new tool list');
   assert.strictEqual(sessions[1].resumed, true, 'and it resumes the same conversation');
   assert.ok(fs.existsSync(path.join(cwd, 'report.html')));
 

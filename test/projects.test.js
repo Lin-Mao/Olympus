@@ -31,15 +31,18 @@ async function done(task) {
 test('legacy chat and agent records load in Recents and keep their session ids', async (t) => {
   const { tm, dir, load } = setup(t);
   for (const mode of ['chat', 'task']) {
-    const old = tm.create({ mode, prompt: 'original' });
+    const old = tm.create({ autonomy: 'full', prompt: 'original' });
     await done(old);
     const file = path.join(dir, 'tasks', old.id, 'task.json');
     const record = JSON.parse(fs.readFileSync(file));
+    record.mode = mode;
     delete record.projectId;
     delete record.pinned;
     fs.writeFileSync(file, JSON.stringify(record));
     const restored = load().get(old.id);
     assert.equal(restored.projectId, null);
+    assert.equal(restored.autonomy, mode === 'chat' ? 'read' : 'full');
+    assert.ok(!('mode' in restored));
     assert.equal(restored.pinned, false);
     assert.equal(restored.sessionId, old.sessionId);
     assert.equal(restored.live, false);
@@ -72,14 +75,14 @@ test('project settings, membership, title and pins persist. Removing a project l
   assert.equal(fs.readFileSync(file, 'utf8'), 'Keep this.');
 });
 
-test('project knowledge reaches both modes without granting folder access. Edits and moves refresh on resume', async (t) => {
+test('project knowledge works with or without the default folder. Edits and moves refresh on resume', async (t) => {
   const { tm, dir, cwd } = setup(t);
   const file = path.join(cwd, 'reference.md');
   fs.writeFileSync(file, 'Uploaded text');
   const a = tm.projects.save({ name: 'Research', cwd, instructions: 'Use metric units', notes: 'Project notes', sources: await readSources([file]) });
   fs.unlinkSync(file);
   const b = tm.projects.save({ name: 'Other', cwd: dir, instructions: 'Other guidelines' });
-  const chat = tm.create({ mode: 'chat', agent: 'codex', prompt: 'hello', projectId: a.id });
+  const chat = tm.create({ autonomy: 'read', customCwd: true, agent: 'codex', prompt: 'hello', projectId: a.id });
   const task = tm.create({ prompt: 'hello', projectId: a.id });
   await Promise.all([done(chat), done(task)]);
   assert.notEqual(chat.cwd, cwd);
@@ -189,7 +192,7 @@ test('stopping during startup never sends the cancelled turn and frees the proje
 test('continuing a project chat in a terminal restores its empty chat folder and preserves its session', async (t) => {
   const { tm, cwd } = setup(t);
   const project = tm.projects.save({ name: 'Work', cwd });
-  const chat = tm.create({ projectId: project.id, mode: 'chat', prompt: 'hello' });
+  const chat = tm.create({ projectId: project.id, autonomy: 'read', customCwd: true, prompt: 'hello' });
   await done(chat);
   const sid = chat.sessionId;
   tm.closeSession(chat.id);

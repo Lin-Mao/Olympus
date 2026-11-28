@@ -19,7 +19,7 @@ const { ClaudeSession } = require('../../src/main/sessions/claude-session');
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1',
     HTTPS_PROXY: '', HTTP_PROXY: '', https_proxy: '', http_proxy: '', NO_PROXY: '127.0.0.1,localhost',
   };
-  const task = { agent: 'claude', projectContext: 'Agora test context A', mode: 'task', cwd, autonomy: 'ask', addDirs: [], model: 'claude-sonnet-4-5' };
+  const task = { agent: 'claude', projectContext: 'Agora test context A', cwd, autonomy: 'ask', addDirs: [], model: 'claude-sonnet-4-5' };
   const s = new ClaudeSession(task, { env });
   const events = []; const requests = []; const turns = []; let sid = null;
   s.on('event', (e) => events.push(e));

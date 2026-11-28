@@ -66,7 +66,7 @@ async function drive(win) {
   await sleep(800);
   await shot('1-new');
 
-  // 1. Chat mode: a reply with an HTML block opens as a live preview, scripts run.
+  // 1. A reply with an HTML block opens as a live preview, scripts run.
   await say('draw a chart');
   await waitFor(`document.querySelector('#side.open iframe')`);
   r.inlineUrl = (await js(`document.querySelector('#pv-iframe').src`)).replace(/[0-9a-f-]{36}/, '<id>');
@@ -75,9 +75,7 @@ async function drive(win) {
   await shot('2-chat-inline-preview');
   const chatId = await js(`document.querySelector('#session-list .session-row.selected').dataset.session`);
 
-  // 2. Switch the same conversation to Cowork; the agent writes report.html, which opens and versions.
-  await js(`document.querySelector('#composer [data-mode] button[data-value=task]').click()`);
-  await waitFor(`document.querySelector('#composer [data-mode] button[data-value=task].active')`);
+  // 2. Ask for a file in the same conversation without changing any controls.
   r.levelShown = await js(`!document.querySelector('#composer [data-level]').hidden`);
   await say('make a report');
   await waitFor(`[...document.querySelectorAll('#chat-timeline .ev > .artifact-card .art-name')].some(e => e.textContent === 'report.html')`);
@@ -92,7 +90,7 @@ async function drive(win) {
   await js(`document.querySelector('.pv-ver [data-ver="-1"]').click()`);
   r.reportV1 = await inFrame(`document.querySelector('h1')?.textContent.includes('make a report') && document.querySelector('h1').textContent`);
   r.versionLabelOld = await js(`document.querySelector('.pv-ver span').textContent`);
-  await shot('3-cowork-versions');
+  await shot('3-file-versions');
   await js(`document.querySelector('.pv-ver [data-ver="1"]').click()`);
 
   // 3. Documents: Markdown with math, Mermaid, a table and a relative image; CSV; SVG.
@@ -154,9 +152,8 @@ async function drive(win) {
   r.exportedPdf = fs.existsSync(exported) ? fs.readFileSync(exported).slice(0, 5).toString() + ` ${fs.statSync(exported).size} bytes` : 'missing';
 
   // 7. Isolation: a page cannot read another conversation's files or reach the network.
-  await js(`document.querySelector('#new-chat-btn').click()`);
+  await js(`document.querySelector('#new-session').click()`);
   await sleep(200);
-  await js(`document.querySelector('#composer [data-mode] button[data-value=task]').click()`);
   await say('make another report');
   await waitFor(`document.querySelector('#chat-timeline .ev > .artifact-card')`);
   await idle();
@@ -179,6 +176,14 @@ async function drive(win) {
 
   r.conversations = await js(`document.querySelectorAll('#session-list .session-row').length`);
   r.errors = errors;
+  const assert = require('node:assert/strict');
+  assert.equal(r.levelShown, true);
+  assert.equal(r.conversations, 2);
+  assert.equal(r.isolation, 'blocked, blocked, own 200');
+  assert.match(r.exportedPdf, /^%PDF-/);
+  assert.equal(r.reportV2, 'make it better');
+  assert.equal(r.reportV1, 'make a report');
+  assert.ok(r.markdown.highlighted && r.markdown.katex && r.markdown.mermaid);
   fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(r, null, 2));
   console.log(JSON.stringify(r, null, 2));
   app.exit(0);
