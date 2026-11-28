@@ -197,7 +197,7 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
             <span class="ficon">${f.kind ? kindIcon(f.kind) : '·'}</span>
             <span class="name">${esc(f.rel)}</span>${f.newer ? '<span class="new" title="Made or changed in this conversation"></span>' : ''}<span class="size">${bytesText(f.size)}</span>
             <button class="reveal" title="Show in Finder">↗</button>
-          </div>`).join('') : '<div class="muted small">No files yet. Attach files, or switch to Cowork and ask for a deliverable.</div>'}
+          </div>`).join('') : '<div class="muted small">Attach a file or ask for a document to see it here.</div>'}
       </section>`;
     const folder = $('[data-folder]', box);
     if (folder) folder.onclick = () => api.openPath(t.cwd);
