@@ -73,8 +73,7 @@ class Timeline {
 
 // Follows one session: whether a turn is running and which tool calls are open.
 class Activity {
-  // info: model, effort and context use as the session's log last reported them.
-  constructor() { this.timeline = new Timeline(); this.open = new Map(); this.inTurn = null; this.t = 0; this.info = {}; }
+  constructor() { this.timeline = new Timeline(); this.open = new Map(); this.inTurn = null; this.t = 0; }
 
   turn(t) { this.open.clear(); this.inTurn = true; this.settle(t); }
   end(t, label = '') { this.open.clear(); this.inTurn = false; this.t = t; this.timeline.push('idle', t, label); }
@@ -112,13 +111,6 @@ function claudeRecord(a, o) {
     else if (!o.isMeta) a.turn(t);
     return;
   }
-  const m = o.message || {};
-  if (m.model && m.model !== '<synthetic>') a.info.model = m.model;
-  if (m.usage) {
-    const u = m.usage;
-    // What the model read for this reply is the conversation's current size.
-    a.info.used = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0);
-  }
   const calls = blocks.filter((b) => b.type === 'tool_use');
   for (const b of calls) {
     const needs = b.name === 'AskUserQuestion' || b.name === 'ExitPlanMode';
@@ -155,17 +147,6 @@ function codexRecord(a, o) {
   const p = o.payload || {};
   const t = Date.parse(o.timestamp);
   if (!t) return;
-  if (o.type === 'turn_context') {
-    if (p.model) a.info.model = p.model;
-    a.info.effort = p.effort || p.reasoning_effort || '';
-    return;
-  }
-  if (o.type === 'event_msg' && p.type === 'token_count' && p.info) {
-    const last = p.info.last_token_usage || {};
-    a.info.used = last.total_tokens || (last.input_tokens || 0) + (last.output_tokens || 0);
-    if (p.info.model_context_window) a.info.max = p.info.model_context_window;
-    return;
-  }
   if (o.type === 'event_msg') {
     if (p.type === 'task_started') a.turn(t);
     else if (p.type === 'task_complete') a.end(t);
@@ -465,9 +446,7 @@ class LiveMonitor extends EventEmitter {
       if (t.sessionId) ownSessions.add(t.sessionId);
       rows.push(this.row({
         key: `agora:${t.id}`, source: 'agora', agent: t.agent, openId: t.id, title: t.title, cwd: t.cwd, projectId: t.projectId || null,
-        model: t.model || '', effort: t.effort || '', fast: !!t.fast,
         card: t.card || null, turns: t.turns || 0,
-        context: t.context?.max ? { used: t.context.used, max: t.context.max } : null,
       }, a, now));
     }
     await this.discover(env, now);
@@ -486,13 +465,9 @@ class LiveMonitor extends EventEmitter {
       used.add(key);
       if (file) used.add(file);
       after?.(a);
-      const info = a.info || {};
       rows.push(this.row({
         key, agent, pid, source: owner.term ? 'terminal' : 'external', openId: owner.term || null, file,
         title: title || meta?.title || 'New session', cwd: cwd || meta?.cwd || '',
-        model: info.model || '', effort: info.effort || '', fast: false,
-        // Claude's log has the size but not the window; Codex's has both.
-        context: info.used ? { used: info.used, max: info.max || 0 } : null,
       }, a, now));
     };
     for (const s of this.claudeSessions(env)) {

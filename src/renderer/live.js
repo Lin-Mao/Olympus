@@ -15,7 +15,7 @@ const store = {
   get: (k, d) => { try { return JSON.parse(localStorage.getItem(`agora.live.${k}`)) ?? d; } catch { return d; } },
   set: (k, v) => localStorage.setItem(`agora.live.${k}`, JSON.stringify(v)),
 };
-const tokens = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n || 0));
+
 
 function lasted(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -25,7 +25,7 @@ function lasted(ms) {
   return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
 }
 
-export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, modelLabel, effortLabel, projectOf }) {
+export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, projectOf }) {
   let rows = null;
   let at = 0;
   const nodes = new Map();     // key -> row element
@@ -65,7 +65,7 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, m
     b.className = 'live-row';
     b.innerHTML = `
       <span class="live-state"><i></i><span class="n"></span><span class="t"></span></span>
-      <span class="live-what"><span class="name"><span class="badge"></span><span class="title"></span><span class="new" hidden>Finished</span><span class="spacer"></span><span class="model-label"></span><span class="ctx"></span><span class="hide" role="button" tabindex="-1" title="Hide until it gets busy again">×</span></span><span class="goal"></span><span class="doing"></span><span class="where"></span></span>
+      <span class="live-what"><span class="name"><span class="agent-mark"></span><span class="title"></span><span class="new" hidden>Finished</span><span class="spacer"></span><span class="hide" role="button" tabindex="-1" title="Hide until it gets busy again">×</span></span><span class="goal"></span><span class="doing"></span><span class="where"></span></span>
       <span class="live-strip" role="img">${'<i class="live-cell"></i>'.repeat(60)}</span>`;
     b.onclick = (e) => {
       if (e.target.classList.contains('hide')) {
@@ -103,34 +103,24 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, m
     b.dataset.state = r.state;
     const s = b.querySelector('.live-state');
     s.firstElementChild.className = `live-cell ${r.state}`;
+    // Only the color block and how long show; the legend names the colors. The name stays for
+    // screen readers and in the tooltip.
     text(s.querySelector('.n'), STATES[r.state].name);
     text(s.querySelector('.t'), lasted(now - r.since));
-    const badge = b.querySelector('.badge');
+    const tipText = `${STATES[r.state].name} · ${lasted(now - r.since)}`;
+    if (s.title !== tipText) s.title = tipText;
+    const badge = b.querySelector('.agent-mark');
+    // Just the provider's mark; the name is in the tooltip and for screen readers.
     if (!badge.firstChild) {
-      badge.className = `badge ${r.agent}`;
-      badge.innerHTML = agentIcon(r.agent) + agentLabel(r.agent);
+      badge.className = `agent-mark ${r.agent}`;
+      badge.innerHTML = agentIcon(r.agent);
+      badge.title = agentLabel(r.agent);
+      badge.setAttribute('role', 'img');
+      badge.setAttribute('aria-label', agentLabel(r.agent));
     }
     text(b.querySelector('.title'), r.title);
     b.querySelector('.title').title = r.title;
     b.querySelector('.new').hidden = !unseen.has(r.key);
-    // Model and effort ("Opus 5.5 · High ⚡"), and how full the context window is.
-    const model = [modelLabel(r.agent, r.model, r.source), r.effort ? effortLabel(r.effort) : ''].filter(Boolean).join(' · ') + (r.fast ? ' ⚡' : '');
-    text(b.querySelector('.model-label'), model);
-    const ctx = b.querySelector('.ctx');
-    const c = r.context;
-    const pct = c?.max ? Math.min(100, (c.used / c.max) * 100) : null;
-    const ctxKey = c ? `${c.used}/${c.max}` : '';
-    if (ctx.dataset.k !== ctxKey) {
-      ctx.dataset.k = ctxKey;
-      if (!c) { ctx.innerHTML = ''; ctx.title = ''; ctx.className = 'ctx'; }
-      else if (pct === null) { ctx.innerHTML = `<span>${tokens(c.used)}</span>`; ctx.title = `Context: ${tokens(c.used)} tokens`; ctx.className = 'ctx'; }
-      else {
-        const len = 2 * Math.PI * 6;
-        ctx.className = `ctx ${pct >= 85 ? 'high' : pct >= 60 ? 'mid' : ''}`;
-        ctx.innerHTML = `<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" class="bg"/><circle cx="8" cy="8" r="6" class="fg" stroke-dasharray="${(pct / 100) * len} ${len}" transform="rotate(-90 8 8)"/></svg><span>${Math.round(pct)}%</span>`;
-        ctx.title = `Context: ${tokens(c.used)} of ${tokens(c.max)} (${Math.round(pct)}%)${pct >= 85 ? ' · nearly full: start a new session soon' : ''}`;
-      }
-    }
     const doing = b.querySelector('.doing');
     const note = r.state === 'idle' ? cardLine(r.card) : '';
     text(doing, r.label || note || (r.state === 'idle' ? 'Waiting for your next message' : 'Thinking or writing'));

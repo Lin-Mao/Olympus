@@ -2,7 +2,7 @@ import { createLibrary } from './library.js';
 import { createLive } from './live.js';
 import { cardHtml } from './session-card.js';
 import { agentIcon, decorateIcons } from './icons.js';
-import { createModelPicker, effortLabel } from './model-picker.js';
+import { createModelPicker } from './model-picker.js';
 import { esc, renderMarkdown } from './md.js';
 import { createSide, previewBlocks, kindOf, kindIcon, kindLabel } from './preview.js';
 
@@ -121,23 +121,9 @@ function setView(v) {
   live.render();
 }
 
-// "claude-opus-5-5" -> "Opus 5.5", using the model catalogs when they know the id.
-function liveModelLabel(agent, model, source) {
-  const list = picker.models(agent);
-  if (!model) return source === 'agora' ? (list.find((m) => !m.id)?.short || '') : '';
-  // Prefer the named model ("Opus 5.5") over the "Default" entry that resolves to the same id.
-  const m = list.find((x) => x.id && (x.id === model || x.resolved === model)) || list.find((x) => x.resolved === model);
-  if (m && (m.short || m.name) !== 'Default') return m.short || m.name;
-  if (agent === 'codex') return model.replace(/^gpt-/i, 'GPT-');
-  const bare = model.replace(/^claude-/, '').replace(/-\d{8}$/, '').replace(/\[1m\]$/, '');
-  const [name, ...ver] = bare.split('-');
-  return name ? `${name[0].toUpperCase()}${name.slice(1)}${ver.length ? ' ' + ver.join('.') : ''}` : model;
-}
 const live = createLive({
   el: $('#live-main'), badgeButton: $('.rail-btn[data-view="live"]'), tilde, agentLabel,
   isOpen: () => state.view === 'live',
-  effortLabel,
-  modelLabel: (agent, model, source) => liveModelLabel(agent, model, source),
   // A session belongs to a project when it is one of Agora's in that project, or runs in the project's folder.
   projectOf: (r) => {
     if (r.projectId) return library.project(r.projectId) || null;

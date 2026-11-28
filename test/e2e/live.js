@@ -36,11 +36,8 @@ module.exports = async function testLive({ js, waitFor, shot, projCwd }) {
   assert.equal(await js(`${row('Outside')}.dataset.state`), 'tool');
   assert.equal(await js(`${row('Outside')}.querySelector('.doing').textContent`), 'Bash: bench --final');
   assert.ok(await js(`${row('Outside')}.querySelectorAll('.live-cell.tool').length > 10`));
-  // Model and context from the session's own log.
-  assert.equal(await js(`${row('Outside')}.querySelector('.model-label').textContent`), 'Opus 5.5');
   // The state column holds only the state icon, its name and how long (nothing leaks into the icon).
   assert.equal(await js(`[...document.querySelectorAll('#view-live .live-state .live-cell')].map((e) => e.textContent).join('')`), '');
-  assert.equal(await js(`${row('Outside')}.querySelector('.ctx').textContent`), '120k');
   // Long-idle sessions fold away until opened.
   await waitFor(`${row('Forgotten session')}`);
   assert.match(await js(`${row('Forgotten session')}.closest('section').querySelector('h2').textContent`), /Idle for over 30 minutes 1/);
