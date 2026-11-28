@@ -59,6 +59,10 @@ contextBridge.exposeInMainWorld('agora', {
     refresh: () => call('usage:refresh'),
     onUpdate: (fn) => on('usage:update', fn),
   },
+  live: {
+    watch: (on) => call('live:watch', on),
+    onUpdate: (fn) => on('live:update', fn),
+  },
   onOpen: (fn) => on('app:open', fn),
   // Path of a file dropped or picked in the window (empty for pasted images).
   pathForFile: (file) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },

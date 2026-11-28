@@ -8,13 +8,14 @@ const { TerminalManager } = require('./terminals');
 const history = require('./history');
 const { getEnv, resolveAgents } = require('./env');
 const { UsageService } = require('./usage');
+const { LiveMonitor } = require('./live');
 const preview = require('./preview');
 
 app.setName('Agora');
 preview.registerScheme();
 
 let win = null;
-let settings; let tasks; let terms; let usage;
+let settings; let tasks; let terms; let usage; let live;
 
 function send(channel, ...args) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
@@ -75,6 +76,11 @@ app.whenReady().then(async () => {
   usage.on('update', (u) => send('usage:update', u));
   terms.on('data', (id, data) => send('term:data', id, data));
   terms.on('exit', (id, code) => send('term:exit', id, code));
+
+  live = new LiveMonitor({ tasks, terms, getEnv });
+  live.isPaused = () => !win || win.isDestroyed() || !win.isVisible();
+  live.on('update', (rows) => send('live:update', rows));
+  handle('live:watch', (on) => live.watch(on));
 
   // App
   handle('app:info', async () => {
@@ -159,6 +165,7 @@ app.whenReady().then(async () => {
 
   createWindow();
   usage.start();
+  live.start();
   win.on('focus', () => {
     const u = usage.get();
     const stale = (p) => !u[p].updatedAt || Date.now() - u[p].updatedAt > 5 * 60 * 1000;
@@ -191,6 +198,7 @@ function notify(t, kind) {
 }
 
 app.on('before-quit', () => {
+  if (live) live.stop();
   if (usage) usage.stop();
   if (tasks) tasks.stopAll();
   if (terms) terms.closeAll();

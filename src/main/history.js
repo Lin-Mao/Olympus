@@ -111,11 +111,12 @@ function claudeTranscript(file) {
 
 function codexMeta(file) {
   const lines = parseLines(readHead(file));
-  let cwd = null; let sessionId = null; let first = null; let startedAt = null; let title = null; let count = 0; let model = null;
+  let cwd = null; let sessionId = null; let first = null; let startedAt = null; let title = null; let count = 0; let model = null; let subagent = false;
   for (const ev of lines) {
     const p = ev.payload || {};
     if (ev.type === 'session_meta') {
       sessionId = p.id || sessionId; cwd = p.cwd || cwd; startedAt = Date.parse(p.timestamp || ev.timestamp) || startedAt;
+      if (p.source?.subagent) subagent = true;
       if (p.thread_name || p.name) title = p.thread_name || p.name;
     }
     if (ev.type === 'turn_context' && p.model && !model) model = p.model;
@@ -133,7 +134,7 @@ function codexMeta(file) {
     const m = path.basename(file).match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
     sessionId = m ? m[1] : path.basename(file, '.jsonl');
   }
-  return { agent: 'codex', sessionId, cwd, title: oneLine(title || first || '(no messages)'), firstMessage: oneLine(first, 400), model, startedAt, messagesInHead: count };
+  return { agent: 'codex', sessionId, cwd, title: oneLine(title || first || '(no messages)'), firstMessage: oneLine(first, 400), model, subagent, startedAt, messagesInHead: count };
 }
 
 function codexTranscript(file) {
@@ -200,6 +201,17 @@ function listSessions(env, agents = ['claude', 'codex']) {
   return { sessions: out.sort((a, b) => b.updatedAt - a.updatedAt), sources: src };
 }
 
+// Title, folder and so on of one session. Read once the session has a first message, then kept.
+const metaCache = new Map();
+function sessionMeta(file, agent) {
+  if (!metaCache.has(file)) {
+    const meta = agent === 'codex' ? codexMeta(file) : claudeMeta(file);
+    if (!meta.firstMessage) return meta;
+    metaCache.set(file, meta);
+  }
+  return metaCache.get(file);
+}
+
 function transcript(file, agent) {
   const items = agent === 'codex' ? codexTranscript(file) : claudeTranscript(file);
   return items.length > 600 ? [{ role: 'note', text: `Showing the last 600 of ${items.length} entries.` }, ...items.slice(-600)] : items;
@@ -222,4 +234,4 @@ async function searchContent(files, query) {
   return hits;
 }
 
-module.exports = { listSessions, transcript, searchContent, sources };
+module.exports = { listSessions, sessionMeta, transcript, searchContent, sources };

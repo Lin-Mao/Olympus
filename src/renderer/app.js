@@ -1,4 +1,5 @@
 import { createLibrary } from './library.js';
+import { createLive } from './live.js';
 import { esc, renderMarkdown } from './md.js';
 import { createSide, previewBlocks, kindOf, kindIcon, kindLabel } from './preview.js';
 
@@ -110,6 +111,7 @@ function refreshNav() {
 }
 
 function setView(v) {
+  if ((v === 'live') !== (state.view === 'live')) attempt(() => api.live.watch(v === 'live'));
   state.view = v;
   refreshNav();
   library.render();
@@ -117,7 +119,23 @@ function setView(v) {
   if (v === 'terminals') fitActiveTerm();
   if (v === 'history' && !state.hist.sessions.length) loadHistory();
   if (v === 'settings') renderSettings();
+  live.render();
 }
+
+const live = createLive({
+  el: $('#live-main'), badgeButton: $('.rail-btn[data-view="live"]'), tilde, agentLabel,
+  isOpen: () => state.view === 'live',
+  // Agora's own sessions open in place; others can only be read, so show their transcript.
+  open: async (r) => {
+    if (r.openId) { openSession(r.openId); return; }
+    if (!r.file) { toast('This session has no messages yet.'); return; }
+    await loadHistory();
+    if (!state.hist.sessions.some((s) => s.file === r.file)) { toast('This session has no messages yet.'); return; }
+    setView('history');
+    selectSession(r.file);
+  },
+});
+api.live.onUpdate(live.update);
 
 function makeDraft(projectId) {
   const result = { ...loadNewDefaults(), projectId, cwd: library.project(projectId)?.cwd || '',
@@ -248,7 +266,7 @@ function sessionOptions(nc) {
 $$('.rail-btn').forEach((b) => { b.onclick = () => newSession(b.dataset.view); });
 document.addEventListener('keydown', (e) => {
   if (!(e.metaKey || e.ctrlKey) || $('.modal-back')) return;
-  const view = { 1: 'chat', 2: 'tasks', 3: 'terminals', 4: 'history', ',': 'settings' }[e.key];
+  const view = { 1: 'chat', 2: 'tasks', 3: 'terminals', 4: 'history', 5: 'live', ',': 'settings' }[e.key];
   if (view) { e.preventDefault(); newSession(view); }
   if (e.key.toLowerCase() === 'n' && !e.shiftKey) {
     e.preventDefault();
@@ -952,7 +970,7 @@ async function openTerminal({ kind, cwd, resumeId, title, projectId = null }) {
   term.onData((d) => api.terms.write(info.id, d));
   term.onResize(({ cols, rows }) => api.terms.resize(info.id, cols, rows));
   // Let Cmd+1/2/3 and Cmd+N reach the app instead of the terminal.
-  term.attachCustomKeyEventHandler((e) => !((e.metaKey) && ['1', '2', '3', ',', 'n'].includes(e.key)));
+  term.attachCustomKeyEventHandler((e) => !((e.metaKey) && ['1', '2', '3', '4', '5', ',', 'n'].includes(e.key)));
   state.terms.set(info.id, { info, term, fit, pane, lastData: 0 });
   activateTerm(info.id);
   renderTabs();

@@ -8,6 +8,7 @@ A local desktop workspace for Claude Code and Codex, built around long-running c
 - **Preview pane**: what the agent makes opens next to the conversation, like Claude's artifacts: HTML pages (scripts run), Markdown with LaTeX math and Mermaid diagrams, PDF, SVG, images, CSV tables and highlighted code. Every change is kept as a version you can step back through. Select text in a preview and choose *Ask about this* to quote it into your next message; export any preview as PDF. HTML, SVG and Mermaid blocks in a chat reply open there too.
 - **Attachments**: drop files on the conversation, paste screenshots, or use ＋. They are copied into the conversation's `attachments/` folder and the agent reads them with its own tools.
 - **Terminals**: interactive Claude Code, Codex, or shell sessions side by side.
+- **Live**: every open Claude Code and Codex session on this computer, in Agora or any terminal: which need you, which are running a tool or waiting on the model, and the last 10 minutes as colored blocks.
 - **History**: browse and search sessions the CLIs saved on disk (`~/.claude/projects`, `~/.codex/sessions`), resume one in a terminal, or continue it in Agora.
 - **Usage**: the status bar shows how much of your Claude and Codex plan limits you have used, and when each window resets.
 

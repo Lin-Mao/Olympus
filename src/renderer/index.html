@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="library.css">
+  <link rel="stylesheet" href="live.css">
 </head>
 <body>
   <div id="app">
@@ -30,6 +31,8 @@
       </div>
       <div class="list" id="session-list"></div>
       <div class="library-foot">
+        <button class="rail-btn" data-view="live" title="What every session is doing (⌘5)">
+          <svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Live</button>
         <button class="rail-btn" data-view="history" title="CLI history (⌘4)">
           <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2"/></svg>History</button>
         <button class="rail-btn" data-view="settings" title="Settings (⌘,)">
@@ -60,6 +63,11 @@
           <p class="muted">Choose a project or pick a folder. Terminals use the project folder only. CLI conversations can be resumed from History.</p>
         </div>
       </div>
+    </section>
+
+    <!-- Live -->
+    <section class="view" id="view-live">
+      <main class="main" id="live-main"></main>
     </section>
 
     <!-- History -->

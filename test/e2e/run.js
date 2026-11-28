@@ -124,6 +124,8 @@ async function drive(win) {
   report.approval = await js(`document.querySelector('#chat-timeline .ev.req.open .req-sum')?.textContent`);
   report.statusWhileWaiting = await js(`document.querySelector('.status-pill.waiting')?.textContent`);
   report.railBadge = await js(`document.querySelector('.rail-btn[data-view=tasks] .rail-badge')?.textContent`);
+  await require('./live')({ js, waitFor, shot, projCwd });
+  report.live = 'passed';
   await js(`document.querySelector('#chat-timeline .ev.req.open [data-d=allow]').click()`);
   await waitFor(`${IDLE}`);
   await sleep(1200);
