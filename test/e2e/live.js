@@ -35,7 +35,7 @@ module.exports = async function testLive({ js, waitFor, shot, projCwd }) {
   assert.match(await js(`${row('Tell me slowly')}.querySelector('.doing').textContent`), /^Approve Bash/);
   assert.equal(await js(`${row('Outside')}.dataset.state`), 'tool');
   assert.equal(await js(`${row('Outside')}.querySelector('.doing').textContent`), 'Bash: bench --final');
-  assert.ok(await js(`${row('Outside')}.querySelectorAll('.live-cell.tool').length > 10`));
+  assert.ok(await js(`${row('Outside')}.querySelectorAll('.live-cell.tool').length > 5`));
   // The state column holds only the state icon, its name and how long (nothing leaks into the icon).
   assert.equal(await js(`[...document.querySelectorAll('#view-live .live-state .live-cell')].map((e) => e.textContent).join('')`), '');
   // Long-idle sessions fold away until opened.

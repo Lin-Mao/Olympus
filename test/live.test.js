@@ -71,7 +71,8 @@ test('codex log: turns and tool labels, also when the tail starts mid-turn', () 
 test('blocks show the main state, and always a wait for you', () => {
   const t = new Timeline();
   const now = Math.floor(Date.now() / CELL_MS) * CELL_MS - 1;
-  t.push('model', now - 25000); t.push('needs', now - 14000, 'ok?'); t.push('tool', now - 13000, 'ls');
+  const k = CELL_MS / 10000;   // offsets were written for 10 s blocks; scale them to the block size
+  t.push('model', now - 25000 * k); t.push('needs', now - 14000 * k, 'ok?'); t.push('tool', now - 13000 * k, 'ls');
   const cells = t.cells(now);
   assert.equal(cells.length, CELLS);
   assert.deepEqual(cells.slice(-4).map((c) => c && c.state), [null, 'model', 'needs', 'tool']);

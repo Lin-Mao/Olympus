@@ -1,4 +1,4 @@
-// Live view: what every session is doing now, with the last 10 minutes as colored blocks.
+// Live view: what every session is doing now, with the last 20 minutes as colored blocks.
 import { esc } from './md.js';
 import { agentIcon } from './icons.js';
 import { cardLine } from './session-card.js';
@@ -9,7 +9,9 @@ const STATES = {
   model: { name: 'Model working', group: 'Working' },
   idle: { name: 'Idle', group: 'Idle' },
 };
-const CELL_MS = 10000;
+const CELL_MS = 20000;          // matches main/live.js: 60 blocks of 20 s = 20 minutes
+const CELLS = 60;
+const WINDOW_MIN = (CELL_MS * CELLS) / 60000;
 const LONG_IDLE_MS = 30 * 60 * 1000;   // idle this long: folded away
 const store = {
   get: (k, d) => { try { return JSON.parse(localStorage.getItem(`agora.live.${k}`)) ?? d; } catch { return d; } },
@@ -44,7 +46,7 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, p
       <div class="live-legend">${['needs', 'tool', 'model', 'idle'].map((s) => `<span><i class="live-cell ${s}"></i>${STATES[s].name}</span>`).join('')}</div>
     </header>
     <div class="live-body">
-      <div class="live-axis"><span class="live-scale"><span>10 min ago</span><span>now</span></span></div>
+      <div class="live-axis"><span class="live-scale"><span>${WINDOW_MIN} min ago</span><span>now</span></span></div>
       <div class="live-groups"></div>
       <div class="live-empty muted">Looking for sessions…</div>
       <div class="live-hidden-note muted" hidden></div>
@@ -66,7 +68,7 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, p
     b.innerHTML = `
       <span class="live-state"><i></i><span class="n"></span><span class="t"></span></span>
       <span class="live-what"><span class="name"><span class="agent-mark"></span><span class="title"></span><span class="new" hidden>Finished</span><span class="spacer"></span><span class="hide" role="button" tabindex="-1" title="Hide until it gets busy again">×</span></span><span class="goal"></span><span class="doing"></span><span class="where"></span></span>
-      <span class="live-strip" role="img">${'<i class="live-cell"></i>'.repeat(60)}</span>`;
+      <span class="live-strip" role="img">${'<i class="live-cell"></i>'.repeat(CELLS)}</span>`;
     b.onclick = (e) => {
       if (e.target.classList.contains('hide')) {
         e.stopPropagation();
@@ -84,10 +86,10 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, p
       const r = rows.find((x) => x.key === key);
       if (!r) return;
       const box = strip.getBoundingClientRect();
-      const i = Math.min(59, Math.max(0, Math.floor((e.clientX - box.left) / box.width * 60)));
+      const i = Math.min(CELLS - 1, Math.max(0, Math.floor((e.clientX - box.left) / box.width * CELLS)));
       const c = r.cells[i];
       const end = Math.floor(at / CELL_MS) * CELL_MS + CELL_MS;
-      const time = new Date(end - (60 - i) * CELL_MS).toLocaleTimeString();
+      const time = new Date(end - (CELLS - i) * CELL_MS).toLocaleTimeString();
       tip.innerHTML = `<b>${c ? STATES[c.state].name : 'No record'}</b> <span class="muted">${time}</span>${c?.label ? `<div>${esc(c.label)}</div>` : ''}`;
       tip.hidden = false;
       const w = tip.offsetWidth;
@@ -135,8 +137,8 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, p
       const cls = `live-cell ${c ? c.state : 'none'}`;
       if (strip.children[i].className !== cls) strip.children[i].className = cls;
     });
-    const min = (st) => Math.round(r.cells.filter((c) => c?.state === st).length / 6);
-    strip.setAttribute('aria-label', `Last 10 minutes: tools ${min('tool')} min, model ${min('model')} min, needed you ${min('needs')} min, idle ${min('idle')} min`);
+    const min = (st) => Math.round(r.cells.filter((c) => c?.state === st).length * CELL_MS / 60000);
+    strip.setAttribute('aria-label', `Last ${WINDOW_MIN} minutes: tools ${min('tool')} min, model ${min('model')} min, needed you ${min('needs')} min, idle ${min('idle')} min`);
   }
 
   function render() {

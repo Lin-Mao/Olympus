@@ -14,7 +14,8 @@ const { claudeHome, codexHome } = require('./env');
 const { claudeToolSummary } = require('./parsers');
 const history = require('./history');
 
-const CELL_MS = 10 * 1000;
+// The timeline shows the last 20 minutes as 60 blocks of 20 seconds.
+const CELL_MS = 20 * 1000;
 const CELLS = 60;
 const KEEP_MS = CELL_MS * (CELLS + 6);
 const TAIL_BYTES = 1024 * 1024;
