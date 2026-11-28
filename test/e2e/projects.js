@@ -48,6 +48,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await fill('#project-name', 'Inference research lab');
   await ok();
   await waitFor(`${sel('.project-name')}.textContent === 'Inference research lab' && !${sel('.modal')}`);
+  assert.equal(await js(`${sel('#composer [data-level]')}.value`), 'ask');
   await click('#composer [data-agent] [data-value=codex]');
   assert.equal(await js(`${sel('#composer [data-pick]')}.title`), projCwd);
   await click('#composer [data-clear]');
@@ -110,6 +111,8 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await click('.project-block .session-open');
   await waitFor(`${sel('#view-chat.active h1')}?.textContent === 'Decode performance'`);
   await shot('projects-library');
+  await click('#composer [data-remove-dir]');
+  await waitFor(`!${sel('.extra-folders .chip')}`);
   await fill('#session-search', 'DECODE PERFORMANCE');
   assert.equal(await js("document.querySelectorAll('#session-list .session-row').length"), 1);
   await fill('#session-search', '');

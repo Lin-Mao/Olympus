@@ -135,6 +135,7 @@ async function drive(win) {
   await waitFor(`${IDLE}`);
   await sleep(1200);
   report.files = await sideFiles();
+  assert.ok(report.files.includes('made-by-claude.txt'));
   report.approvalStatus = await js(`document.querySelector('#chat-timeline .ev.req .req-status').textContent`);
   await type('#composer [data-input]', 'Now ask me which format I want');
   await waitFor(`document.querySelector('#chat-timeline .ev.req.question.open')`);
@@ -188,6 +189,8 @@ async function drive(win) {
   await sleep(600);
   await shot('k-settings');
 
+  // A past draft's Full access must not silently override the configured default.
+  await js("localStorage.setItem('agora.newConv', JSON.stringify({mode: 'task', autonomy: 'full'}))");
   await require('./projects')({ js, waitFor, shot, type, projCwd, win });
   report.projects = 'passed';
   report.errors = errors;

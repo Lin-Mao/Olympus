@@ -232,3 +232,53 @@ test('a slow agent startup cannot take over a new turn after stop and retry', as
   assert.deepEqual(first.sent, []);
   assert.deepEqual(tm.live.get(task.id).session.sent, ['second turn']);
 });
+
+test('a session can start without a folder and add one after discussion while preserving its folder and id', async (t) => {
+  const { tm, cwd, load } = setup(t);
+  const session = tm.create({ prompt: 'Explain this idea' });
+  assert.equal(session.autonomy, 'ask');
+  assert.equal(session.ownFolder, true);
+  assert.ok(!('mode' in session));
+  await done(session);
+  const { id, sessionId, cwd: original } = session;
+  assert.throws(() => tm.update(id, { addDirs: ['missing'] }), /existing folder/);
+  assert.ok(session.live);
+  tm.update(id, { addDirs: [original, cwd, cwd] });
+  assert.deepEqual(load().get(id).addDirs, [cwd]);
+  tm.send(id, 'Review the new folder');
+  assert.throws(() => tm.update(id, { addDirs: [] }), /finish/);
+  await assert.rejects(tm.setAutonomy(id, 'read'), /finish/);
+  await done(session);
+  const resumed = tm.live.get(id).session;
+  assert.equal(resumed.resumed, true);
+  assert.equal(session.sessionId, sessionId);
+  assert.equal(session.cwd, original);
+  assert.deepEqual(claudeOptions(resumed.task).additionalDirectories, [cwd]);
+  assert.deepEqual(codexPolicy(resumed.task).sandboxPolicy.writableRoots, [cwd]);
+  assert.ok(codexPolicy(resumed.task).developerInstructions.includes(cwd));
+  tm.update(id, { addDirs: [] });
+  tm.send(id, 'Continue');
+  await done(session);
+  assert.deepEqual(tm.live.get(id).session.task.addDirs, []);
+  assert.equal(session.sessionId, sessionId);
+});
+
+test('a writable extra folder queues other writers while allowing read-only work', async (t) => {
+  const { tm, cwd } = setup(t);
+  const a = tm.create({ prompt: 'slow one', addDirs: [cwd] });
+  const b = tm.create({ prompt: 'next', cwd });
+  const c = tm.create({ prompt: 'read', cwd, autonomy: 'read' });
+  assert.equal(a.status, 'running');
+  assert.equal(b.status, 'queued');
+  assert.equal(c.status, 'running');
+  await Promise.all([done(a), done(b), done(c)]);
+});
+
+test('one session with Full access never changes the default for the next session', async (t) => {
+  const { tm } = setup(t);
+  const first = tm.create({ autonomy: 'full', prompt: 'first' });
+  const second = tm.create({ prompt: 'second' });
+  assert.equal(first.autonomy, 'full');
+  assert.equal(second.autonomy, 'ask');
+  await Promise.all([done(first), done(second)]);
+});

@@ -2,9 +2,7 @@
 
 A local desktop workspace for Claude Code and Codex, built around long-running conversations.
 
-- **Conversations**: one place for Claude and Codex. Each conversation switches between two modes from the message box:
-  - **Chat**: read-only. The agent answers, searches the web and reads files you attach.
-  - **Agent (Cowork)**: the agent works in the conversation's folder, makes and edits files, and runs what the permission level allows.
+- **Sessions** let you talk to Claude or Codex and ask for changes in the same conversation. Choose a provider, type a message, and send. Projects and working folders are optional. The permission selector starts at **Ask me** unless you change the default in Settings.
 - **Preview pane**: what the agent makes opens next to the conversation, like Claude's artifacts: HTML pages (scripts run), Markdown with LaTeX math and Mermaid diagrams, PDF, SVG, images, CSV tables and highlighted code. Every change is kept as a version you can step back through. Select text in a preview and choose *Ask about this* to quote it into your next message; export any preview as PDF. HTML, SVG and Mermaid blocks in a chat reply open there too.
 - **Attachments**: drop files on the conversation, paste screenshots, or use ＋. They are copied into the conversation's `attachments/` folder and the agent reads them with its own tools.
 - **Terminals**: interactive Claude Code, Codex, or shell sessions side by side.
@@ -17,18 +15,20 @@ Agora uses the sign-ins you already have, so it runs on your existing subscripti
 
 ## Projects and sessions
 
-Use **New** for a standalone session or **+** beside a project for a session in that project. **Chat**, **Agent** and **Terminal** at the top use the current project. Search the sidebar by title, project, provider or folder with ⌘K or Ctrl+K. **History** also searches the contents of saved CLI transcripts.
+Choose **New session** (⌘N or Ctrl+N) for a standalone session, or use **+** beside a project to start there. **Terminals**, **History** and **Settings** are at the bottom of the sidebar. Search the sidebar by title, project, provider or folder with ⌘K or Ctrl+K. **History** also searches the contents of saved CLI transcripts.
 
-- Use **+** beside **Projects** to create a project. A folder is optional. When present, it is the default for new agents and terminals. You can change the folder before starting an agent.
-- Open **•••** beside a project to rename or pin it, edit its instructions, add notes, or import PDF and UTF-8 text files. Review the extracted text under each filename and trim it to fit the 64 KB project limit. PDF import reads selectable text only, without OCR or images. Files are snapshots. Re-import a file to update its copy. Agora sends instructions and knowledge to the selected model for each project chat and agent session. Changes apply from the next message. Terminal processes only inherit the working folder.
+- Use **+** beside **Projects** to create a project. Its optional folder becomes the default for new sessions and terminals.
+- Before your first message, **Add folder** selects the working folder. Use **×** to clear it, even inside a project. **Session options** also lets you choose a model, title, additional folders or an isolated Git worktree.
+- After the first message, **Add folder** gives the current session access to an additional folder on its next turn, subject to the selected permissions. The original working folder, attachments and preview files stay in place. Remove an additional folder with **×**. Earlier messages remain in the conversation.
+- Open **•••** beside a project to rename or pin it, edit its instructions, add notes, or import PDF and UTF-8 text files. Review the extracted text under each filename and trim it to fit the 64 KB project limit. PDF import reads selectable text only, without OCR or images. Files are snapshots. Re-import a file to update its copy. Agora sends instructions and knowledge to the selected model for each session in the project. Changes apply from the next message. Terminal processes only inherit the working folder.
 - Open **•••** beside a session to rename, pin or move it. Moving a session keeps its history and working directory, including any previous messages that mention project information. Start a fresh session to keep histories separate. Terminal entries last until closed. Claude Code and Codex can also record their own history.
-- Existing chats and tasks appear under **Recents** until assigned. Deleting a project returns its sessions to Recents and keeps folders, files and Git branches on disk. Project settings and copies of imported text live in `projects.json` inside the app data directory.
+- Existing sessions without a project appear under **Recents**. Earlier Chat sessions retain **Read only** access. Earlier Agent sessions retain their configured permissions. Deleting a project returns its sessions to Recents and keeps folders, files and Git branches on disk. Project settings and copies of imported text live in `projects.json` inside the app data directory.
 
 ### Parallel work
 
-Agent turns in the same working directory take turns, even across projects. This check covers matching real paths in this app instance. It does not coordinate terminals, other programs, different directories that overlap, shared ports or databases.
+Sessions that can edit the same working folder or additional folder take turns, even across projects. Read-only sessions can run alongside them. This check covers matching real paths in this app instance. It does not coordinate terminals, other programs, different directories that overlap, shared ports or databases.
 
-For independent changes in a Git repository, open **Session options** in a new Agent session and select **Create an isolated Git worktree**. Pick the repository root and a new branch name. Agora runs `git worktree add -b` from the current HEAD, with a new folder beside the repository under `<repo>-worktrees/`. Uncommitted edits stay in the original folder. Review and merge the branches yourself. The worktree stays available after the session is removed. Switching modes in an existing session keeps its current folder and branch.
+For independent changes in a Git repository, open **Session options** in a new session and select **Create an isolated Git worktree**. Pick the repository root and a new branch name. Agora runs `git worktree add -b` from the current HEAD, with a new folder beside the repository under `<repo>-worktrees/`. Uncommitted edits stay in the original folder. Review and merge the branches yourself. The worktree stays available after the session is removed.
 
 ## Run
 
@@ -50,11 +50,14 @@ Requires Node 20+. Claude conversations run on the Claude Agent SDK and the Clau
 
 ## Permission levels
 
-Change permissions in Agent mode. Chat mode stays read-only.
+Change permissions in the message box. A session's permission applies only to that session. To change the default for future sessions, use **Settings → Default permissions**. Switching to or from **Read only** resumes the same conversation on the next turn with an updated tool list and sandbox. Finish the current turn before changing read-only access.
+
+**Read only** limits the model's actions. Agora still saves conversation history and copies attachments you supply. Terminals run independently with their own permissions.
 
 | Level | Claude | Codex |
 |---|---|---|
-| Ask me (default) | `default`: every command or edit asks | `untrusted` approvals, workspace-write sandbox |
+| Read only | File reading, search, web tools and questions | Read-only sandbox |
+| Ask me (default) | `default` with approval prompts | `untrusted` approvals, workspace-write sandbox |
 | Edits allowed | `acceptEdits`: edits go ahead, commands ask | `on-request`, workspace-write sandbox |
 | Auto | `auto` | `on-request` with `auto_review` |
 | Full access | `bypassPermissions` | `never`, no sandbox |
@@ -66,7 +69,7 @@ Change permissions in Agent mode. Chat mode stays read-only.
 
 ## Data
 
-- Each conversation works in its own folder in `~/Agora/` (configurable), or in a folder you pick when you start it in Agent mode. A folder that is still empty when the agent goes to sleep (a plain chat) is removed.
+- Each conversation works in its own folder in `~/Agora/` (configurable), or in the folder selected for the session. Agora removes an automatically created folder if it is still empty when the session goes to sleep.
 - File versions for the preview: `tasks/<id>/versions/` inside Electron `userData`
 - Conversation records and event logs: Electron `userData` (`~/Library/Application Support/Agora` on macOS)
 

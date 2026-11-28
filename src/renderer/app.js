@@ -480,7 +480,7 @@ function mountComposer(t) {
     if (clr) clr.onclick = () => { nc.cwd = ''; nc.customCwd = true; nc.worktree = false; paintFolders(); };
     const folders = $('.extra-folders', root);
     folders.innerHTML = session.addDirs.map((dir, i) => `<span class="chip" title="${esc(dir)}">
-      ${esc(tilde(dir))}<button data-remove-dir="${i}" title="Remove folder from session" ${busy ? 'disabled' : ''}>×</button></span>`).join('');
+      <span>${esc(dir.split('/').filter(Boolean).pop() || dir)}</span><button data-remove-dir="${i}" title="Remove folder from session" ${busy ? 'disabled' : ''}>×</button></span>`).join('');
     folders.onclick = (e) => {
       const i = e.target.dataset.removeDir;
       if (i !== undefined) updateFolders(session.addDirs.filter((_, j) => j !== +i));
@@ -1183,7 +1183,7 @@ async function renderSettings() {
     <label class="field"><span>Default permissions</span><select data-k="defaultAutonomy">${permissionOptions(s.defaultAutonomy)}</select></label>
     <label class="field"><span>Default Claude model</span><input class="input" data-k="claudeModel" value="${esc(s.claudeModel)}" placeholder="CLI default"></label>
     <label class="field"><span>Default Codex model</span><input class="input" data-k="codexModel" value="${esc(s.codexModel)}" placeholder="CLI default"></label>
-    <h2>Conversations</h2>
+    <h2>Session activity</h2>
     <label class="field"><span>Put an idle agent to sleep after (minutes)</span><input class="input" type="number" min="1" max="1440" data-k="idleMinutes" value="${s.idleMinutes}" style="width:100px"><div class="hint">The agent process stops to save memory; your next message wakes it with the full conversation.</div></label>
     <label class="field check"><input type="checkbox" data-k="notifications" ${s.notifications ? 'checked' : ''}> <span>Notify me when a conversation finishes or needs me (only while Agora is in the background)</span></label>
     <label class="field check"><input type="checkbox" data-k="claudeUseInstalled" ${s.claudeUseInstalled ? 'checked' : ''}> <span>Run Claude conversations on my installed <code>claude</code> instead of the runtime bundled with Agora</span></label>
@@ -1197,7 +1197,14 @@ async function renderSettings() {
   const save = async () => {
     const patch = {};
     $$('[data-k]', main).forEach((el) => { patch[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value; });
-    state.settings = await attempt(() => api.settings.set(patch)) || state.settings;
+    const previous = state.settings;
+    state.settings = await attempt(() => api.settings.set(patch)) || previous;
+    const { defaultAgent, defaultAutonomy } = state.settings;
+    if (defaultAgent !== previous.defaultAgent) localStorage.removeItem('agora.provider');
+    for (const draft of state.newSessions.values()) {
+      if (defaultAgent !== previous.defaultAgent && !draft.model) draft.agent = defaultAgent;
+      if (draft.autonomy === previous.defaultAutonomy) draft.autonomy = defaultAutonomy;
+    }
   };
   $$('[data-k]', main).forEach((el) => { el.onchange = async () => { await save(); toast('Saved'); if (el.dataset.k.endsWith('Path')) renderSettings(); }; });
   $('#s-root').onclick = async () => {
