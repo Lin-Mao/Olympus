@@ -1,0 +1,171 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { TaskManager } = require('../src/main/tasks');
+const { readSources } = require('../src/main/projects');
+const { claudeOptions, codexPolicy } = require('../src/main/sessions/policy');
+const fake = require('./fixtures/fake-session');
+
+function setup(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-projects-'));
+  const cwd = path.join(dir, 'Sample repo');
+  fs.mkdirSync(cwd);
+  const settings = { get: () => ({ taskRoot: path.join(dir, 'tasks-root'), maxParallel: 3 }) };
+  const load = () => {
+    const manager = new TaskManager(dir, settings, { sessionFactory: fake.createSession });
+    t.after(() => manager.stopAll());
+    return manager;
+  };
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return { dir, cwd, load, tm: load() };
+}
+
+async function done(task) {
+  for (let i = 0; task.status !== 'done' && i < 400; i++) await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.equal(task.status, 'done', task.error || task.status);
+}
+
+test('legacy chat and agent records load in Recents and keep their session ids', async (t) => {
+  const { tm, dir, load } = setup(t);
+  for (const mode of ['chat', 'task']) {
+    const old = tm.create({ mode, prompt: 'original' });
+    await done(old);
+    const file = path.join(dir, 'tasks', old.id, 'task.json');
+    const record = JSON.parse(fs.readFileSync(file));
+    delete record.projectId;
+    delete record.pinned;
+    fs.writeFileSync(file, JSON.stringify(record));
+    const restored = load().get(old.id);
+    assert.equal(restored.projectId, null);
+    assert.equal(restored.pinned, false);
+    assert.equal(restored.sessionId, old.sessionId);
+    assert.equal(restored.live, false);
+  }
+});
+
+test('project settings, membership, title and pins persist. Removing a project leaves files and conversations', async (t) => {
+  const { tm, cwd, load } = setup(t);
+  const project = tm.projects.save({ name: ' Research ', cwd, instructions: 'Answer in Chinese', pinned: true });
+  const task = tm.create({ projectId: project.id, prompt: 'Review changes' });
+  assert.equal(task.cwd, cwd);
+  assert.throws(() => tm.update(task.id, { projectId: null }), /finish/);
+  await done(task);
+  tm.update(task.id, { title: 'Code review', pinned: true });
+  tm.stopAll();
+  const file = path.join(cwd, 'notes.txt');
+  fs.writeFileSync(file, 'Keep this.');
+  const restored = load();
+  assert.deepEqual(restored.projects.get(project.id), project);
+  const saved = restored.get(task.id);
+  assert.equal(saved.title, 'Code review');
+  assert.equal(saved.projectId, project.id);
+  assert.equal(saved.pinned, true);
+  restored.removeProject(project.id);
+  const again = load();
+  assert.equal(again.projects.items.length, 0);
+  assert.equal(again.get(task.id).projectId, null);
+  assert.equal(again.get(task.id).sessionId, task.sessionId);
+  assert.equal(again.events(task.id)[0].text, 'Review changes');
+  assert.equal(fs.readFileSync(file, 'utf8'), 'Keep this.');
+});
+
+test('project knowledge reaches both modes without granting folder access. Edits and moves refresh on resume', async (t) => {
+  const { tm, dir, cwd } = setup(t);
+  const file = path.join(cwd, 'reference.md');
+  fs.writeFileSync(file, 'Uploaded text');
+  const a = tm.projects.save({ name: 'Research', cwd, instructions: 'Use metric units', notes: 'Project notes', sources: readSources([file]) });
+  fs.unlinkSync(file);
+  const b = tm.projects.save({ name: 'Other', cwd: dir, instructions: 'Other guidelines' });
+  const chat = tm.create({ mode: 'chat', agent: 'codex', prompt: 'hello', projectId: a.id });
+  const task = tm.create({ prompt: 'hello', projectId: a.id });
+  await Promise.all([done(chat), done(task)]);
+  assert.equal(chat.cwd, tm.chatDir);
+  assert.equal(task.cwd, cwd);
+  const liveTask = (item) => tm.live.get(item.id).session.task;
+  assert.equal(codexPolicy(liveTask(chat)).sandbox, 'read-only');
+  assert.deepEqual(claudeOptions(liveTask(chat)).additionalDirectories, []);
+  for (const item of [chat, task]) {
+    const config = liveTask(item);
+    for (const prompt of [claudeOptions(config).append, codexPolicy(config).developerInstructions]) {
+      assert.match(prompt, /Use metric units/);
+      assert.match(prompt, /Uploaded text/);
+      assert.match(prompt, /Project notes/);
+      assert.doesNotMatch(prompt, /Other guidelines/);
+    }
+    assert.ok(!JSON.stringify(item).includes('Uploaded text'));
+  }
+  const sid = task.sessionId;
+  tm.projects.save({ ...a, instructions: 'After editing' });
+  tm.send(task.id, 'refresh');
+  await done(task);
+  assert.equal(task.sessionId, sid);
+  assert.match(liveTask(task).projectContext, /After editing/);
+  tm.update(task.id, { projectId: b.id });
+  tm.send(task.id, 'other');
+  await done(task);
+  assert.equal(task.cwd, cwd);
+  assert.equal(task.sessionId, sid);
+  assert.match(liveTask(task).projectContext, /Other guidelines/);
+  assert.doesNotMatch(liveTask(task).projectContext, /Uploaded text/);
+  tm.update(task.id, { projectId: null });
+  tm.send(task.id, 'standalone');
+  await done(task);
+  assert.equal(liveTask(task).projectContext, '');
+});
+
+test('invalid project data or file imports cannot silently replace saved settings', async (t) => {
+  const { tm, cwd } = setup(t);
+  const p = tm.projects.save({ name: 'Research' });
+  assert.throws(() => tm.projects.save({ name: '   ' }), /name/);
+  assert.throws(() => tm.projects.save({ name: 'RESEARCH' }), /already/);
+  assert.throws(() => tm.projects.save({ ...p, cwd: 'missing' }), /folder/);
+  assert.throws(() => tm.projects.save({ ...p, notes: '大'.repeat(25000) }), /64 KB/);
+  const f = path.join(cwd, 'file.txt');
+  fs.writeFileSync(f, Buffer.from([255, 0, 1]));
+  assert.throws(() => readSources([f]), /UTF-8/);
+  assert.deepEqual(tm.projects.get(p.id), p);
+  const task = tm.create({ prompt: 'one' });
+  await done(task);
+  assert.throws(() => tm.update(task.id, { title: 'new title', projectId: 'missing' }), /no longer/);
+  assert.equal(task.title, 'one');
+});
+
+test('agents in the same folder queue across projects, including symlink aliases. Other folders run concurrently', async (t) => {
+  const { tm, dir, cwd } = setup(t);
+  const project = tm.projects.save({ name: 'A', cwd });
+  const alias = path.join(dir, 'alias');
+  fs.symlinkSync(cwd, alias, 'dir');
+  const first = tm.create({ prompt: 'slow one', projectId: project.id });
+  const second = tm.create({ prompt: 'two', cwd: alias });
+  const third = tm.create({ prompt: 'three' });
+  assert.equal(first.status, 'running');
+  assert.equal(second.status, 'queued');
+  assert.equal(third.status, 'running');
+  await Promise.all([done(first), done(second), done(third)]);
+});
+
+test('optional worktree starts on a new branch at HEAD and keeps uncommitted work isolated', async (t) => {
+  const { tm, cwd } = setup(t);
+  const git = (dir, ...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  git(cwd, 'init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(cwd, 'tracked'), 'committed');
+  git(cwd, 'add', 'tracked');
+  git(cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgSign=false', 'commit', '-qm', 'base');
+  fs.writeFileSync(path.join(cwd, 'tracked'), 'local');
+  const p = tm.projects.save({ name: 'Sample', cwd });
+  const opts = { prompt: 'hello', projectId: p.id, worktree: true, branch: 'feat/test' };
+  await assert.rejects(tm.start({ ...opts, branch: '-f' }), /branch/);
+  await assert.rejects(tm.start({ ...opts, branch: '../outside' }));
+  const task = await tm.start(opts);
+  await done(task);
+  assert.equal(git(task.cwd, 'branch', '--show-current'), opts.branch);
+  assert.equal(git(cwd, 'branch', '--show-current'), 'main');
+  assert.equal(fs.readFileSync(path.join(task.cwd, 'tracked'), 'utf8'), 'committed');
+  assert.equal(fs.readFileSync(path.join(cwd, 'tracked'), 'utf8'), 'local');
+  await assert.rejects(tm.start(opts), /already exists/);
+  tm.remove(task.id);
+  assert.ok(fs.existsSync(task.cwd));
+});

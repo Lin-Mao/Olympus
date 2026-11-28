@@ -14,7 +14,15 @@ class TerminalManager extends EventEmitter {
 
   list() { return [...this.terms.values()].map((t) => t.info); }
 
-  async create({ kind = 'shell', cwd, resumeId, title, cols = 100, rows = 30 }) {
+  update(id, { title, pinned, projectId }) {
+    const info = this.terms.get(id)?.info;
+    if (!info) throw new Error('Terminal is closed.');
+    if (!title?.trim() || title.trim().length > 200) throw new Error('Enter a title of up to 200 characters.');
+    Object.assign(info, { title: title.trim(), pinned: !!pinned, projectId });
+    return info;
+  }
+
+  async create({ kind = 'shell', cwd, resumeId, title, projectId = null, cols = 100, rows = 30 }) {
     const env = await getEnv();
     const bins = await resolveAgents(this.settings.get());
     const dir = cwd || os.homedir();
@@ -34,7 +42,7 @@ class TerminalManager extends EventEmitter {
     const proc = pty.spawn(file, args, { name: 'xterm-256color', cols, rows, cwd: dir, env });
     const id = crypto.randomUUID();
     const info = {
-      id, kind, cwd: dir, resumeId: resumeId || null,
+      id, kind, projectId, cwd: dir, resumeId: resumeId || null,
       title: title || `${kind === 'shell' ? 'Shell' : kind === 'claude' ? 'Claude' : 'Codex'} · ${dir.split('/').filter(Boolean).pop() || '/'}`,
       createdAt: Date.now(), exited: false, exitCode: null,
     };

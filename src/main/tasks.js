@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const { getEnv, resolveAgents } = require('./env');
 const { createSession } = require('./sessions');
+const { Projects, projectContext, createWorktree } = require('./projects');
 const { normalizeLevel } = require('./sessions/policy');
 
 const BUSY = new Set(['queued', 'running', 'waiting', 'stopping']);
@@ -25,6 +26,7 @@ class TaskManager extends EventEmitter {
     this.dir = path.join(dataDir, 'tasks');
     this.chatDir = path.join(dataDir, 'chat');   // shared working folder for all chats
     this.settings = settings;
+    this.projects = new Projects(dataDir);
     this.createSession = sessionFactory || createSession;
     this.tasks = new Map();     // id -> record
     this.live = new Map();      // id -> { session, idleTimer }
@@ -40,6 +42,9 @@ class TaskManager extends EventEmitter {
         if (BUSY.has(t.status)) { t.status = 'stopped'; t.error = 'Agora was closed while this conversation was working.'; }
         t.openRequests = [];
         t.pending = t.pending || [];
+        t.live = false;
+        t.pinned = !!t.pinned;
+        if (!this.projects.items.some((p) => p.id === t.projectId)) t.projectId = null;
         if (t.autonomy === 'chat') t.autonomy = 'ask';
         t.seq = this.events(t.id).reduce((m, e) => Math.max(m, e.seq || 0), 0);
         this.tasks.set(t.id, t);
@@ -78,7 +83,41 @@ class TaskManager extends EventEmitter {
     return t;
   }
 
+  update(id, patch) {
+    const t = this.must(id);
+    const title = patch.title === undefined ? t.title : patch.title.trim();
+    if (!title || title.length > 200) throw new Error('Enter a session title of up to 200 characters.');
+    if (patch.projectId !== undefined && patch.projectId !== t.projectId) {
+      if (BUSY.has(t.status)) throw new Error('Wait for the current turn to finish before moving the session.');
+      t.projectId = this.projects.get(patch.projectId)?.id || null;
+    }
+    t.title = title;
+    if (patch.pinned !== undefined) t.pinned = !!patch.pinned;
+    this.save(t);
+    return t;
+  }
+
+  removeProject(id) {
+    this.projects.remove(id);
+    for (const t of this.tasks.values()) {
+      if (t.projectId === id) {
+        t.projectId = null;
+        this.save(t);
+      }
+    }
+  }
+
   // ---------- create and send ----------
+
+  async start(opts) {
+    if (!opts.worktree) return this.create(opts);
+    if (opts.mode === 'chat' || opts.sessionId || !opts.prompt?.trim()) throw new Error('Start a new agent session with a goal first.');
+    const branch = opts.branch?.trim();
+    const project = this.projects.get(opts.projectId);
+    const root = opts.cwd?.trim() || (!opts.customCwd && project?.cwd);
+    const cwd = await createWorktree(root, branch);
+    return this.create({ ...opts, cwd, worktreeBranch: branch });
+  }
 
   create(opts) {
     const s = this.settings.get();
@@ -87,7 +126,11 @@ class TaskManager extends EventEmitter {
     const prompt = (opts.prompt || '').trim();
     if (!prompt) throw new Error('Write a message first.');
     const title = (opts.title || '').trim() || prompt.split('\n')[0].slice(0, 80);
-    let cwd = mode === 'chat' ? this.chatDir : (opts.cwd || '').trim();
+    const project = this.projects.get(opts.projectId);
+    let cwd = mode === 'chat' ? this.chatDir : (opts.cwd || '').trim() || (!opts.customCwd && project?.cwd);
+    if (project?.cwd && cwd === project.cwd && !fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error('The project folder is unavailable. Choose a different work folder.');
+    }
     if (!cwd) {
       const stamp = new Date().toISOString().slice(0, 10);
       cwd = path.join(s.taskRoot, `${stamp}-${slugify(title)}-${id.slice(0, 4)}`);
@@ -95,7 +138,8 @@ class TaskManager extends EventEmitter {
     fs.mkdirSync(cwd, { recursive: true });
     const agent = opts.agent === 'codex' ? 'codex' : 'claude';
     const task = {
-      id, mode, title, agent, cwd,
+      id, mode, title, agent, cwd, projectId: project?.id || null, pinned: false,
+      worktreeBranch: opts.worktreeBranch || null,
       model: opts.model || (agent === 'codex' ? s.codexModel : s.claudeModel) || '',
       autonomy: normalizeLevel(opts.autonomy, normalizeLevel(s.defaultAutonomy)),
       addDirs: mode === 'chat' ? [] : (opts.addDirs || []).filter(Boolean),
@@ -124,6 +168,10 @@ class TaskManager extends EventEmitter {
   removePending(id, pendingId) {
     const task = this.must(id);
     task.pending = task.pending.filter((p) => p.id !== pendingId);
+    if (!task.pending.length && task.status === 'queued') {
+      this.queue = this.queue.filter((taskId) => taskId !== id);
+      task.status = 'stopped';
+    }
     this.save(task);
   }
 
@@ -142,10 +190,21 @@ class TaskManager extends EventEmitter {
     return n;
   }
 
+  // Two agent turns in the same working directory would edit the same files.
+  // Resolve aliases as well (e.g. /tmp and /private/tmp on macOS).
+  folderInUse(task) {
+    const canonical = (dir) => {
+      try { return fs.realpathSync(dir); } catch { return path.resolve(dir); }
+    };
+    const cwd = canonical(task.cwd);
+    return [...this.tasks.values()].some((other) => other.id !== task.id && other.mode === 'task'
+      && ['running', 'waiting', 'stopping'].includes(other.status) && canonical(other.cwd) === cwd);
+  }
+
   kick(id) {
     const task = this.tasks.get(id);
     if (!task || !task.pending.length || (BUSY.has(task.status) && task.status !== 'queued')) return;
-    if (task.mode === 'task' && this.slotsUsed() >= this.settings.get().maxParallel) {
+    if (task.mode === 'task' && (this.slotsUsed() >= this.settings.get().maxParallel || this.folderInUse(task))) {
       if (!this.queue.includes(id)) this.queue.push(id);
       task.status = 'queued';
       this.save(task);
@@ -187,12 +246,16 @@ class TaskManager extends EventEmitter {
 
   async ensureSession(task) {
     const cur = this.live.get(task.id);
-    if (cur && !cur.session.closed) return cur.session;
+    // Apply project edits and moves on the next turn without interrupting
+    // running work or changing the conversation's sessionId or original cwd.
+    const context = projectContext(this.projects.get(task.projectId));
+    if (cur && !cur.session.closed && cur.context === context) return cur.session;
+    if (cur) this.closeSession(task.id);
     const env = await getEnv();
     const s = this.settings.get();
     const bins = await resolveAgents(s);
-    const session = this.createSession(task, { env, bins, claudeExecutable: s.claudeUseInstalled ? bins.claude : null });
-    const entry = { session, idleTimer: null, closing: false };
+    const session = this.createSession({ ...task, projectContext: context }, { env, bins, claudeExecutable: s.claudeUseInstalled ? bins.claude : null });
+    const entry = { session, context, idleTimer: null, closing: false };
     this.live.set(task.id, entry);
     this.wire(task.id, session, entry);
     try {
@@ -207,7 +270,7 @@ class TaskManager extends EventEmitter {
   }
 
   wire(id, session, entry) {
-    const task = () => this.tasks.get(id);
+    const task = () => this.live.get(id) === entry ? this.tasks.get(id) : null;
     session.on('session', (sid) => { const t = task(); if (t && t.sessionId !== sid) { t.sessionId = sid; this.save(t); } });
     session.on('event', (ev) => {
       const t = task(); if (!t) return;
@@ -242,9 +305,10 @@ class TaskManager extends EventEmitter {
       this.pumpQueue();
     });
     session.on('exit', ({ error }) => {
-      if (this.live.get(id) === entry) this.live.delete(id);
+      if (this.live.get(id) !== entry) return;
+      this.live.delete(id);
       clearTimeout(entry.idleTimer);
-      const t = task(); if (!t) return;
+      const t = this.tasks.get(id); if (!t) return;
       if (error && !entry.closing && !BUSY.has(t.status)) this.appendEvent(t, { kind: 'note', text: `Session ended: ${error}` });
       this.save(t);
     });
@@ -274,7 +338,7 @@ class TaskManager extends EventEmitter {
     t.autonomy = normalizeLevel(level, t.autonomy);
     this.save(t);
     const entry = this.live.get(id);
-    if (entry) await entry.session.setAutonomy(t);
+    if (entry) await entry.session.setAutonomy({ ...t, projectContext: entry.context });
     return t;
   }
 

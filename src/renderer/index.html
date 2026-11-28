@@ -6,41 +6,41 @@
   <title>Agora</title>
   <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="library.css">
 </head>
 <body>
   <div id="app">
-    <nav id="rail">
-      <div class="rail-drag"></div>
-      <div class="brand" title="Agora">A</div>
-      <button class="rail-btn active" data-view="chat" title="Chat (⌘1)"><span class="ico">❝</span><span>Chat</span></button>
-      <button class="rail-btn" data-view="tasks" title="Tasks (⌘2)"><span class="ico">◆</span><span>Tasks</span></button>
-      <button class="rail-btn" data-view="terminals" title="Terminals (⌘3)"><span class="ico">▤</span><span>Terminals</span></button>
-      <button class="rail-btn" data-view="history" title="History (⌘4)"><span class="ico">↺</span><span>History</span></button>
-      <div class="rail-spacer"></div>
-      <button class="rail-btn" data-view="settings" title="Settings (⌘,)"><span class="ico">⚙</span><span>Settings</span></button>
+    <nav id="rail" class="sidebar" aria-label="Sessions">
+      <div class="library-head">
+        <div class="app-title"><span class="brand">A</span> Agora
+          <button id="new-session" aria-label="New session" title="New session outside a project">
+            <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>New</button>
+        </div>
+        <div class="new-modes" aria-label="New session">
+          <button class="rail-btn active" data-view="chat" id="new-chat-btn" title="New chat (⌘1)">
+            <svg viewBox="0 0 24 24"><path d="M21 11.5a9 9 0 0 1-13 8L3 21l1.5-5A9 9 0 1 1 21 11.5Z"/></svg>Chat</button>
+          <button class="rail-btn" data-view="tasks" id="new-task-btn" title="New agent session (⌘2)">
+            <svg viewBox="0 0 24 24"><path d="m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4Z"/></svg>Agent</button>
+          <button class="rail-btn" data-view="terminals" title="Terminals (⌘3)">
+            <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>Terminal</button>
+        </div>
+        <label class="library-search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <input type="search" id="session-search" placeholder="Search sessions" aria-label="Search projects and sessions" autocomplete="off">
+        </label>
+      </div>
+      <div class="list" id="session-list"></div>
+      <div class="library-foot">
+        <button class="rail-btn" data-view="history" title="CLI history (⌘4)">
+          <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2"/></svg>History</button>
+        <button class="rail-btn" data-view="settings" title="Settings (⌘,)">
+          <svg viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>Settings</button>
+      </div>
     </nav>
 
-    <!-- Chat -->
     <section class="view active" id="view-chat">
-      <aside class="sidebar">
-        <div class="sidebar-head">
-          <h2>Chats</h2>
-          <button id="new-chat-btn" class="btn primary small" title="New chat (⌘N)">+ New</button>
-        </div>
-        <div id="chat-list" class="list"></div>
-      </aside>
       <main class="main" id="chat-main"></main>
     </section>
-
-    <!-- Tasks -->
     <section class="view" id="view-tasks">
-      <aside class="sidebar">
-        <div class="sidebar-head">
-          <h2>Tasks</h2>
-          <button id="new-task-btn" class="btn primary small" title="New task (⌘N)">+ New</button>
-        </div>
-        <div id="task-list" class="list"></div>
-      </aside>
       <main class="main" id="task-main"></main>
     </section>
 
@@ -49,6 +49,7 @@
       <div class="term-bar">
         <div id="term-tabs" class="tabs"></div>
         <div class="term-actions">
+          <select id="term-project" aria-label="Project for new terminals"></select>
           <button class="btn small" data-new-term="claude">+ Claude</button>
           <button class="btn small" data-new-term="codex">+ Codex</button>
           <button class="btn small ghost" data-new-term="shell">+ Shell</button>
@@ -57,7 +58,7 @@
       <div id="term-stage" class="term-stage">
         <div class="empty" id="term-empty">
           <p>Run Claude Code, Codex or a shell side by side.</p>
-          <p class="muted">Each terminal starts in a folder you pick. Interactive sessions are saved by the CLI itself, so they also show up in History.</p>
+          <p class="muted">Choose a project or pick a folder. Terminals use the project folder only. CLI conversations can be resumed from History.</p>
         </div>
       </div>
     </section>

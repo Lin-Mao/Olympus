@@ -59,7 +59,8 @@ class ClaudeSession extends EventEmitter {
       env: { ...this.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'agora' },
       permissionMode: o.permissionMode,
       allowDangerouslySkipPermissions: true, // lets the level be switched to Full later in the same chat
-      systemPrompt: { type: 'preset', preset: 'claude_code', append: o.append },
+      // A recorded prompt otherwise ignores updated project instructions on resume.
+      systemPrompt: { type: 'preset', preset: 'claude_code', append: o.append, snapshot: false },
       canUseTool: (name, input, opts) => this.canUseTool(name, input, opts),
       stderr: (d) => { this.stderrTail = (this.stderrTail + d).slice(-4000); },
     };

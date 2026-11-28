@@ -28,6 +28,11 @@ function normalizeLevel(level, fallback = 'ask') {
   return LEVELS.includes(level) ? level : fallback;
 }
 
+function instructions(task) {
+  const base = task.mode === 'chat' ? CHAT_PROMPT : COWORK_PROMPT(task.cwd);
+  return task.projectContext ? base + '\n\n' + task.projectContext : base;
+}
+
 function claudeOptions(task) {
   if (task.mode === 'chat') {
     return {
@@ -35,7 +40,7 @@ function claudeOptions(task) {
       allowedTools: [],
       autoAllow: CLAUDE_CHAT_TOOLS,   // approved in canUseTool, so nothing bypasses the callback
       disallowedTools: CLAUDE_CHAT_BLOCKED,
-      append: CHAT_PROMPT,
+      append: instructions(task),
       additionalDirectories: [],
     };
   }
@@ -45,7 +50,7 @@ function claudeOptions(task) {
     allowedTools: [],
     autoAllow: [],
     disallowedTools: [],
-    append: COWORK_PROMPT(task.cwd),
+    append: instructions(task),
     additionalDirectories: task.addDirs || [],
   };
 }
@@ -55,11 +60,11 @@ function claudePermissionMode(task) { return claudeOptions(task).permissionMode;
 // Codex app-server thread and turn settings.
 function codexPolicy(task) {
   if (task.mode === 'chat') {
-    return { approvalPolicy: 'never', sandbox: 'read-only', sandboxPolicy: { type: 'readOnly', networkAccess: true }, approvalsReviewer: 'user', developerInstructions: CHAT_PROMPT };
+    return { approvalPolicy: 'never', sandbox: 'read-only', sandboxPolicy: { type: 'readOnly', networkAccess: true }, approvalsReviewer: 'user', developerInstructions: instructions(task) };
   }
   const level = normalizeLevel(task.autonomy);
   const write = { type: 'workspaceWrite', writableRoots: task.addDirs || [], networkAccess: false };
-  const base = { developerInstructions: COWORK_PROMPT(task.cwd) };
+  const base = { developerInstructions: instructions(task) };
   switch (level) {
     case 'full': return { ...base, approvalPolicy: 'never', sandbox: 'danger-full-access', sandboxPolicy: { type: 'dangerFullAccess' }, approvalsReviewer: 'user' };
     case 'auto': return { ...base, approvalPolicy: 'on-request', sandbox: 'workspace-write', sandboxPolicy: write, approvalsReviewer: 'auto_review' };

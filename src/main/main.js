@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, Notification, net } = requir
 const path = require('path');
 const fs = require('fs');
 const { Settings } = require('./settings');
+const { readSources } = require('./projects');
 const { TaskManager } = require('./tasks');
 const { TerminalManager } = require('./terminals');
 const history = require('./history');
@@ -78,10 +79,26 @@ app.whenReady().then(async () => {
   handle('shell:open', (p) => shell.openPath(p));
   handle('shell:reveal', (p) => { shell.showItemInFolder(p); return true; });
 
+  // Projects and local session metadata
+  handle('projects:list', () => tasks.projects.items);
+  handle('projects:save', (input) => tasks.projects.save(input));
+  handle('projects:remove', (id) => {
+    tasks.removeProject(id);
+    for (const info of terms.list()) if (info.projectId === id) info.projectId = null;
+  });
+  handle('projects:import', async () => {
+    const result = await dialog.showOpenDialog(win, {
+      title: 'Add project knowledge', properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Text files', extensions: ['txt', 'md', 'mdx', 'csv', 'json', 'yaml', 'yml', 'tex', 'rst', 'tsv'] }],
+    });
+    return result.canceled ? [] : readSources(result.filePaths);
+  });
+  handle('tasks:update', (id, patch) => tasks.update(id, patch));
+
   // Tasks
   handle('tasks:list', () => tasks.list());
   handle('tasks:events', (id) => tasks.events(id));
-  handle('tasks:create', (opts) => tasks.create(opts));
+  handle('tasks:create', (opts) => tasks.start(opts));
   handle('tasks:send', (id, text) => tasks.send(id, text));
   handle('tasks:respond', (id, requestId, response) => tasks.respond(id, requestId, response));
   handle('tasks:setAutonomy', (id, level) => tasks.setAutonomy(id, level));
@@ -104,7 +121,11 @@ app.whenReady().then(async () => {
   handle('tasks:files', (id) => tasks.files(id));
 
   // Terminals
-  handle('term:create', (opts) => terms.create(opts));
+  handle('term:create', (opts) => {
+    const project = tasks.projects.get(opts.projectId);
+    return terms.create({ ...opts, cwd: opts.cwd || project?.cwd, projectId: project?.id || null });
+  });
+  handle('term:update', (id, patch) => terms.update(id, { ...patch, projectId: tasks.projects.get(patch.projectId)?.id || null }));
   handle('term:list', () => terms.list());
   handle('term:close', (id) => terms.close(id));
   ipcMain.on('term:write', (_e, id, data) => terms.write(id, data));

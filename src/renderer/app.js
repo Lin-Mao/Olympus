@@ -1,4 +1,5 @@
 import { esc, renderMarkdown } from './md.js';
+import { createLibrary } from './library.js';
 
 const api = window.agora;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -8,11 +9,14 @@ const state = {
   view: 'chat',
   info: null,
   settings: null,
+  projects: [],
   tasks: new Map(),
+  newAgents: new Map(),       // one unsent agent form per project
+  newChats: new Map(),        // one unsent chat per project
   selected: 'new',            // task id or 'new'
   events: new Map(),          // task id -> events[]
   draft: null,                // new-task form state
-  chat: { selected: 'new', agent: null, draft: '' },
+  chat: { selected: 'new', agent: null, projectId: null },
   drafts: new Map(),          // conversation id -> unsent text
   usage: null,
   terms: new Map(),           // term id -> { info, term, fit, pane, lastData }
@@ -74,7 +78,12 @@ function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false } = {}) {
   const close = () => back.remove();
   back.addEventListener('click', (e) => { if (e.target === back) close(); });
   $('[data-x]', back).onclick = close;
-  $('[data-ok]', back).onclick = async () => { if ((await onOk?.(back)) !== false) close(); };
+  const ok = $('[data-ok]', back);
+  ok.onclick = async () => {
+    ok.disabled = true;
+    try { if ((await onOk?.(back)) !== false) close(); }
+    finally { ok.disabled = false; }
+  };
   const first = $('textarea, input', back);
   if (first) setTimeout(() => first.focus(), 30);
   back.addEventListener('keydown', (e) => {
@@ -88,6 +97,7 @@ function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false } = {}) {
 
 function setView(v) {
   state.view = v;
+  library.render();
   $$('.rail-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   $$('.view').forEach((s) => s.classList.toggle('active', s.id === `view-${v}`));
   if (v === 'terminals') fitActiveTerm();
@@ -96,53 +106,92 @@ function setView(v) {
   if (v === 'chat') $('#chat-main [data-input]')?.focus();
 }
 
-$$('.rail-btn').forEach((b) => { b.onclick = () => setView(b.dataset.view); });
+const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, projectsChanged, renderTabs });
+
+function currentProject() {
+  if (state.view === 'chat') return state.chat.selected === 'new' ? state.chat.projectId : state.tasks.get(state.chat.selected)?.projectId;
+  if (state.view === 'tasks') return state.selected === 'new' ? state.draft?.projectId : state.tasks.get(state.selected)?.projectId;
+  if (state.view === 'terminals') return $('#term-project').value || null;
+  return null;
+}
+
+function newSession(view, projectId = currentProject()) {
+  const pid = library.project(projectId)?.id || null;
+  if (view === 'chat') {
+    state.chat.projectId = pid;
+    setView(view);
+    selectChat('new');
+  } else if (view === 'tasks') {
+    state.draft = state.newAgents.get(pid) || freshDraft(pid);
+    state.newAgents.set(pid, state.draft);
+    setView(view);
+    selectTask('new');
+  } else {
+    if (view === 'terminals') $('#term-project').value = pid || '';
+    setView(view);
+  }
+}
+
+function openSession(id) {
+  const t = state.tasks.get(id);
+  if (t) {
+    setView(isChat(t) ? 'chat' : 'tasks');
+    if (isChat(t)) selectChat(id); else selectTask(id);
+  } else if (state.terms.has(id)) {
+    setView('terminals');
+    activateTerm(id);
+  }
+}
+
+function projectsChanged() {
+  const term = $('#term-project');
+  term.innerHTML = library.options(term.value);
+  for (const [pid, draft] of state.newAgents) {
+    const project = library.project(pid);
+    if (pid && !project) state.newAgents.delete(pid);
+    if (!draft.customCwd) draft.cwd = project?.cwd || '';
+  }
+  if (!library.project(state.chat.projectId)) state.chat.projectId = null;
+  if (state.draft?.projectId && !library.project(state.draft.projectId)) state.draft = freshDraft();
+  if (state.selected === 'new') renderComposer();
+  if (state.chat.selected === 'new') renderChatMain();
+  for (const label of $$('[data-project-name]')) label.textContent = library.project(label.dataset.projectName)?.name || 'No project';
+}
+
+function projectButton(t) {
+  return `<button class="btn small ghost session-project" data-project-name="${t.projectId || ''}" title="Edit session or move to project">${esc(library.project(t.projectId)?.name || 'No project')}</button>`;
+}
+
+$$('.rail-btn').forEach((b) => { b.onclick = () => newSession(b.dataset.view); });
 
 document.addEventListener('keydown', (e) => {
-  const mod = e.metaKey || e.ctrlKey;
-  if (!mod) return;
-  if (e.key === '1') { e.preventDefault(); setView('chat'); }
-  if (e.key === '2') { e.preventDefault(); setView('tasks'); }
-  if (e.key === '3') { e.preventDefault(); setView('terminals'); }
-  if (e.key === '4') { e.preventDefault(); setView('history'); }
-  if (e.key === ',') { e.preventDefault(); setView('settings'); }
+  if (!(e.metaKey || e.ctrlKey) || $('.modal-back')) return;
+  const view = { 1: 'chat', 2: 'tasks', 3: 'terminals', 4: 'history', ',': 'settings' }[e.key];
+  if (view) { e.preventDefault(); newSession(view); }
   if (e.key.toLowerCase() === 'n' && !e.shiftKey) {
     e.preventDefault();
-    if (state.view === 'chat') selectChat('new'); else { setView('tasks'); selectTask('new'); }
+    newSession(state.view === 'tasks' ? 'tasks' : 'chat');
   }
+  if (e.key.toLowerCase() === 'k') { e.preventDefault(); $('#session-search').focus(); }
 });
 
 // =====================================================================
 // Tasks
 // =====================================================================
 
-function freshDraft() {
+function freshDraft(projectId = null) {
   const s = state.settings || {};
-  return { prompt: '', title: '', agent: s.defaultAgent || 'claude', autonomy: s.defaultAutonomy || 'edits', cwd: '', addDirs: [], model: '' };
-}
-
-function renderTaskList() {
-  const list = $('#task-list');
-  const tasks = [...state.tasks.values()].filter((t) => !isChat(t)).sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
-  if (!tasks.length) {
-    list.innerHTML = '<div class="empty-note">No tasks yet. Describe a goal and an agent works on it in its own folder.</div>';
-    return;
-  }
-  list.innerHTML = tasks.map((t) => `
-    <div class="item ${state.selected === t.id ? 'selected' : ''}" data-id="${t.id}">
-      <span class="dot ${t.status}"></span>
-      <div class="body">
-        <div class="title">${esc(t.title)}</div>
-        <div class="meta"><span class="badge ${t.agent}">${agentLabel(t.agent)}</span><span class="${t.status === 'waiting' ? 'needs' : ''}">${esc(STATUS_LABEL[t.status] || t.status)}</span><span>·</span><span>${ago(t.updatedAt || t.createdAt)}</span></div>
-      </div>
-    </div>`).join('');
-  $$('.item', list).forEach((el) => { el.onclick = () => selectTask(el.dataset.id); });
+  return { prompt: '', title: '', agent: s.defaultAgent || 'claude', autonomy: s.defaultAutonomy || 'edits', projectId, cwd: library.project(projectId)?.cwd || '', addDirs: [], model: '', worktree: false, branch: '' };
 }
 
 async function selectTask(id) {
   state.selected = id;
-  renderTaskList();
-  if (id === 'new') return renderComposer();
+  library.render();
+  if (id === 'new') {
+    taskThread = null;
+    clearInterval(filesTimer);
+    return renderComposer();
+  }
   await loadEvents(id);
   if (state.selected === id) renderTaskDetail();
 }
@@ -157,8 +206,6 @@ async function loadEvents(id) {
   state.events.set(id, [...saved, ...live.filter((e) => (e.seq || 0) > maxSeq)]);
 }
 
-$('#new-task-btn').onclick = () => selectTask('new');
-
 // ---------- new task composer ----------
 
 const EXAMPLES = [
@@ -170,11 +217,13 @@ const EXAMPLES = [
 function renderComposer() {
   if (!state.draft) state.draft = freshDraft();
   const d = state.draft;
+  state.newAgents.set(d.projectId, d);
   const main = $('#task-main');
   main.innerHTML = `
     <div class="composer-wrap"><div class="composer">
-      <h1>New task</h1>
-      <p class="sub">Describe the outcome you want. The agent works on its own in a folder and saves what it makes there.</p>
+      <div class="session-heading"><h1>New agent session</h1>
+        <select id="c-project" aria-label="Project">${library.options(d.projectId)}</select></div>
+      <p class="sub">Give the agent a goal and a folder to work in.</p>
       <textarea class="goal" id="c-prompt" placeholder="What should get done?">${esc(d.prompt)}</textarea>
       <div class="opts">
         <label class="field"><span>Agent</span>
@@ -192,8 +241,15 @@ function renderComposer() {
             <input class="input" id="c-cwd" placeholder="New folder in ${esc(tilde(state.settings?.taskRoot || '~/Agora'))}" value="${esc(d.cwd)}">
             <button class="btn" id="c-cwd-pick">Choose…</button>
           </div>
-          <div class="hint">Leave empty to create a fresh folder for this task. Pick an existing project to work inside it.</div>
+          <div class="hint">Leave blank for a new folder. Agents using the same folder take turns.</div>
         </label>
+        <div class="full workspace-option">
+          <label class="field check"><input type="checkbox" id="c-worktree" ${d.worktree ? 'checked' : ''}><span>Create an isolated Git worktree</span></label>
+          <div id="branch-fields" ${d.worktree ? '' : 'hidden'}>
+            <input class="input" id="c-branch" aria-label="New branch" placeholder="New branch, e.g. feat/search" value="${esc(d.branch)}">
+            <div class="hint">Choose a Git repo above. Agora creates a sibling worktree from HEAD. Uncommitted edits stay in the original folder.</div>
+          </div>
+        </div>
         <label class="field full"><span>Context folders <span class="muted">(optional, the agent can read and use these)</span></span>
           <div><button class="btn small" id="c-add-dir">+ Add folder</button></div>
           <div class="chips" id="c-dirs">${d.addDirs.map((p, i) => `<span class="chip">${esc(tilde(p))}<button data-i="${i}">×</button></span>`).join('')}</div>
@@ -207,7 +263,7 @@ function renderComposer() {
       </div>
       <div class="composer-foot">
         <span class="muted">${navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'}+Enter to start</span>
-        <button class="btn primary" id="c-start">Start task</button>
+        <button class="btn primary" id="c-start">Start agent</button>
       </div>
       <div class="examples"><h4>Examples</h4>${EXAMPLES.map((x) => `<button data-ex>${esc(x)}</button>`).join('')}</div>
     </div></div>`;
@@ -217,13 +273,32 @@ function renderComposer() {
   prompt.focus();
   $$('#c-agent button').forEach((b) => { b.onclick = (e) => { e.preventDefault(); d.agent = b.dataset.value; $$('#c-agent button').forEach((x) => x.classList.toggle('active', x === b)); }; });
   $('#c-autonomy').onchange = (e) => { d.autonomy = e.target.value; $('#c-autonomy-hint').textContent = AUTONOMY[d.autonomy].hint; };
-  $('#c-cwd').oninput = (e) => { d.cwd = e.target.value; };
+  $('#c-project').onchange = (e) => {
+    const pid = e.target.value || null;
+    const existing = state.newAgents.get(pid);
+    if (existing?.prompt || existing?.title || existing?.customCwd || existing?.worktree || existing?.addDirs.length) {
+      state.draft = existing;
+      toast('Restored the draft for this project.');
+    } else {
+      state.newAgents.delete(d.projectId);
+      d.projectId = pid;
+      if (!d.customCwd) d.cwd = library.project(pid)?.cwd || '';
+    }
+    renderComposer();
+  };
+  $('#c-worktree').onchange = (e) => {
+    d.worktree = e.target.checked;
+    $('#branch-fields').hidden = !d.worktree;
+    if (d.worktree) $('#c-branch').focus();
+  };
+  $('#c-branch').oninput = (e) => { d.branch = e.target.value; };
+  $('#c-cwd').oninput = (e) => { d.cwd = e.target.value; d.customCwd = true; };
   $('#c-title').oninput = (e) => { d.title = e.target.value; };
   $('#c-model').oninput = (e) => { d.model = e.target.value; };
   $('#c-cwd-pick').onclick = async (e) => {
     e.preventDefault();
     const p = await attempt(() => api.pickFolder(d.cwd || undefined));
-    if (p) { d.cwd = p; $('#c-cwd').value = p; }
+    if (p) { d.cwd = p; d.customCwd = true; $('#c-cwd').value = p; }
   };
   $('#c-add-dir').onclick = async (e) => {
     e.preventDefault();
@@ -236,13 +311,19 @@ function renderComposer() {
     if (!d.prompt.trim()) { prompt.focus(); return toast('Describe the task first.'); }
     if (d.autonomy === 'full' && !confirm('Full access turns off all permission checks and the sandbox. Start anyway?')) return;
     if (!d.autonomy) d.autonomy = 'ask';
-    $('#c-start').disabled = true;
+    const button = $('#c-start');
+    if (!button || button.disabled) return;
+    button.disabled = true;
     const task = await attempt(() => api.tasks.create({ ...d }));
-    $('#c-start').disabled = false;
+    button.disabled = false;
     if (task) {
       state.tasks.set(task.id, task);
-      state.draft = freshDraft();
-      selectTask(task.id);
+      state.newAgents.delete(d.projectId);
+      if (state.draft === d) {
+        state.draft = freshDraft(d.projectId);
+        if (state.selected === 'new') selectTask(task.id);
+      }
+      library.reveal(task.projectId);
     }
   };
   $('#c-start').onclick = start;
@@ -289,6 +370,8 @@ function renderTaskDetail() {
       </div>
       <div class="facts">
         <span class="badge ${t.agent}">${agentLabel(t.agent)}${t.model ? ' · ' + esc(t.model) : ''}</span>
+        ${projectButton(t)}
+        ${t.worktreeBranch ? `<span class="branch">⑂ ${esc(t.worktreeBranch)}</span>` : ''}
         <select id="t-level" class="level-select" title="Permissions for this conversation; changes apply right away">${Object.entries(AUTONOMY).map(([k, v]) => `<option value="${k}" ${t.autonomy === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
         <span class="link" id="t-cwd" title="Show in Finder">${esc(tilde(t.cwd))}</span>
         ${cost ? `<span>${cost}</span>` : ''}${tokens ? `<span>${tokens}</span>` : ''}
@@ -310,15 +393,16 @@ function renderTaskDetail() {
       </div>
     </div>`;
 
+  $('#task-main .session-project').onclick = () => library.editSession(t);
   $('#t-cwd').onclick = () => api.openPath(t.cwd);
   $('#t-open-folder').onclick = () => api.openPath(t.cwd);
   $$('[data-reveal]').forEach((el) => { el.onclick = () => api.openPath(el.dataset.reveal); });
   if ($('#t-stop')) $('#t-stop').onclick = () => attempt(() => api.tasks.stop(t.id));
   $('#t-term').onclick = async () => {
     await attempt(() => api.tasks.release(t.id));
-    openTerminal({ kind: t.agent, cwd: t.cwd, resumeId: t.sessionId, title: `${agentLabel(t.agent)} · ${t.title}` });
+    openTerminal({ kind: t.agent, cwd: t.cwd, projectId: t.projectId, resumeId: t.sessionId, title: `${agentLabel(t.agent)} · ${t.title}` });
   };
-  $('#t-del').onclick = () => modal('Delete task?', `<p class="muted">Removes "${esc(t.title)}" from Agora. Files in <code>${esc(tilde(t.cwd))}</code> are kept.</p>`, {
+  $('#t-del').onclick = () => modal('Delete agent session?', `<p class="muted">Removes "${esc(t.title)}" from Agora. Files in <code>${esc(tilde(t.cwd))}</code> are kept.</p>`, {
     okLabel: 'Delete', danger: true,
     onOk: async () => { await attempt(() => api.tasks.remove(t.id)); },
   });
@@ -637,15 +721,14 @@ api.tasks.onUpdate((t) => {
   const prev = state.tasks.get(t.id);
   state.tasks.set(t.id, t);
   // Re-render the header only when something it shows changes; otherwise patch the live parts.
-  const changed = !prev || prev.status !== t.status || prev.sessionId !== t.sessionId || prev.title !== t.title
+  const changed = !prev || prev.status !== t.status || prev.sessionId !== t.sessionId || prev.title !== t.title || prev.projectId !== t.projectId
     || prev.autonomy !== t.autonomy || prev.live !== t.live || prev.model !== t.model;
   const th = isChat(t) ? chatThread : taskThread;
+  library.render();
   if (isChat(t)) {
-    renderChatList();
     if (state.chat.selected === t.id) { if (changed) renderChatMain(); else { updateWorking(chatThread); refreshComposer(t.id); refreshRequestCards(chatThread); } }
   } else {
-    renderTaskList();
-    if (state.selected === t.id && state.view === 'tasks') {
+    if (state.selected === t.id) {
       if (changed) renderTaskDetail(); else { updateWorking(taskThread); refreshComposer(t.id); refreshRequestCards(taskThread); }
     }
   }
@@ -663,39 +746,22 @@ api.tasks.onRemoved((id) => {
   const wasChat = isChat(state.tasks.get(id));
   state.tasks.delete(id);
   state.events.delete(id);
-  if (wasChat) { if (state.chat.selected === id) selectChat('new'); else renderChatList(); return; }
-  if (state.selected === id) selectTask('new'); else renderTaskList();
+  state.drafts.delete(id);
+  renderAttention();
+  if (wasChat) { if (state.chat.selected === id) selectChat('new'); else library.render(); return; }
+  if (state.selected === id) selectTask('new'); else library.render();
 });
 
 // =====================================================================
 // Chat
 // =====================================================================
 
-function renderChatList() {
-  const list = $('#chat-list');
-  const chats = [...state.tasks.values()].filter(isChat).sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
-  if (!chats.length) {
-    list.innerHTML = '<div class="empty-note">No chats yet. Ask anything; no folder needed.</div>';
-    return;
-  }
-  list.innerHTML = chats.map((c) => `
-    <div class="item ${state.chat.selected === c.id ? 'selected' : ''}" data-id="${c.id}">
-      <div class="body">
-        <div class="title">${esc(c.title)}</div>
-        <div class="meta"><span class="badge ${c.agent}">${agentLabel(c.agent)}</span>${c.status === 'waiting' ? '<span class="dot waiting"></span><span class="needs">needs you</span>' : isBusy(c) ? '<span class="dot running"></span><span>thinking…</span>' : c.status === 'failed' ? '<span class="dot failed"></span><span>error</span>' : ''}<span>${ago(c.updatedAt || c.createdAt)}</span></div>
-      </div>
-    </div>`).join('');
-  $$('.item', list).forEach((el) => { el.onclick = () => selectChat(el.dataset.id); });
-}
-
 async function selectChat(id) {
   state.chat.selected = id;
-  renderChatList();
+  library.render();
   if (id !== 'new') await loadEvents(id);
   if (state.chat.selected === id) renderChatMain();
 }
-
-$('#new-chat-btn').onclick = () => selectChat('new');
 
 function renderChatMain() {
   const id = state.chat.selected;
@@ -709,10 +775,12 @@ function renderChatMain() {
     <div class="chat-head">
       ${c ? `<h1 title="${esc(c.title)}">${esc(c.title)}</h1>
         <span class="badge ${c.agent}">${agentLabel(c.agent)}${c.model ? ' · ' + esc(c.model) : ''}</span>
+        ${projectButton(c)}
         ${c.status === 'waiting' ? '<span class="status-pill waiting">needs you</span>' : ''}
         ${busy ? '<button class="btn small danger" id="ch-stop">Stop</button>' : ''}
         <button class="btn small ghost" id="ch-del" ${busy ? 'disabled' : ''}>Delete</button>`
       : `<h1>New chat</h1>
+        <select id="ch-project" aria-label="Project">${library.options(state.chat.projectId)}</select>
         <div class="seg" id="ch-agent">
           <button data-value="claude" class="${agent === 'claude' ? 'active' : ''}">Claude</button>
           <button data-value="codex" class="${agent === 'codex' ? 'active' : ''}">Codex</button>
@@ -721,7 +789,8 @@ function renderChatMain() {
     <div class="timeline chat-timeline" id="chat-timeline">${c ? '' : `
       <div class="chat-empty">
         <h2>What's on your mind?</h2>
-        <p class="muted">Just chat, no folder needed. ${agentLabel(agent)} can search the web but won't touch your files. For work that should produce files, use Tasks.</p>
+        <p class="muted">${state.chat.projectId ? `This chat uses the instructions and knowledge in <strong>${esc(library.project(state.chat.projectId)?.name)}</strong>.` : 'Ask a question or explore an idea.'}
+          ${agentLabel(agent)} can search the web. Use Agent to work with files.</p>
       </div>`}</div>
     ${composerHtml('c', 'chat-input')}`;
 
@@ -731,6 +800,7 @@ function renderChatMain() {
   $$('#ch-agent button').forEach((b) => {
     b.onclick = () => { state.chat.agent = b.dataset.value; renderChatMain(); };
   });
+  if (c) $('#chat-main .session-project').onclick = () => library.editSession(c);
   if ($('#ch-stop')) $('#ch-stop').onclick = () => attempt(() => api.tasks.stop(c.id));
   if ($('#ch-del')) $('#ch-del').onclick = () => modal('Delete chat?', `<p class="muted">Removes "${esc(c.title)}" from Agora.</p>`, {
     okLabel: 'Delete', danger: true,
@@ -745,23 +815,33 @@ function renderChatMain() {
     const input = $('[data-input]', root);
     input.placeholder = `Message ${agentLabel(agent)}…`;
     $('[data-hint]', root).textContent = 'Enter to send · Shift+Enter for a new line';
-    input.value = state.chat.draft;
-    input.oninput = () => { state.chat.draft = input.value; };
+    const projectId = state.chat.projectId;
+    input.value = state.newChats.get(projectId) || '';
+    input.oninput = () => { state.newChats.set(projectId, input.value); };
+    $('#ch-project').onchange = (e) => {
+      state.chat.projectId = e.target.value || null;
+      if (input.value && !state.newChats.has(state.chat.projectId)) {
+        state.newChats.set(state.chat.projectId, input.value);
+        state.newChats.delete(projectId);
+      }
+      renderChatMain();
+    };
     const send = async () => {
       const text = input.value.trim();
-      if (!text) return;
+      if (!text || input.disabled) return;
       input.disabled = true;
-      const r = await attempt(() => api.tasks.create({ mode: 'chat', agent: state.chat.agent, prompt: text }));
+      const r = await attempt(() => api.tasks.create({ mode: 'chat', projectId, agent: state.chat.agent, prompt: text }));
       input.disabled = false;
       if (!r) return input.focus();
-      state.chat.draft = '';
+      state.newChats.delete(projectId);
       state.tasks.set(r.id, r);
-      selectChat(r.id);
+      if (input.isConnected) selectChat(r.id);
+      library.reveal(projectId);
     };
     $('[data-send]', root).onclick = send;
     input.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
   }
-  if (state.view === 'chat') $('[data-input]', root).focus();
+  if (state.view === 'chat' && !$('.modal-back') && document.activeElement !== $('#session-search')) $('[data-input]', root).focus();
 }
 
 // =====================================================================
@@ -774,13 +854,14 @@ const TERM_THEME = {
   brightBlack: '#5c6370', brightRed: '#ff8080', brightGreen: '#7ee2a8', brightYellow: '#ffd479', brightBlue: '#82bcff', brightMagenta: '#dcb0ff', brightCyan: '#7fd8e8', brightWhite: '#ffffff',
 };
 
-async function openTerminal({ kind, cwd, resumeId, title }) {
+async function openTerminal({ kind, cwd, resumeId, title, projectId = null }) {
+  if (!cwd) cwd = library.project(projectId)?.cwd;
   if (!cwd) {
     cwd = await attempt(() => api.pickFolder());
     if (!cwd) return;
   }
   setView('terminals');
-  const info = await attempt(() => api.terms.create({ kind, cwd, resumeId, title, cols: 120, rows: 32 }));
+  const info = await attempt(() => api.terms.create({ kind, cwd, resumeId, projectId, title, cols: 120, rows: 32 }));
   if (!info) return;
   const pane = document.createElement('div');
   pane.className = 'term-pane';
@@ -803,6 +884,8 @@ async function openTerminal({ kind, cwd, resumeId, title }) {
 
 function activateTerm(id) {
   state.activeTerm = id;
+  $('#term-project').value = state.terms.get(id)?.info.projectId || '';
+  library.reveal($('#term-project').value);
   for (const [tid, t] of state.terms) t.pane.classList.toggle('active', tid === id);
   $('#term-empty').style.display = state.terms.size ? 'none' : '';
   renderTabs();
@@ -855,7 +938,7 @@ function closeTerm(id) {
   } else doClose();
 }
 
-$$('[data-new-term]').forEach((b) => { b.onclick = () => openTerminal({ kind: b.dataset.newTerm }); });
+$$('[data-new-term]').forEach((b) => { b.onclick = () => openTerminal({ kind: b.dataset.newTerm, projectId: $('#term-project').value || null }); });
 
 api.terms.onData((id, data) => {
   const t = state.terms.get(id);
@@ -869,6 +952,7 @@ api.terms.onExit((id, code) => {
   const t = state.terms.get(id);
   if (!t) return;
   t.info.exited = true;
+  library.render();
   t.term.write(`\r\n\x1b[2m[process exited with code ${code}]\x1b[0m\r\n`);
   renderTabs();
 });
@@ -938,26 +1022,27 @@ async function selectSession(file) {
       <div class="facts"><span class="badge ${s.agent}">${agentLabel(s.agent)}</span><span>${esc(tilde(s.cwd || 'unknown folder'))}</span>${s.gitBranch ? `<span>⎇ ${esc(s.gitBranch)}</span>` : ''}<span>${new Date(s.updatedAt).toLocaleString()}</span><span>${bytes(s.size)}</span></div>
       <div class="actions">
         <button class="btn primary small" id="h-resume" ${s.cwd ? '' : 'disabled'}>Resume in terminal</button>
-        <button class="btn small" id="h-task" ${s.cwd ? '' : 'disabled'}>Continue as task</button>
+        <button class="btn small" id="h-task" ${s.cwd ? '' : 'disabled'}>Continue as agent</button>
         <button class="btn small ghost" id="h-file">Show session file</button>
       </div>
     </div>
     <div class="transcript" id="h-tr"><div class="muted">Loading…</div></div>`;
   $('#h-resume').onclick = () => openTerminal({ kind: s.agent, cwd: s.cwd, resumeId: s.sessionId, title: `${agentLabel(s.agent)} · ${s.title}` });
   $('#h-file').onclick = () => api.reveal(s.file);
-  $('#h-task').onclick = () => modal('Continue as task', `
+  $('#h-task').onclick = () => modal('Continue as agent', `
       <p class="muted" style="margin-top:0">Picks up this conversation in <code>${esc(tilde(s.cwd))}</code> and keeps it going in Agora. Close any terminal still running it first.</p>
+      <label class="field"><span>Project</span><select id="m-project">${library.options(null)}</select></label>
       <textarea id="m-prompt" rows="5" placeholder="What should happen next?"></textarea>
       <label class="field" style="margin-top:10px"><span>Permissions</span><select id="m-aut">${Object.entries(AUTONOMY).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select></label>`, {
-    okLabel: 'Start task',
+    okLabel: 'Start agent',
     onOk: async (m) => {
       const prompt = $('#m-prompt', m).value.trim();
       if (!prompt) { toast('Write what should happen next.'); return false; }
-      const task = await attempt(() => api.tasks.continueSession({ file: s.file, prompt, agent: s.agent, cwd: s.cwd, sessionId: s.sessionId, autonomy: $('#m-aut', m).value, title: s.title }));
+      const task = await attempt(() => api.tasks.continueSession({ file: s.file, projectId: $('#m-project', m).value || null, prompt, agent: s.agent, cwd: s.cwd, sessionId: s.sessionId, autonomy: $('#m-aut', m).value, title: s.title }));
       if (!task) return false;
       state.tasks.set(task.id, task);
-      setView('tasks');
-      selectTask(task.id);
+      openSession(task.id);
+      library.reveal(task.projectId);
       return true;
     },
   });
@@ -1018,9 +1103,9 @@ async function renderSettings() {
     <p class="hint">Install the Claude Code and Codex CLIs, then sign in once in a terminal (<code>claude</code>, <code>codex login</code>). Agora reuses that sign-in and your subscription.</p>
     <label class="field"><span>Claude CLI path <span class="muted">(terminals, and chats if the option below is on)</span></span><input class="input" data-k="claudePath" value="${esc(s.claudePath)}" placeholder="claude (from PATH)"></label>
     <label class="field"><span>Codex CLI path</span><input class="input" data-k="codexPath" value="${esc(s.codexPath)}" placeholder="codex (from PATH)"></label>
-    <h2>Tasks</h2>
-    <label class="field"><span>Folder for new tasks</span><div class="folder-pick"><input class="input" data-k="taskRoot" value="${esc(s.taskRoot)}"><button class="btn" id="s-root">Choose…</button></div></label>
-    <label class="field"><span>Tasks that run at the same time</span><input class="input" type="number" min="1" max="16" data-k="maxParallel" value="${s.maxParallel}" style="width:100px"><div class="hint">Extra tasks wait in a queue. All of them draw from the same subscription limits.</div></label>
+    <h2>Agent sessions</h2>
+    <label class="field"><span>Folder for new agent sessions</span><div class="folder-pick"><input class="input" data-k="taskRoot" value="${esc(s.taskRoot)}"><button class="btn" id="s-root">Choose…</button></div></label>
+    <label class="field"><span>Parallel agent sessions</span><input class="input" type="number" min="1" max="16" data-k="maxParallel" value="${s.maxParallel}" style="width:100px"><div class="hint">Agents in the same folder take turns. Other sessions run in parallel up to this limit.</div></label>
     <label class="field"><span>Default agent</span><select data-k="defaultAgent"><option value="claude" ${s.defaultAgent === 'claude' ? 'selected' : ''}>Claude</option><option value="codex" ${s.defaultAgent === 'codex' ? 'selected' : ''}>Codex</option></select></label>
     <label class="field"><span>Default permissions</span><select data-k="defaultAutonomy">${Object.entries(AUTONOMY).map(([k, v]) => `<option value="${k}" ${s.defaultAutonomy === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
     <label class="field"><span>Default Claude model</span><input class="input" data-k="claudeModel" value="${esc(s.claudeModel)}" placeholder="CLI default"></label>
@@ -1113,7 +1198,7 @@ function fillUsagePopover() {
     </div>`;
   };
   pop.innerHTML = `${section('claude', 'Claude')}${section('codex', 'Codex (ChatGPT plan)')}
-    <div class="u-foot"><span class="muted">Shared by every chat, task and terminal on this account.</span><button class="btn small" id="u-refresh">Refresh</button></div>`;
+    <div class="u-foot"><span class="muted">Shared by every chat, agent and terminal on this account.</span><button class="btn small" id="u-refresh">Refresh</button></div>`;
   $('#u-refresh').onclick = async () => {
     $('#u-refresh').disabled = true;
     const r = await attempt(() => api.usage.refresh());
@@ -1139,8 +1224,9 @@ function renderAttention() {
 }
 
 // Clicking a system notification opens that conversation.
-api.onOpen(({ id, mode }) => {
-  if (mode === 'chat') { setView('chat'); selectChat(id); } else { setView('tasks'); selectTask(id); }
+api.onOpen(({ id }) => {
+  openSession(id);
+  library.reveal(state.tasks.get(id)?.projectId);
 });
 
 // =====================================================================
@@ -1152,16 +1238,14 @@ api.onOpen(({ id, mode }) => {
   state.info = await attempt(() => api.info()) || {};
   const tasks = await attempt(() => api.tasks.list()) || [];
   for (const t of tasks) state.tasks.set(t.id, t);
-  renderTaskList();
-  renderComposer();
-  renderChatList();
+  state.projects = await attempt(() => api.projects.list()) || [];
+  projectsChanged();
+  library.render();
   renderAttention();
   state.usage = await attempt(() => api.usage.get()) || null;
   renderUsage();
-  renderChatList();
-  renderChatMain();
   if (!state.info.agents?.claude && !state.info.agents?.codex) {
     toast('Neither claude nor codex was found. Check Settings.', true);
   }
-  setInterval(() => { if (state.view === 'tasks') renderTaskList(); if (state.view === 'chat') renderChatList(); }, 30000);
+  setInterval(library.render, 30000);
 })();

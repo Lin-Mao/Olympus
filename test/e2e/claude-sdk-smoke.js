@@ -19,7 +19,7 @@ const { ClaudeSession } = require('../../src/main/sessions/claude-session');
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1',
     HTTPS_PROXY: '', HTTP_PROXY: '', https_proxy: '', http_proxy: '', NO_PROXY: '127.0.0.1,localhost',
   };
-  const task = { agent: 'claude', mode: 'task', cwd, autonomy: 'ask', addDirs: [], model: 'claude-sonnet-4-5' };
+  const task = { agent: 'claude', projectContext: 'Agora test context A', mode: 'task', cwd, autonomy: 'ask', addDirs: [], model: 'claude-sonnet-4-5' };
   const s = new ClaudeSession(task, { env });
   const events = []; const requests = []; const turns = []; let sid = null;
   s.on('event', (e) => events.push(e));
@@ -48,6 +48,7 @@ const { ClaudeSession } = require('../../src/main/sessions/claude-session');
   };
   console.log(JSON.stringify(report, null, 2));
   assert.ok(sid, 'got a session id');
+  assert.ok(api.log.some((l) => l.system.includes('Agora test context A')), 'project instructions reached the model');
   assert.deepStrictEqual(report.requests.map((r) => r[0]), ['approval', 'question']);
   assert.strictEqual(report.requests[0][1], 'Bash');
   assert.ok(report.toolResults.some(([err, t]) => !err && t.includes('made-by-claude.txt')), 'Bash ran after approval');
@@ -60,7 +61,7 @@ const { ClaudeSession } = require('../../src/main/sessions/claude-session');
   // Idle close, then resume the same conversation in a new process.
   await new Promise((r) => setTimeout(r, 500));
   const before = api.log.length;
-  const s2 = new ClaudeSession({ ...task, sessionId: sid }, { env });
+  const s2 = new ClaudeSession({ ...task, sessionId: sid, projectContext: 'Agora test context B' }, { env });
   let sid2 = null; s2.on('session', (x) => { sid2 = x; });
   await s2.start();
   const done2 = new Promise((resolve) => s2.once('turnEnd', resolve));
@@ -69,6 +70,8 @@ const { ClaudeSession } = require('../../src/main/sessions/claude-session');
   const call = api.log.slice(before).filter((l) => l.url.startsWith('/v1/messages') && l.stream).pop();
   console.log('resume:', JSON.stringify({ sid2, end2, messagesSent: call && call.messages }));
   assert.strictEqual(sid2, sid, 'same session id after resume');
+  assert.match(call.system, /Agora test context B/);
+  assert.doesNotMatch(call.system, /Agora test context A/);
   assert.ok(call.messages > 5, 'earlier turns were sent as context');
   s2.close();
   api.server.close();

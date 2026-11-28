@@ -18,7 +18,14 @@ contextBridge.exposeInMainWorld('agora', {
   pickFolder: (defaultPath) => call('dialog:folder', defaultPath),
   openPath: (p) => call('shell:open', p),
   reveal: (p) => call('shell:reveal', p),
+  projects: {
+    list: () => call('projects:list'),
+    save: (input) => call('projects:save', input),
+    remove: (id) => call('projects:remove', id),
+    import: () => call('projects:import'),
+  },
   tasks: {
+    update: (id, patch) => call('tasks:update', id, patch),
     list: () => call('tasks:list'),
     events: (id) => call('tasks:events', id),
     create: (opts) => call('tasks:create', opts),
@@ -37,6 +44,7 @@ contextBridge.exposeInMainWorld('agora', {
     onRemoved: (fn) => on('task:removed', fn),
   },
   terms: {
+    update: (id, patch) => call('term:update', id, patch),
     create: (opts) => call('term:create', opts),
     list: () => call('term:list'),
     close: (id) => call('term:close', id),

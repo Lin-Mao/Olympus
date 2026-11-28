@@ -3,7 +3,7 @@
 A local desktop workspace for Claude Code and Codex, built around long-running conversations.
 
 - **Chat**: talk to Claude or Codex, no folder needed. Read-only; the agent can search the web but cannot edit files or run commands.
-- **Tasks**: give an agent a goal and a folder. It works there, shows each step, tracks its to-do list, and lists the files it produced.
+- **Agent** sessions work on a goal in a folder, show each step, track a to-do list and list the files produced.
 - **Terminals**: interactive Claude Code, Codex, or shell sessions side by side.
 - **History**: browse and search sessions the CLIs saved on disk (`~/.claude/projects`, `~/.codex/sessions`), resume one in a terminal, or continue it in Agora.
 - **Usage**: the status bar shows how much of your Claude and Codex plan limits you have used, and when each window resets.
@@ -11,6 +11,21 @@ A local desktop workspace for Claude Code and Codex, built around long-running c
 Every chat and task keeps one agent process for as long as you talk to it. Messages you send while it is working wait in a queue and go out when the turn ends. When the agent wants to run a command, change a file, or ask you something, a card appears in the conversation and it waits for your answer. An idle agent is put to sleep after 30 minutes and wakes with the full conversation on your next message.
 
 Agora uses the sign-ins you already have, so it runs on your existing subscriptions. It cannot read chats from the Claude or ChatGPT apps; those live on their servers.
+
+## Projects and sessions
+
+Use **New** for a standalone session or **+** beside a project for a session in that project. **Chat**, **Agent** and **Terminal** at the top use the current project. Search the sidebar by title, project, provider or folder with ⌘K or Ctrl+K. **History** also searches the contents of saved CLI transcripts.
+
+- Use **+** beside **Projects** to create a project. A folder is optional. When present, it is the default for new agents and terminals. You can change the folder before starting an agent.
+- Open **•••** beside a project to rename or pin it, edit its instructions, add notes, or import UTF-8 text files. The knowledge limit is 64 KB per project. Files are snapshots. Re-import a file to update its copy. Agora sends instructions and knowledge to the selected model for each project chat and agent session. Changes apply from the next message. Terminal processes only inherit the working folder.
+- Open **•••** beside a session to rename, pin or move it. Moving a session keeps its history and working directory, including any previous messages that mention project information. Start a fresh session to keep histories separate. Terminal entries last until closed. Claude Code and Codex can also record their own history.
+- Existing chats and tasks appear under **Recents** until assigned. Deleting a project returns its sessions to Recents and keeps folders, files and Git branches on disk. Project settings and copies of imported text live in `projects.json` inside the app data directory.
+
+### Parallel work
+
+Agent turns in the same working directory take turns, even across projects. This check covers matching real paths in this app instance. It does not coordinate terminals, other programs, different directories that overlap, shared ports or databases.
+
+For independent changes in a Git repository, select **Create an isolated Git worktree** when starting an agent. Pick the repository root and a new branch name. Agora runs `git worktree add -b` from the current HEAD, with a new folder beside the repository under `<repo>-worktrees/`. Uncommitted edits stay in the original folder. Review and merge the branches yourself. The worktree stays available after the session is removed.
 
 ## Run
 

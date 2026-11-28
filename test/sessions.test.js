@@ -202,10 +202,11 @@ test('codex: thread, turn, items and approvals over app-server', async () => {
 
 test('codex: resume uses thread/resume', async () => {
   const rpc = new FakeRpc();
-  const s = new CodexSession({ agent: 'codex', mode: 'chat', cwd: '/c', sessionId: 'old-thread' }, { bin: 'codex', env: {}, rpcFactory: () => rpc });
+  const s = new CodexSession({ agent: 'codex', mode: 'chat', cwd: '/c', sessionId: 'old-thread', projectContext: 'Resume with instructions' }, { bin: 'codex', env: {}, rpcFactory: () => rpc });
   await s.start();
   const r = rpc.calls.find((c) => c[0] === 'thread/resume')[1];
   assert.strictEqual(r.threadId, 'old-thread');
+  assert.match(r.developerInstructions, /Resume with instructions/);
   assert.strictEqual(r.sandbox, 'read-only');
 });
 

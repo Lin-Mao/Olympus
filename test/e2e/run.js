@@ -59,8 +59,9 @@ app.on('browser-window-created', (_e, win) => {
 });
 
 async function drive(win) {
+  win.webContents.setBackgroundThrottling(false);
   const js = (code) => win.webContents.executeJavaScript(code);
-  const shot = async (name) => { await sleep(350); const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(outDir, name + '.png'), img.toPNG()); };
+  const shot = async (name) => { win.webContents.invalidate(); await sleep(350); const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(outDir, name + '.png'), img.toPNG()); };
   const waitFor = async (expr, ms = 30000) => {
     const end = Date.now() + ms;
     while (Date.now() < end) { if (await js(`!!(${expr})`)) return true; await sleep(150); }
@@ -158,13 +159,15 @@ async function drive(win) {
   await js(`document.querySelector('#h-task').click()`);
   await sleep(300);
   await js(`(() => { const m = document.querySelector('.modal'); m.querySelector('#m-prompt').value = 'Now add the inverse search keybinding'; m.querySelector('[data-ok]').click(); })()`);
-  await waitFor(`document.querySelector('.status-pill')?.textContent === 'idle' && document.querySelectorAll('#timeline .ev.result').length`);
+  await waitFor(`document.querySelector('#view-tasks.active #timeline .ev.imported') && document.querySelector('#timeline .ev.result') && document.querySelector('#task-main .status-pill')?.textContent === 'idle'`);
   await shot('j2-continued');
   report.continued = await js(`({ imported: document.querySelectorAll('#timeline .ev.imported').length, reply: document.querySelector('#timeline .ev.result')?.textContent.trim().slice(0, 100) })`);
   await js(`document.querySelector('[data-view=settings]').click()`);
   await sleep(600);
   await shot('k-settings');
 
+  await require('./projects')({ js, waitFor, shot, type, projCwd });
+  report.projects = 'passed';
   report.errors = errors;
   fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));
