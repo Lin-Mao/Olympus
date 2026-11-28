@@ -1,0 +1,67 @@
+// Interactive terminal sessions (Claude Code, Codex, or a plain shell) in pseudo-terminals.
+const { EventEmitter } = require('events');
+const crypto = require('crypto');
+const os = require('os');
+const pty = require('node-pty');
+const { getEnv, resolveAgents } = require('./env');
+
+class TerminalManager extends EventEmitter {
+  constructor(settings) {
+    super();
+    this.settings = settings;
+    this.terms = new Map(); // id -> { proc, info }
+  }
+
+  list() { return [...this.terms.values()].map((t) => t.info); }
+
+  async create({ kind = 'shell', cwd, resumeId, title, cols = 100, rows = 30 }) {
+    const env = await getEnv();
+    const bins = await resolveAgents(this.settings.get());
+    const dir = cwd || os.homedir();
+    let file; let args = [];
+    if (kind === 'claude') {
+      if (!bins.claude) throw new Error('Could not find the claude CLI. Install Claude Code, or set its path in Settings.');
+      file = bins.claude;
+      if (resumeId) args = ['--resume', resumeId];
+    } else if (kind === 'codex') {
+      if (!bins.codex) throw new Error('Could not find the codex CLI. Install Codex, or set its path in Settings.');
+      file = bins.codex;
+      if (resumeId) args = ['resume', resumeId];
+    } else {
+      file = bins.shell;
+      args = ['-l'];
+    }
+    const proc = pty.spawn(file, args, { name: 'xterm-256color', cols, rows, cwd: dir, env });
+    const id = crypto.randomUUID();
+    const info = {
+      id, kind, cwd: dir, resumeId: resumeId || null,
+      title: title || `${kind === 'shell' ? 'Shell' : kind === 'claude' ? 'Claude' : 'Codex'} · ${dir.split('/').filter(Boolean).pop() || '/'}`,
+      createdAt: Date.now(), exited: false, exitCode: null,
+    };
+    this.terms.set(id, { proc, info });
+    proc.onData((data) => this.emit('data', id, data));
+    proc.onExit(({ exitCode }) => {
+      info.exited = true; info.exitCode = exitCode;
+      this.emit('exit', id, exitCode);
+    });
+    return info;
+  }
+
+  write(id, data) { const t = this.terms.get(id); if (t && !t.info.exited) t.proc.write(data); }
+
+  resize(id, cols, rows) {
+    const t = this.terms.get(id);
+    if (t && !t.info.exited && cols > 0 && rows > 0) { try { t.proc.resize(cols, rows); } catch { /* exited */ } }
+  }
+
+  close(id) {
+    const t = this.terms.get(id);
+    if (!t) return;
+    if (!t.info.exited) { try { t.proc.kill(); } catch { /* already gone */ } }
+    this.terms.delete(id);
+  }
+
+  closeAll() { for (const id of [...this.terms.keys()]) this.close(id); }
+}
+
+module.exports = { TerminalManager };

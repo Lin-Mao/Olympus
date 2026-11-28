@@ -1,0 +1,234 @@
+// A long-lived Codex conversation over `codex app-server` (JSON-RPC).
+// One app-server process per conversation; approvals and questions arrive as server requests.
+const { EventEmitter } = require('events');
+const crypto = require('crypto');
+const { CodexRpc } = require('./codex-rpc');
+const { codexPolicy } = require('./policy');
+const { clip } = require('../parsers');
+
+function joinText(parts) {
+  return (Array.isArray(parts) ? parts : []).map((p) => (typeof p === 'string' ? p : p?.text || '')).filter(Boolean).join('\n');
+}
+
+// Turn app-server notifications into the common event shape used by the UI.
+class CodexMapper {
+  constructor() { this.lastMessage = ''; this.changes = new Map(); }
+  notification(method, p) {
+    const item = p.item || {};
+    if (method === 'item/started') {
+      switch (item.type) {
+        case 'commandExecution': return [{ kind: 'tool', id: item.id, name: 'Shell', summary: item.command || '' }];
+        case 'mcpToolCall': return [{ kind: 'tool', id: item.id, name: `${item.server || 'mcp'}.${item.tool || ''}`, summary: '', detail: item.arguments }];
+        case 'webSearch': return [{ kind: 'tool', id: item.id, name: 'WebSearch', summary: item.query || '' }];
+        case 'fileChange': this.changes.set(item.id, item.changes || []); return [];
+        default: return [];
+      }
+    }
+    if (method === 'item/completed') {
+      switch (item.type) {
+        case 'agentMessage':
+          this.lastMessage = item.text || '';
+          return item.text ? [{ kind: 'text', text: item.text }] : [];
+        case 'reasoning': {
+          const text = joinText(item.summary) || joinText(item.content);
+          return text ? [{ kind: 'thinking', text }] : [];
+        }
+        case 'commandExecution': {
+          const failed = item.status === 'failed' || item.status === 'declined' || (typeof item.exitCode === 'number' && item.exitCode !== 0);
+          const out = item.status === 'declined' ? '(declined)' : (item.aggregatedOutput || '');
+          return [{ kind: 'tool_result', id: item.id, text: clip(out), isError: failed }];
+        }
+        case 'fileChange':
+          if (item.status === 'declined' || item.status === 'failed') return [{ kind: 'error', text: `File changes ${item.status}.` }];
+          return [{ kind: 'file_change', changes: (item.changes || []).map((c) => ({ path: c.path, change: (c.kind && c.kind.type) || c.kind || 'update' })) }];
+        case 'mcpToolCall':
+          return [{ kind: 'tool_result', id: item.id, text: item.error ? JSON.stringify(item.error) : clip(JSON.stringify(item.result ?? '')), isError: item.status === 'failed' || !!item.error }];
+        case 'webSearch':
+          return [{ kind: 'tool_result', id: item.id, text: '', isError: false }];
+        default: return [];
+      }
+    }
+    if (method === 'turn/plan/updated') {
+      return [{ kind: 'todo', items: (p.plan || []).map((s) => ({ text: s.step, done: s.status === 'completed', active: s.status === 'inProgress' })) }];
+    }
+    if (method === 'error') {
+      const e = p.error || p;
+      // Transient failures Codex retries by itself ("Reconnecting... 2/5") are status, not errors.
+      if (p.willRetry) return [{ kind: 'note', text: e.message || 'Retrying…' }];
+      return [{ kind: 'error', text: e.message || JSON.stringify(e) }];
+    }
+    return [];
+  }
+}
+
+class CodexSession extends EventEmitter {
+  constructor(task, { bin, env, rpcFactory } = {}) {
+    super();
+    this.task = task;
+    this.bin = bin;
+    this.env = env;
+    this.rpcFactory = rpcFactory || ((b, o) => new CodexRpc(b, o));
+    this.mapper = new CodexMapper();
+    this.pending = new Map(); // request id -> { rpcId, kind, method, params }
+    this.turnActive = false;
+    this.turnId = null;
+    this.usage = null;
+    this.closed = false;
+  }
+
+  async start() {
+    if (!this.bin) throw new Error('Could not find the codex CLI. Install Codex, or set its path in Settings.');
+    const rpc = this.rpc = this.rpcFactory(this.bin, { cwd: this.task.cwd, env: this.env });
+    rpc.on('notification', (m, p) => this.onNotification(m, p));
+    rpc.on('request', (m, p, id) => this.onRequest(m, p, id));
+    rpc.on('exit', ({ error }) => {
+      this.closed = true;
+      this.cancelPending();
+      if (this.turnActive) { this.turnActive = false; this.emit('turnEnd', { isError: true, text: error }); }
+      this.emit('exit', { error });
+    });
+    await rpc.initialize();
+    const p = codexPolicy(this.task);
+    const params = {
+      cwd: this.task.cwd, approvalPolicy: p.approvalPolicy, sandbox: p.sandbox, approvalsReviewer: p.approvalsReviewer,
+      developerInstructions: p.developerInstructions,
+    };
+    if (this.task.model) params.model = this.task.model;
+    const r = this.task.sessionId
+      ? await rpc.call('thread/resume', { ...params, threadId: this.task.sessionId, excludeTurns: true }, 30000)
+      : await rpc.call('thread/start', params, 30000);
+    this.threadId = r?.thread?.id || this.task.sessionId;
+    if (this.threadId) this.emit('session', this.threadId);
+  }
+
+  async send(text) {
+    if (this.closed) throw new Error('This conversation is closed.');
+    const p = codexPolicy(this.task);
+    this.turnActive = true;
+    this.usage = null;
+    const params = {
+      threadId: this.threadId, input: [{ type: 'text', text, text_elements: [] }],
+      approvalPolicy: p.approvalPolicy, sandboxPolicy: p.sandboxPolicy, approvalsReviewer: p.approvalsReviewer,
+    };
+    if (this.task.model) params.model = this.task.model;
+    try {
+      const r = await this.rpc.call('turn/start', params, 30000);
+      if (r?.turn?.id) this.turnId = r.turn.id;
+    } catch (err) {
+      this.turnActive = false;
+      this.emit('event', { kind: 'error', text: err.message });
+      this.emit('turnEnd', { isError: true, text: err.message });
+    }
+  }
+
+  onNotification(method, p) {
+    if (p.threadId && this.threadId && p.threadId !== this.threadId) return; // another thread (subagent)
+    if (method === 'turn/started' && p.turn?.id) { this.turnId = p.turn.id; return; }
+    if (method === 'thread/tokenUsage/updated') { this.usage = p.tokenUsage?.last || null; return; }
+    if (method === 'account/rateLimits/updated') { this.emit('rateLimits', p.rateLimits); return; }
+    if (method === 'turn/completed') {
+      const t = p.turn || {};
+      const u = this.usage || {};
+      this.emit('event', { kind: 'usage', inputTokens: u.inputTokens || 0, outputTokens: u.outputTokens || 0, durationMs: t.durationMs });
+      let isError = false; let text = this.mapper.lastMessage;
+      if (t.status === 'failed') { isError = true; text = t.error?.message || 'The turn failed.'; }
+      if (t.status === 'interrupted') { isError = true; text = 'Stopped.'; }
+      this.emit('event', { kind: 'result', text, isError });
+      this.mapper.lastMessage = '';
+      this.turnActive = false;
+      this.turnId = null;
+      this.emit('turnEnd', { isError, text, interrupted: t.status === 'interrupted' });
+      return;
+    }
+    for (const ev of this.mapper.notification(method, p)) this.emit('event', ev);
+  }
+
+  onRequest(method, params, rpcId) {
+    const id = crypto.randomUUID();
+    let request = null;
+    switch (method) {
+      case 'item/commandExecution/requestApproval':
+        request = { id, kind: 'approval', tool: 'Shell', summary: params.command || '', reason: params.reason || '', detail: { command: params.command, cwd: params.cwd }, canAlways: true };
+        break;
+      case 'item/fileChange/requestApproval': {
+        const changes = this.mapper.changes.get(params.itemId) || [];
+        request = { id, kind: 'approval', tool: 'Edit files', summary: changes.map((c) => c.path).join(', ') || params.reason || 'Apply file changes', reason: params.reason || '', detail: changes.length ? { changes: changes.map((c) => ({ path: c.path, diff: c.diff })) } : null, canAlways: true };
+        break;
+      }
+      case 'item/permissions/requestApproval':
+        request = { id, kind: 'approval', tool: 'Permissions', summary: params.reason || 'Extra permissions', reason: params.reason || '', detail: params.permissions, canAlways: true };
+        break;
+      case 'item/tool/requestUserInput':
+        request = {
+          id, kind: 'question',
+          questions: (params.questions || []).map((q) => ({ id: q.id, header: q.header || '', question: q.question || '', multiSelect: false, options: (q.options || []).map((o) => ({ label: o.label, description: o.description || '' })) })),
+        };
+        break;
+      default:
+        try { this.rpc.replyError(rpcId, `Agora does not handle ${method}.`); } catch { /* gone */ }
+        return;
+    }
+    this.pending.set(id, { rpcId, kind: request.kind, method, params });
+    this.emit('request', request);
+  }
+
+  respond(id, response = {}) {
+    const p = this.pending.get(id);
+    if (!p) return false;
+    this.pending.delete(id);
+    const allow = response.decision === 'allow' || response.decision === 'always';
+    let result;
+    switch (p.method) {
+      case 'item/commandExecution/requestApproval':
+      case 'item/fileChange/requestApproval':
+        result = { decision: response.decision === 'always' ? 'acceptForSession' : allow ? 'accept' : 'decline' };
+        break;
+      case 'item/permissions/requestApproval':
+        result = allow ? { permissions: p.params.permissions || {}, scope: response.decision === 'always' ? 'session' : 'turn' } : { permissions: {}, scope: 'turn' };
+        break;
+      case 'item/tool/requestUserInput': {
+        const answers = {};
+        for (const [qid, a] of Object.entries(response.answers || {})) answers[qid] = { answers: Array.isArray(a) ? a : [a] };
+        result = { answers };
+        break;
+      }
+      default: return false;
+    }
+    try { this.rpc.reply(p.rpcId, result); } catch { /* gone */ }
+    return true;
+  }
+
+  cancelPending() {
+    for (const [id, p] of this.pending) {
+      try {
+        if (p.kind === 'question') this.rpc.reply(p.rpcId, { answers: {} });
+        else if (p.method === 'item/permissions/requestApproval') this.rpc.reply(p.rpcId, { permissions: {}, scope: 'turn' });
+        else this.rpc.reply(p.rpcId, { decision: 'cancel' });
+      } catch { /* gone */ }
+      this.emit('requestCancelled', id);
+    }
+    this.pending.clear();
+  }
+
+  async interrupt() {
+    this.cancelPending();
+    if (this.turnId && !this.closed) {
+      try { await this.rpc.call('turn/interrupt', { threadId: this.threadId, turnId: this.turnId }, 10000); } catch { /* finished already */ }
+    }
+  }
+
+  async setAutonomy(task) { this.task = task; } // applies from the next turn
+
+  async readRateLimits() {
+    return this.rpc.call('account/rateLimits/read', {}, 15000);
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.cancelPending();
+    this.rpc?.close();
+  }
+}
+
+module.exports = { CodexSession, CodexMapper };

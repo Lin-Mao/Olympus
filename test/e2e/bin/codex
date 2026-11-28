@@ -1,0 +1,81 @@
+#!/usr/bin/env node
+// Fake Codex CLI for end-to-end tests.
+//   codex app-server  -> speaks the app-server JSON-RPC protocol (threads, turns, approvals, rate limits)
+//   codex [...]       -> a tiny interactive REPL for terminal tabs
+const readline = require('readline');
+const fs = require('fs');
+const path = require('path');
+const args = process.argv.slice(2);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+if (args[0] !== 'app-server') {
+  process.stdout.write(`\x1b[38;5;75m>_ Fake Codex\x1b[0m  ${args.join(' ')}\r\n> `);
+  process.stdin.setRawMode && process.stdin.setRawMode(true);
+  process.stdin.on('data', (d) => { const s = d.toString(); if (s === '\u0003') process.exit(0); process.stdout.write(s === '\r' ? '\r\n> ' : s); });
+  return;
+}
+
+const send = (o) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\n');
+const notify = (method, params) => send({ method, params });
+let nextServerId = 1000;
+const waiting = new Map();
+const ask = (method, params) => new Promise((resolve) => { const id = nextServerId++; waiting.set(id, resolve); send({ id, method, params }); });
+let threadId = null; let cwd = process.cwd(); let turnN = 0;
+
+const rateLimits = { primary: { usedPercent: 23, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 3 * 3600 }, secondary: { usedPercent: 64, windowDurationMins: 10080, resetsAt: Math.floor(Date.now() / 1000) + 4 * 86400 }, planType: 'plus', credits: { hasCredits: false, unlimited: false, balance: null } };
+
+async function runTurn(turnId, text) {
+  notify('turn/started', { threadId, turn: { id: turnId, status: 'inProgress' } });
+  await sleep(150);
+  notify('item/completed', { threadId, turnId, item: { type: 'reasoning', id: 'r' + turnId, summary: ['Planning the change.'], content: [] } });
+  if (/approve|build/i.test(text)) {
+    notify('turn/plan/updated', { threadId, turnId, plan: [{ step: 'Run the build', status: 'inProgress' }, { step: 'Report', status: 'pending' }] });
+    notify('item/started', { threadId, turnId, item: { type: 'commandExecution', id: 'c' + turnId, command: 'make -j8 sim', status: 'inProgress' } });
+    const r = await ask('item/commandExecution/requestApproval', { threadId, turnId, itemId: 'c' + turnId, command: 'make -j8 sim', cwd, reason: 'Builds the simulator outside the sandbox', startedAtMs: Date.now() });
+    const ok = r && (r.decision === 'accept' || r.decision === 'acceptForSession');
+    notify('item/completed', { threadId, turnId, item: { type: 'commandExecution', id: 'c' + turnId, command: 'make -j8 sim', aggregatedOutput: ok ? 'built sim in 3.2s\n' : '', exitCode: ok ? 0 : null, status: ok ? 'completed' : 'declined' } });
+    if (ok) {
+      fs.writeFileSync(path.join(cwd, 'build.log'), 'built sim\n');
+      notify('item/started', { threadId, turnId, item: { type: 'fileChange', id: 'f' + turnId, changes: [{ path: path.join(cwd, 'build.log'), kind: { type: 'add' }, diff: '+built sim' }], status: 'inProgress' } });
+      notify('item/completed', { threadId, turnId, item: { type: 'fileChange', id: 'f' + turnId, changes: [{ path: path.join(cwd, 'build.log'), kind: { type: 'add' }, diff: '+built sim' }], status: 'completed' } });
+    }
+    notify('turn/plan/updated', { threadId, turnId, plan: [{ step: 'Run the build', status: 'completed' }, { step: 'Report', status: 'completed' }] });
+    notify('item/completed', { threadId, turnId, item: { type: 'agentMessage', id: 'm' + turnId, text: ok ? 'The build passed. Log saved to `build.log`.' : 'You declined the build, so I stopped there.' } });
+  } else {
+    await sleep(/slow/i.test(text) ? 1500 : 150);
+    notify('item/completed', { threadId, turnId, item: { type: 'agentMessage', id: 'm' + turnId, text: `Codex here (turn ${turnN}). You said: ${text}` } });
+  }
+  notify('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: { last: { inputTokens: 4200, outputTokens: 180, cachedInputTokens: 0, reasoningOutputTokens: 0, totalTokens: 4380 }, total: {} } });
+  notify('account/rateLimits/updated', { rateLimits });
+  notify('turn/completed', { threadId, turn: { id: turnId, status: 'completed', durationMs: 900 } });
+}
+
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  if (msg.id !== undefined && !msg.method) { const w = waiting.get(msg.id); if (w) { waiting.delete(msg.id); w(msg.result); } return; }
+  const { id, method, params = {} } = msg;
+  switch (method) {
+    case 'initialize': send({ id, result: { userAgent: 'fake-codex/0.0' } }); break;
+    case 'initialized': break;
+    case 'thread/start':
+      cwd = params.cwd || cwd; threadId = '0199fake-' + Math.random().toString(16).slice(2, 10);
+      send({ id, result: { thread: { id: threadId }, model: 'gpt-fake', cwd, approvalPolicy: params.approvalPolicy, sandbox: params.sandbox } });
+      notify('thread/started', { thread: { id: threadId } });
+      break;
+    case 'thread/resume':
+      cwd = params.cwd || cwd; threadId = params.threadId;
+      send({ id, result: { thread: { id: threadId }, model: 'gpt-fake', cwd } });
+      break;
+    case 'turn/start': {
+      const turnId = 'turn-' + (++turnN);
+      send({ id, result: { turn: { id: turnId, status: 'inProgress' } } });
+      runTurn(turnId, (params.input || []).map((i) => i.text || '').join(' '));
+      break;
+    }
+    case 'turn/interrupt': send({ id, result: {} }); notify('turn/completed', { threadId, turn: { id: params.turnId, status: 'interrupted' } }); break;
+    case 'account/rateLimits/read': send({ id, result: { rateLimits } }); break;
+    default: send({ id, error: { code: -32601, message: `fake codex: ${method} not supported` } });
+  }
+});
+rl.on('close', () => process.exit(0));

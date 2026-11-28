@@ -1,0 +1,313 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { EventEmitter } = require('events');
+const { TaskManager } = require('../src/main/tasks');
+const { CodexSession } = require('../src/main/sessions/codex-session');
+const { ClaudeSession, InputQueue } = require('../src/main/sessions/claude-session');
+const { claudeOptions, codexPolicy } = require('../src/main/sessions/policy');
+const { mapClaudeOAuth, mapClaudeEvent, mapCodex, UsageService } = require('../src/main/usage');
+const fake = require('./fixtures/fake-session');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 3000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (fn()) return; await sleep(10); }
+  throw new Error('timed out waiting');
+}
+function manager(extra = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-tm-'));
+  const data = { taskRoot: path.join(dir, 'Agora'), maxParallel: 1, defaultAutonomy: 'ask', idleMinutes: 30, ...extra };
+  const settings = { get: () => ({ ...data }) };
+  return new TaskManager(dir, settings, { sessionFactory: fake.createSession });
+}
+const kinds = (tm, id) => tm.events(id).map((e) => e.kind);
+
+test('one session carries a whole conversation, and messages sent while busy wait their turn', async () => {
+  const tm = manager();
+  const t = tm.create({ mode: 'chat', prompt: 'slow hello' });
+  await until(() => tm.get(t.id).status === 'running');
+  tm.send(t.id, 'second');
+  tm.send(t.id, 'third');
+  assert.strictEqual(tm.get(t.id).pending.length, 2);
+  await until(() => tm.get(t.id).status === 'done' && tm.get(t.id).pending.length === 0 && tm.events(t.id).filter((e) => e.kind === 'result').length === 3);
+  const session = fake.created.at(-1);
+  assert.deepStrictEqual(session.sent, ['slow hello', 'second', 'third']);
+  assert.strictEqual(fake.created.filter((s) => s.task.id === t.id).length, 1, 'one process for the whole chat');
+  assert.strictEqual(tm.get(t.id).sessionId, session.sid);
+  assert.strictEqual(tm.get(t.id).costUsd.toFixed(2), '0.03');
+});
+
+test('approvals pause the conversation until answered', async () => {
+  const tm = manager();
+  const attention = [];
+  tm.on('attention', (task, kind) => attention.push(kind));
+  const t = tm.create({ mode: 'task', prompt: 'approve the test run' });
+  await until(() => tm.get(t.id).status === 'waiting');
+  const req = tm.events(t.id).find((e) => e.kind === 'request');
+  assert.strictEqual(req.tool, 'Bash');
+  assert.deepStrictEqual(tm.get(t.id).openRequests, [req.id]);
+  assert.strictEqual(tm.waitingCount(), 1);
+  tm.respond(t.id, req.id, { decision: 'allow' });
+  assert.strictEqual(tm.get(t.id).status, 'running');
+  await until(() => tm.get(t.id).status === 'done');
+  assert.ok(kinds(tm, t.id).includes('request_resolved'));
+  assert.throws(() => tm.respond(t.id, req.id, { decision: 'allow' }), /no longer waiting/);
+  assert.deepStrictEqual(attention, ['request', 'done']);
+});
+
+test('questions are answered from the conversation', async () => {
+  const tm = manager();
+  const t = tm.create({ mode: 'task', prompt: 'ask me about the format' });
+  await until(() => tm.get(t.id).status === 'waiting');
+  const req = tm.events(t.id).find((e) => e.kind === 'request');
+  assert.strictEqual(req.kind, 'request');
+  assert.strictEqual(req.questions[0].options.length, 2);
+  tm.respond(t.id, req.id, { answers: { 'Which format?': ['LaTeX'] } });
+  await until(() => tm.get(t.id).status === 'done');
+  assert.ok(tm.events(t.id).some((e) => e.kind === 'text' && e.text.includes('LaTeX')));
+  const resolved = tm.events(t.id).find((e) => e.kind === 'request_resolved');
+  assert.deepStrictEqual(resolved.answers, { 'Which format?': ['LaTeX'] });
+});
+
+test('stop ends the turn but keeps the session and the queue', async () => {
+  const tm = manager();
+  const t = tm.create({ mode: 'task', prompt: 'approve something risky' });
+  await until(() => tm.get(t.id).status === 'waiting');
+  tm.send(t.id, 'queued after');
+  await tm.stop(t.id);
+  await until(() => tm.get(t.id).status === 'stopped');
+  assert.deepStrictEqual(tm.get(t.id).openRequests, []);
+  assert.strictEqual(tm.get(t.id).pending.length, 1, 'queued message is kept, not sent');
+  const pid = tm.get(t.id).pending[0].id;
+  tm.sendPendingNow(t.id, pid);
+  await until(() => tm.get(t.id).status === 'done' && tm.get(t.id).pending.length === 0);
+});
+
+test('idle sessions close and the next message resumes the same conversation', async () => {
+  const tm = manager();
+  const t = tm.create({ mode: 'chat', prompt: 'hello' });
+  await until(() => tm.get(t.id).status === 'done');
+  const first = fake.created.at(-1);
+  tm.closeSession(t.id);
+  assert.strictEqual(first.closed, true);
+  assert.strictEqual(tm.get(t.id).live, false);
+  tm.send(t.id, 'are you still there?');
+  await until(() => tm.get(t.id).status === 'done' && tm.events(t.id).filter((e) => e.kind === 'result').length === 2);
+  const second = fake.created.at(-1);
+  assert.notStrictEqual(first, second);
+  assert.strictEqual(second.resumed, true);
+  assert.strictEqual(second.sid, first.sid);
+});
+
+test('tasks share the parallel limit; chats do not wait', async () => {
+  const tm = manager({ maxParallel: 1 });
+  const a = tm.create({ mode: 'task', prompt: 'slow one' });
+  const b = tm.create({ mode: 'task', prompt: 'slow two' });
+  const c = tm.create({ mode: 'chat', prompt: 'slow chat' });
+  await until(() => tm.get(a.id).status === 'running');
+  assert.strictEqual(tm.get(b.id).status, 'queued');
+  await until(() => tm.get(c.id).status === 'running' || tm.get(c.id).status === 'done');
+  await until(() => tm.get(b.id).status === 'done', 5000);
+});
+
+test('permission level changes reach the live session', async () => {
+  const tm = manager();
+  const t = tm.create({ mode: 'task', prompt: 'hello', autonomy: 'ask' });
+  await until(() => tm.get(t.id).status === 'done');
+  await tm.setAutonomy(t.id, 'edits');
+  assert.strictEqual(fake.created.at(-1).autonomy, 'edits');
+  await assert.rejects(() => tm.setAutonomy(tm.create({ mode: 'chat', prompt: 'x' }).id, 'full'), /read-only/);
+});
+
+test('policy maps levels to each CLI', () => {
+  const task = { mode: 'task', cwd: '/w', addDirs: ['/ctx'] };
+  assert.strictEqual(claudeOptions({ ...task, autonomy: 'ask' }).permissionMode, 'default');
+  assert.strictEqual(claudeOptions({ ...task, autonomy: 'edits' }).permissionMode, 'acceptEdits');
+  assert.strictEqual(claudeOptions({ ...task, autonomy: 'full' }).permissionMode, 'bypassPermissions');
+  assert.deepStrictEqual(claudeOptions({ ...task, autonomy: 'ask' }).additionalDirectories, ['/ctx']);
+  const chat = claudeOptions({ mode: 'chat' });
+  assert.deepStrictEqual(chat.autoAllow, ['WebSearch', 'WebFetch']);
+  assert.deepStrictEqual(chat.allowedTools, []);
+  assert.ok(chat.disallowedTools.includes('Bash'));
+  assert.strictEqual(codexPolicy({ ...task, autonomy: 'ask' }).approvalPolicy, 'untrusted');
+  assert.strictEqual(codexPolicy({ ...task, autonomy: 'auto' }).approvalsReviewer, 'auto_review');
+  assert.deepStrictEqual(codexPolicy({ ...task, autonomy: 'full' }).sandboxPolicy, { type: 'dangerFullAccess' });
+  assert.strictEqual(codexPolicy({ mode: 'chat' }).sandbox, 'read-only');
+});
+
+// ---------- Codex adapter against a fake JSON-RPC peer ----------
+
+class FakeRpc extends EventEmitter {
+  constructor() { super(); this.calls = []; this.replies = []; }
+  async initialize() { this.calls.push(['initialize']); }
+  async call(method, params) {
+    this.calls.push([method, params]);
+    if (method === 'thread/start' || method === 'thread/resume') return { thread: { id: params.threadId || 'thr-1' } };
+    if (method === 'turn/start') return { turn: { id: 'turn-1' } };
+    return {};
+  }
+  reply(id, result) { this.replies.push([id, result]); }
+  replyError(id, msg) { this.replies.push([id, { error: msg }]); }
+  close() {}
+}
+
+test('codex: thread, turn, items and approvals over app-server', async () => {
+  const rpc = new FakeRpc();
+  const s = new CodexSession({ agent: 'codex', mode: 'task', cwd: '/w', autonomy: 'ask', addDirs: [] }, { bin: 'codex', env: {}, rpcFactory: () => rpc });
+  const evs = []; const reqs = []; let end = null; let sid = null;
+  s.on('event', (e) => evs.push(e)); s.on('request', (r) => reqs.push(r)); s.on('turnEnd', (e) => { end = e; }); s.on('session', (x) => { sid = x; });
+  await s.start();
+  assert.strictEqual(sid, 'thr-1');
+  const start = rpc.calls.find((c) => c[0] === 'thread/start')[1];
+  assert.strictEqual(start.approvalPolicy, 'untrusted');
+  await s.send('build it');
+  const turn = rpc.calls.find((c) => c[0] === 'turn/start')[1];
+  assert.deepStrictEqual(turn.input, [{ type: 'text', text: 'build it', text_elements: [] }]);
+  assert.strictEqual(turn.sandboxPolicy.type, 'workspaceWrite');
+
+  rpc.emit('notification', 'item/started', { threadId: 'thr-1', item: { type: 'commandExecution', id: 'c1', command: 'make' } });
+  rpc.emit('request', 'item/commandExecution/requestApproval', { threadId: 'thr-1', itemId: 'c1', command: 'make', reason: 'needs network' }, 77);
+  assert.strictEqual(reqs[0].summary, 'make');
+  s.respond(reqs[0].id, { decision: 'always' });
+  assert.deepStrictEqual(rpc.replies[0], [77, { decision: 'acceptForSession' }]);
+
+  rpc.emit('request', 'item/tool/requestUserInput', { questions: [{ id: 'q1', header: 'Pick', question: 'Which?', options: [{ label: 'A', description: '' }] }] }, 78);
+  s.respond(reqs[1].id, { answers: { q1: ['A'] } });
+  assert.deepStrictEqual(rpc.replies[1], [78, { answers: { q1: { answers: ['A'] } } }]);
+
+  rpc.emit('request', 'mcpServer/elicitation/request', {}, 79);
+  assert.strictEqual(rpc.replies[2][0], 79);
+
+  rpc.emit('notification', 'item/completed', { threadId: 'thr-1', item: { type: 'commandExecution', id: 'c1', aggregatedOutput: 'ok', exitCode: 0, status: 'completed' } });
+  rpc.emit('notification', 'item/completed', { threadId: 'thr-1', item: { type: 'fileChange', id: 'f1', status: 'completed', changes: [{ path: '/w/a.md', kind: { type: 'add' }, diff: '' }] } });
+  rpc.emit('notification', 'turn/plan/updated', { threadId: 'thr-1', plan: [{ step: 'one', status: 'completed' }, { step: 'two', status: 'inProgress' }] });
+  rpc.emit('notification', 'item/completed', { threadId: 'thr-1', item: { type: 'agentMessage', id: 'm', text: 'Done.' } });
+  rpc.emit('notification', 'thread/tokenUsage/updated', { threadId: 'thr-1', tokenUsage: { last: { inputTokens: 900, outputTokens: 50 }, total: {} } });
+  rpc.emit('notification', 'turn/completed', { threadId: 'thr-1', turn: { id: 'turn-1', status: 'completed' } });
+  assert.deepStrictEqual(evs.map((e) => e.kind), ['tool', 'tool_result', 'file_change', 'todo', 'text', 'usage', 'result']);
+  assert.strictEqual(evs[2].changes[0].change, 'add');
+  assert.strictEqual(evs[3].items[1].active, true);
+  assert.strictEqual(evs[5].inputTokens, 900);
+  assert.deepStrictEqual(end, { isError: false, text: 'Done.', interrupted: false });
+
+  // A later turn picks up a new permission level.
+  await s.setAutonomy({ agent: 'codex', mode: 'task', cwd: '/w', autonomy: 'full', addDirs: [] });
+  await s.send('again');
+  const t2 = rpc.calls.filter((c) => c[0] === 'turn/start')[1][1];
+  assert.strictEqual(t2.approvalPolicy, 'never');
+});
+
+test('codex: resume uses thread/resume', async () => {
+  const rpc = new FakeRpc();
+  const s = new CodexSession({ agent: 'codex', mode: 'chat', cwd: '/c', sessionId: 'old-thread' }, { bin: 'codex', env: {}, rpcFactory: () => rpc });
+  await s.start();
+  const r = rpc.calls.find((c) => c[0] === 'thread/resume')[1];
+  assert.strictEqual(r.threadId, 'old-thread');
+  assert.strictEqual(r.sandbox, 'read-only');
+});
+
+// ---------- Claude adapter: permission and question callbacks ----------
+
+test('claude: canUseTool waits for approval and maps answers', async () => {
+  const s = new ClaudeSession({ agent: 'claude', mode: 'task', cwd: '/w', autonomy: 'ask', addDirs: [] }, { env: {} });
+  const reqs = [];
+  s.on('request', (r) => reqs.push(r));
+  const ac = new AbortController();
+  const p1 = s.canUseTool('Bash', { command: 'rm -rf build' }, { signal: ac.signal, suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'rm -rf build' }], behavior: 'allow', destination: 'session' }] });
+  assert.strictEqual(reqs[0].summary, 'rm -rf build');
+  s.respond(reqs[0].id, { decision: 'always' });
+  const r1 = await p1;
+  assert.strictEqual(r1.behavior, 'allow');
+  assert.strictEqual(r1.updatedPermissions[0].type, 'addRules');
+
+  const p2 = s.canUseTool('Write', { file_path: '/w/a' }, { signal: ac.signal });
+  s.respond(reqs[1].id, { decision: 'deny' });
+  assert.strictEqual((await p2).behavior, 'deny');
+
+  const p3 = s.canUseTool('AskUserQuestion', { questions: [{ question: 'Pick one?', header: 'Pick', multiSelect: true, options: [{ label: 'A', description: 'a' }, { label: 'B', description: 'b' }] }] }, { signal: ac.signal });
+  assert.strictEqual(reqs[2].kind, 'question');
+  s.respond(reqs[2].id, { answers: { 'Pick one?': ['A', 'B'] } });
+  const r3 = await p3;
+  assert.deepStrictEqual(r3.updatedInput.answers, { 'Pick one?': 'A, B' });
+
+  const ac2 = new AbortController();
+  let cancelled = null; s.on('requestCancelled', (id) => { cancelled = id; });
+  const p4 = s.canUseTool('Bash', { command: 'x' }, { signal: ac2.signal });
+  ac2.abort();
+  assert.strictEqual((await p4).behavior, 'deny');
+  assert.strictEqual(cancelled, reqs[3].id);
+});
+
+test('claude: chats approve web tools in the callback and never ask', async () => {
+  const s = new ClaudeSession({ agent: 'claude', mode: 'chat', cwd: '/c' }, { env: {} });
+  let asked = false; s.on('request', () => { asked = true; });
+  const r = await s.canUseTool('WebSearch', { query: 'moe' }, { signal: new AbortController().signal });
+  assert.strictEqual(r.behavior, 'allow');
+  assert.strictEqual(asked, false);
+});
+
+test('InputQueue stays open between turns', async () => {
+  const q = new InputQueue();
+  const it = q[Symbol.asyncIterator]();
+  q.push(1);
+  assert.deepStrictEqual(await it.next(), { value: 1, done: false });
+  const later = it.next();
+  setTimeout(() => q.push(2), 10);
+  assert.deepStrictEqual(await later, { value: 2, done: false });
+  q.end();
+  assert.strictEqual((await it.next()).done, true);
+});
+
+// ---------- usage ----------
+
+test('usage: maps Claude and Codex readings', () => {
+  const o = mapClaudeOAuth({ five_hour: { utilization: 42.5, resets_at: '2026-12-15T05:00:00Z' }, seven_day: { utilization: 18, resets_at: '2026-12-20T00:00:00Z' }, limits: [{ kind: 'weekly_scoped', percent: 7, resets_at: '2026-12-20T00:00:00Z', scope: { model: { display_name: 'Fable' } } }], extra_usage: { is_enabled: true, used_credits: 3, monthly_limit: 50 } });
+  assert.deepStrictEqual(o.windows.map((w) => [w.label, w.usedPercent]), [['5h', 42.5], ['Week', 18], ['Week · Fable', 7]]);
+  assert.strictEqual(o.windows[0].resetsAt, Date.parse('2026-12-15T05:00:00Z'));
+  assert.deepStrictEqual(o.credits, { used: 3, limit: 50 });
+  const e = mapClaudeEvent({ status: 'allowed_warning', unifiedWindows: { five_hour: { utilization: 0.81, resetsAt: 1900000000 } } });
+  assert.strictEqual(Math.round(e.windows[0].usedPercent), 81);
+  assert.strictEqual(e.windows[0].resetsAt, 1900000000 * 1000);
+  assert.strictEqual(e.warning, true);
+  const single = mapClaudeEvent({ status: 'rejected', rateLimitType: 'seven_day', utilization: 1, resetsAt: 1900000000 });
+  assert.strictEqual(single.blocked, true);
+  assert.strictEqual(single.windows[0].label, 'Week');
+  const c = mapCodex({ rateLimits: { primary: { usedPercent: 10, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: 63, windowDurationMins: 10080 }, planType: 'plus', credits: { hasCredits: true, unlimited: false, balance: '12.5' } } });
+  assert.deepStrictEqual(c.windows.map((w) => [w.label, w.usedPercent]), [['5h', 10], ['Week', 63]]);
+  assert.strictEqual(c.plan, 'plus');
+  assert.deepStrictEqual(c.credits, { balance: '12.5' });
+});
+
+test('usage: polls Claude with the CLI sign-in and reads Codex from a live session', async () => {
+  const tm = manager();
+  const seen = [];
+  const usage = new UsageService({
+    settings: { get: () => ({ claudeUsagePolling: true }) }, tasks: tm,
+    readToken: async () => ({ accessToken: 'tok', expiresAt: Date.now() + 60000, subscriptionType: 'max' }),
+    fetchImpl: async (url, opts) => { seen.push([url, opts.headers]); return { ok: true, json: async () => ({ five_hour: { utilization: 30, resets_at: '2026-12-15T05:00:00Z' } }) }; },
+  });
+  const t = tm.create({ mode: 'chat', agent: 'codex', prompt: 'hi' });
+  await until(() => tm.get(t.id).status === 'done');
+  // The fake session also emitted a live rate-limit event for Claude.
+  assert.strictEqual(Math.round(usage.get().claude.windows[0].usedPercent), 42);
+  await usage.refresh();
+  const u = usage.get();
+  assert.strictEqual(seen[0][0], 'https://api.anthropic.com/api/oauth/usage');
+  assert.strictEqual(seen[0][1].Authorization, 'Bearer tok');
+  assert.strictEqual(seen[0][1]['anthropic-beta'], 'oauth-2025-04-20');
+  assert.strictEqual(u.claude.windows.find((w) => w.id === 'five_hour').usedPercent, 30);
+  assert.ok(u.claude.windows.some((w) => w.id === 'seven_day'), 'keeps the window only the live event reported');
+  assert.strictEqual(u.claude.plan, 'max');
+  assert.deepStrictEqual(u.codex.windows.map((w) => w.usedPercent), [10, 63]);
+});
+
+test('usage: expired sign-in is reported, not fetched', async () => {
+  let fetched = false;
+  const usage = new UsageService({ settings: { get: () => ({}) }, readToken: async () => ({ accessToken: 't', expiresAt: Date.now() - 1 }), fetchImpl: async () => { fetched = true; } });
+  await usage.refreshOne('claude');
+  assert.strictEqual(fetched, false);
+  assert.match(usage.get().claude.error, /expired/);
+});

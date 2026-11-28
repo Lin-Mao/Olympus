@@ -1,0 +1,191 @@
+// A long-lived Claude Code conversation driven through the Claude Agent SDK.
+// One `claude` process per conversation: messages stream in through an input queue,
+// tool permissions and questions come back through `canUseTool` and wait for the user.
+const { EventEmitter } = require('events');
+const crypto = require('crypto');
+const { ClaudeParser, claudeToolSummary } = require('../parsers');
+const { claudeOptions, claudePermissionMode } = require('./policy');
+
+let sdkPromise = null;
+function loadSdk() {
+  if (!sdkPromise) sdkPromise = import('@anthropic-ai/claude-agent-sdk');
+  return sdkPromise;
+}
+
+// An async iterable the SDK reads user messages from; it stays open between turns.
+class InputQueue {
+  constructor() { this.items = []; this.waiters = []; this.closed = false; }
+  push(item) {
+    if (this.closed) return;
+    const w = this.waiters.shift();
+    if (w) w({ value: item, done: false }); else this.items.push(item);
+  }
+  end() {
+    this.closed = true;
+    for (const w of this.waiters.splice(0)) w({ value: undefined, done: true });
+  }
+  [Symbol.asyncIterator]() {
+    return {
+      next: () => {
+        if (this.items.length) return Promise.resolve({ value: this.items.shift(), done: false });
+        if (this.closed) return Promise.resolve({ value: undefined, done: true });
+        return new Promise((resolve) => this.waiters.push(resolve));
+      },
+      return: () => { this.end(); return Promise.resolve({ value: undefined, done: true }); },
+    };
+  }
+}
+
+class ClaudeSession extends EventEmitter {
+  constructor(task, { env, executable } = {}) {
+    super();
+    this.task = task;
+    this.env = env;
+    this.executable = executable || null; // null: the runtime bundled with the SDK
+    this.input = new InputQueue();
+    this.parser = new ClaudeParser();
+    this.pending = new Map();   // request id -> { resolve, kind, toolName, input, suggestions }
+    this.alwaysAllow = new Set();
+    this.turnActive = false;
+    this.closed = false;
+    this.stderrTail = '';
+  }
+
+  async start() {
+    const { query } = await loadSdk();
+    const o = claudeOptions(this.task);
+    const options = {
+      cwd: this.task.cwd,
+      env: { ...this.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'agora' },
+      permissionMode: o.permissionMode,
+      allowDangerouslySkipPermissions: true, // lets the level be switched to Full later in the same chat
+      systemPrompt: { type: 'preset', preset: 'claude_code', append: o.append },
+      canUseTool: (name, input, opts) => this.canUseTool(name, input, opts),
+      stderr: (d) => { this.stderrTail = (this.stderrTail + d).slice(-4000); },
+    };
+    if (this.task.sessionId) options.resume = this.task.sessionId;
+    if (this.task.model) options.model = this.task.model;
+    if (o.allowedTools.length) options.allowedTools = o.allowedTools;
+    if (o.disallowedTools.length) options.disallowedTools = o.disallowedTools;
+    if (o.additionalDirectories.length) options.additionalDirectories = o.additionalDirectories;
+    if (this.executable) options.pathToClaudeCodeExecutable = this.executable;
+    this.query = query({ prompt: this.input, options });
+    this.loop = this.read();
+  }
+
+  async read() {
+    let error = null;
+    try {
+      for await (const msg of this.query) {
+        for (const ev of this.parser.parseEvent(msg)) {
+          if (ev.kind === 'session') { if (ev.sessionId) this.emit('session', ev.sessionId); continue; }
+          if (ev.kind === 'rate_limit') { this.emit('rateLimit', ev.info); continue; }
+          this.emit('event', ev);
+          if (ev.kind === 'result') { this.turnActive = false; this.emit('turnEnd', { isError: ev.isError, text: ev.text }); }
+        }
+      }
+    } catch (err) {
+      error = err;
+    }
+    this.closed = true;
+    this.cancelPending('The conversation ended.');
+    const msg = error ? (error.message || String(error)) : null;
+    if (this.turnActive) {
+      this.turnActive = false;
+      this.emit('turnEnd', { isError: true, text: msg || this.stderrTail.trim().split('\n').slice(-6).join('\n') || 'Claude Code exited.' });
+    }
+    this.emit('exit', { error: msg, stderr: this.stderrTail });
+  }
+
+  send(text) {
+    if (this.closed) throw new Error('This conversation is closed.');
+    this.turnActive = true;
+    this.input.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: this.task.sessionId || '' });
+  }
+
+  canUseTool(toolName, input, opts = {}) {
+    if (toolName !== 'AskUserQuestion' && (this.alwaysAllow.has(toolName) || (claudeOptions(this.task).autoAllow || []).includes(toolName))) {
+      return Promise.resolve({ behavior: 'allow', updatedInput: input });
+    }
+    const id = crypto.randomUUID();
+    let request;
+    if (toolName === 'AskUserQuestion' && Array.isArray(input.questions)) {
+      request = {
+        id, kind: 'question',
+        questions: input.questions.map((q) => ({
+          id: q.question, header: q.header || '', question: q.question || '', multiSelect: !!q.multiSelect,
+          options: (q.options || []).map((x) => ({ label: x.label, description: x.description || '' })),
+        })),
+      };
+    } else {
+      request = {
+        id, kind: 'approval', tool: toolName, summary: claudeToolSummary(toolName, input), detail: input,
+        reason: opts.decisionReason || (opts.blockedPath ? `Needs access to ${opts.blockedPath}` : ''),
+        canAlways: true,
+      };
+    }
+    return new Promise((resolve) => {
+      this.pending.set(id, { resolve, kind: request.kind, toolName, input, suggestions: opts.suggestions || [] });
+      if (opts.signal) {
+        opts.signal.addEventListener('abort', () => {
+          if (!this.pending.has(id)) return;
+          this.pending.delete(id);
+          this.emit('requestCancelled', id);
+          resolve({ behavior: 'deny', message: 'Cancelled.' });
+        }, { once: true });
+      }
+      this.emit('request', request);
+    });
+  }
+
+  // response: approval -> { decision: 'allow' | 'always' | 'deny', message? }
+  //           question -> { answers: { [questionId]: string[] } }
+  respond(id, response = {}) {
+    const p = this.pending.get(id);
+    if (!p) return false;
+    this.pending.delete(id);
+    if (p.kind === 'question') {
+      const answers = {};
+      for (const [q, a] of Object.entries(response.answers || {})) answers[q] = (Array.isArray(a) ? a : [a]).join(', ');
+      if (!Object.keys(answers).length) p.resolve({ behavior: 'deny', message: 'The user skipped the question.' });
+      else p.resolve({ behavior: 'allow', updatedInput: { ...p.input, answers } });
+    } else if (response.decision === 'allow' || response.decision === 'always') {
+      const result = { behavior: 'allow', updatedInput: p.input };
+      if (response.decision === 'always') {
+        if (p.suggestions.length) result.updatedPermissions = p.suggestions;
+        else this.alwaysAllow.add(p.toolName);
+      }
+      p.resolve(result);
+    } else {
+      p.resolve({ behavior: 'deny', message: response.message || 'The user denied this action.' });
+    }
+    return true;
+  }
+
+  cancelPending(message) {
+    for (const [id, p] of this.pending) {
+      p.resolve({ behavior: 'deny', message });
+      this.emit('requestCancelled', id);
+    }
+    this.pending.clear();
+  }
+
+  async interrupt() {
+    this.cancelPending('Stopped by the user.');
+    if (this.query && !this.closed) { try { await this.query.interrupt(); } catch { /* already idle */ } }
+  }
+
+  async setAutonomy(task) {
+    this.task = task;
+    if (this.query && !this.closed) { try { await this.query.setPermissionMode(claudePermissionMode(task)); } catch { /* applies next start */ } }
+  }
+
+  close() {
+    if (this.closed) return;
+    this.cancelPending('The conversation was closed.');
+    this.input.end();
+    try { this.query?.close(); } catch { /* gone */ }
+  }
+}
+
+module.exports = { ClaudeSession, InputQueue };

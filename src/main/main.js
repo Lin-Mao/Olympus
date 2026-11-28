@@ -1,0 +1,162 @@
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, net } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { Settings } = require('./settings');
+const { TaskManager } = require('./tasks');
+const { TerminalManager } = require('./terminals');
+const history = require('./history');
+const { getEnv, resolveAgents } = require('./env');
+const { UsageService } = require('./usage');
+
+app.setName('Agora');
+
+let win = null;
+let settings; let tasks; let terms; let usage;
+
+function send(channel, ...args) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1400, height: 900, minWidth: 900, minHeight: 560,
+    title: 'Agora',
+    backgroundColor: '#15171c',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  // Links in agent output open in the default browser, never inside the app.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+}
+
+function handle(channel, fn) {
+  ipcMain.handle(channel, async (_e, ...args) => {
+    try { return { ok: true, value: await fn(...args) }; }
+    catch (err) { return { ok: false, error: err.message || String(err) }; }
+  });
+}
+
+app.whenReady().then(async () => {
+  const dataDir = app.getPath('userData');
+  settings = new Settings(dataDir);
+  tasks = new TaskManager(dataDir, settings);
+  terms = new TerminalManager(settings);
+
+  usage = new UsageService({ settings, tasks, getEnv, resolveAgents, fetchImpl: (url, opts) => net.fetch(url, opts) });
+  usage.isPaused = () => !win || win.isDestroyed() || !win.isVisible();
+
+  tasks.on('task', (t) => { send('task:update', t); updateBadge(); });
+  tasks.on('event', (id, ev) => send('task:event', id, ev));
+  tasks.on('removed', (id) => { send('task:removed', id); updateBadge(); });
+  tasks.on('attention', (t, kind) => notify(t, kind));
+  usage.on('update', (u) => send('usage:update', u));
+  terms.on('data', (id, data) => send('term:data', id, data));
+  terms.on('exit', (id, code) => send('term:exit', id, code));
+
+  // App
+  handle('app:info', async () => {
+    const env = await getEnv();
+    const bins = await resolveAgents(settings.get());
+    return { agents: bins, sources: history.sources(env), dataDir, platform: process.platform };
+  });
+  handle('settings:get', () => settings.get());
+  handle('settings:set', (patch) => settings.set(patch));
+  handle('dialog:folder', async (defaultPath) => {
+    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], defaultPath });
+    return r.canceled ? null : r.filePaths[0];
+  });
+  handle('shell:open', (p) => shell.openPath(p));
+  handle('shell:reveal', (p) => { shell.showItemInFolder(p); return true; });
+
+  // Tasks
+  handle('tasks:list', () => tasks.list());
+  handle('tasks:events', (id) => tasks.events(id));
+  handle('tasks:create', (opts) => tasks.create(opts));
+  handle('tasks:send', (id, text) => tasks.send(id, text));
+  handle('tasks:respond', (id, requestId, response) => tasks.respond(id, requestId, response));
+  handle('tasks:setAutonomy', (id, level) => tasks.setAutonomy(id, level));
+  handle('tasks:release', (id) => tasks.closeSession(id));
+  handle('tasks:removePending', (id, pid) => tasks.removePending(id, pid));
+  handle('tasks:sendPendingNow', (id, pid) => tasks.sendPendingNow(id, pid));
+  handle('tasks:continueSession', async (opts) => {
+    // Continue a CLI session from History: show its transcript, then resume it.
+    const imported = history.transcript(opts.file, opts.agent).filter((i) => i.role !== 'note').map((i) => (
+      i.role === 'user' ? { kind: 'user', text: i.text } : i.role === 'assistant' ? { kind: 'text', text: i.text } : { kind: 'note', text: i.text }
+    ));
+    return tasks.create({ ...opts, importedEvents: imported });
+  });
+
+  // Usage
+  handle('usage:get', () => usage.get());
+  handle('usage:refresh', () => usage.refresh());
+  handle('tasks:stop', (id) => tasks.stop(id));
+  handle('tasks:remove', (id) => tasks.remove(id));
+  handle('tasks:files', (id) => tasks.files(id));
+
+  // Terminals
+  handle('term:create', (opts) => terms.create(opts));
+  handle('term:list', () => terms.list());
+  handle('term:close', (id) => terms.close(id));
+  ipcMain.on('term:write', (_e, id, data) => terms.write(id, data));
+  ipcMain.on('term:resize', (_e, id, cols, rows) => terms.resize(id, cols, rows));
+
+  // History
+  handle('history:list', async () => history.listSessions(await getEnv()));
+  handle('history:transcript', (file, agent) => history.transcript(file, agent));
+  handle('history:search', async (files, q) => history.searchContent(files, q));
+
+  // Make sure the default task folder exists.
+  fs.mkdirSync(settings.get().taskRoot, { recursive: true });
+
+  createWindow();
+  usage.start();
+  win.on('focus', () => {
+    const u = usage.get();
+    const stale = (p) => !u[p].updatedAt || Date.now() - u[p].updatedAt > 5 * 60 * 1000;
+    if (stale('claude') || stale('codex')) usage.refresh().catch(() => {});
+  });
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+});
+
+function updateBadge() {
+  if (!tasks) return;
+  const n = tasks.waitingCount();
+  if (process.platform === 'darwin' && app.dock) app.dock.setBadge(n ? String(n) : '');
+  else app.setBadgeCount?.(n);
+}
+
+// Tell the person when a conversation needs them or finishes, unless they are looking at Agora.
+function notify(t, kind) {
+  if (!settings.get().notifications || !Notification.isSupported()) return;
+  if (win && !win.isDestroyed() && win.isFocused()) return;
+  const who = t.agent === 'codex' ? 'Codex' : 'Claude';
+  const body = { request: `${who} needs your approval or an answer.`, done: `${who} finished.`, failed: `${who} stopped with an error.` }[kind];
+  if (!body) return;
+  const n = new Notification({ title: t.title, body, silent: kind === 'done' });
+  n.on('click', () => {
+    if (!win || win.isDestroyed()) return;
+    win.show(); win.focus();
+    send('app:open', { id: t.id, mode: t.mode });
+  });
+  n.show();
+}
+
+app.on('before-quit', () => {
+  if (usage) usage.stop();
+  if (tasks) tasks.stopAll();
+  if (terms) terms.closeAll();
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});

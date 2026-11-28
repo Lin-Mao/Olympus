@@ -1,0 +1,59 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+async function call(channel, ...args) {
+  const r = await ipcRenderer.invoke(channel, ...args);
+  if (!r.ok) throw new Error(r.error);
+  return r.value;
+}
+
+function on(channel, fn) {
+  const listener = (_e, ...args) => fn(...args);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
+contextBridge.exposeInMainWorld('agora', {
+  info: () => call('app:info'),
+  settings: { get: () => call('settings:get'), set: (p) => call('settings:set', p) },
+  pickFolder: (defaultPath) => call('dialog:folder', defaultPath),
+  openPath: (p) => call('shell:open', p),
+  reveal: (p) => call('shell:reveal', p),
+  tasks: {
+    list: () => call('tasks:list'),
+    events: (id) => call('tasks:events', id),
+    create: (opts) => call('tasks:create', opts),
+    send: (id, text) => call('tasks:send', id, text),
+    stop: (id) => call('tasks:stop', id),
+    remove: (id) => call('tasks:remove', id),
+    files: (id) => call('tasks:files', id),
+    respond: (id, requestId, response) => call('tasks:respond', id, requestId, response),
+    setAutonomy: (id, level) => call('tasks:setAutonomy', id, level),
+    release: (id) => call('tasks:release', id),
+    removePending: (id, pid) => call('tasks:removePending', id, pid),
+    sendPendingNow: (id, pid) => call('tasks:sendPendingNow', id, pid),
+    continueSession: (opts) => call('tasks:continueSession', opts),
+    onUpdate: (fn) => on('task:update', fn),
+    onEvent: (fn) => on('task:event', fn),
+    onRemoved: (fn) => on('task:removed', fn),
+  },
+  terms: {
+    create: (opts) => call('term:create', opts),
+    list: () => call('term:list'),
+    close: (id) => call('term:close', id),
+    write: (id, data) => ipcRenderer.send('term:write', id, data),
+    resize: (id, cols, rows) => ipcRenderer.send('term:resize', id, cols, rows),
+    onData: (fn) => on('term:data', fn),
+    onExit: (fn) => on('term:exit', fn),
+  },
+  usage: {
+    get: () => call('usage:get'),
+    refresh: () => call('usage:refresh'),
+    onUpdate: (fn) => on('usage:update', fn),
+  },
+  onOpen: (fn) => on('app:open', fn),
+  history: {
+    list: () => call('history:list'),
+    transcript: (file, agent) => call('history:transcript', file, agent),
+    search: (files, q) => call('history:search', files, q),
+  },
+});

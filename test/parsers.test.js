@@ -1,0 +1,54 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const { ClaudeParser, LineBuffer } = require('../src/main/parsers');
+
+const claudeStream = [
+  { type: 'system', subtype: 'init', session_id: 'S1', model: 'claude-opus', cwd: '/w', tools: [] },
+  { type: 'assistant', session_id: 'S1', message: { content: [{ type: 'text', text: 'Planning.' }, { type: 'tool_use', id: 't0', name: 'TodoWrite', input: { todos: [{ content: 'Read', status: 'completed' }, { content: 'Write', status: 'in_progress' }] } }] } },
+  { type: 'assistant', session_id: 'S1', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls -la' } }] } },
+  { type: 'user', session_id: 'S1', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'a.txt' }], is_error: false }] } },
+  { type: 'assistant', session_id: 'S1', parent_tool_use_id: 'x', message: { content: [{ type: 'text', text: 'subagent noise' }] } },
+  { type: 'result', subtype: 'success', is_error: false, result: 'Done. Wrote a.txt', session_id: 'S1', total_cost_usd: 0.12, num_turns: 3, duration_ms: 5000, usage: { input_tokens: 10, cache_read_input_tokens: 90, output_tokens: 20 } },
+];
+
+test('claude stream-json is normalised', () => {
+  const p = new ClaudeParser();
+  const evs = claudeStream.flatMap((e) => p.parseLine(JSON.stringify(e)));
+  const kinds = evs.map((e) => e.kind);
+  assert.deepStrictEqual(kinds, ['session', 'text', 'todo', 'tool', 'tool_result', 'usage', 'result', 'session']);
+  assert.strictEqual(evs[2].items[1].active, true);
+  assert.strictEqual(evs[3].summary, 'ls -la');
+  assert.strictEqual(evs[4].text, 'a.txt');
+  assert.strictEqual(evs[5].inputTokens, 100);
+  assert.strictEqual(evs[5].costUsd, 0.12);
+  assert.strictEqual(evs[6].isError, false);
+});
+
+test('claude error result is flagged', () => {
+  const p = new ClaudeParser();
+  const [, res] = p.parseLine(JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: true, session_id: 'S' }));
+  assert.strictEqual(res.kind, 'result');
+  assert.strictEqual(res.isError, true);
+});
+
+test('non-JSON lines become raw events', () => {
+  assert.deepStrictEqual(new ClaudeParser().parseLine('hello'), [{ kind: 'raw', text: 'hello' }]);
+  assert.deepStrictEqual(new ClaudeParser().parseLine('   '), []);
+});
+
+test('LineBuffer splits across chunks', () => {
+  const lines = [];
+  const b = new LineBuffer((l) => lines.push(l));
+  b.push('{"a":1}\n{"b"');
+  b.push(':2}\r\npartial');
+  b.flush();
+  assert.deepStrictEqual(lines, ['{"a":1}', '{"b":2}', 'partial']);
+});
+
+test('SDK messages parse the same way, plus rate-limit events', () => {
+  const p = new ClaudeParser();
+  const [ev] = p.parseEvent({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.3 } });
+  assert.strictEqual(ev.kind, 'rate_limit');
+  assert.strictEqual(ev.info.utilization, 0.3);
+  assert.deepStrictEqual(p.parseEvent({ type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }] } }), [{ kind: 'text', text: 'hi' }]);
+});

@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:">
+  <title>Agora</title>
+  <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <nav id="rail">
+      <div class="rail-drag"></div>
+      <div class="brand" title="Agora">A</div>
+      <button class="rail-btn active" data-view="chat" title="Chat (⌘1)"><span class="ico">❝</span><span>Chat</span></button>
+      <button class="rail-btn" data-view="tasks" title="Tasks (⌘2)"><span class="ico">◆</span><span>Tasks</span></button>
+      <button class="rail-btn" data-view="terminals" title="Terminals (⌘3)"><span class="ico">▤</span><span>Terminals</span></button>
+      <button class="rail-btn" data-view="history" title="History (⌘4)"><span class="ico">↺</span><span>History</span></button>
+      <div class="rail-spacer"></div>
+      <button class="rail-btn" data-view="settings" title="Settings (⌘,)"><span class="ico">⚙</span><span>Settings</span></button>
+    </nav>
+
+    <!-- Chat -->
+    <section class="view active" id="view-chat">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <h2>Chats</h2>
+          <button id="new-chat-btn" class="btn primary small" title="New chat (⌘N)">+ New</button>
+        </div>
+        <div id="chat-list" class="list"></div>
+      </aside>
+      <main class="main" id="chat-main"></main>
+    </section>
+
+    <!-- Tasks -->
+    <section class="view" id="view-tasks">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <h2>Tasks</h2>
+          <button id="new-task-btn" class="btn primary small" title="New task (⌘N)">+ New</button>
+        </div>
+        <div id="task-list" class="list"></div>
+      </aside>
+      <main class="main" id="task-main"></main>
+    </section>
+
+    <!-- Terminals -->
+    <section class="view" id="view-terminals">
+      <div class="term-bar">
+        <div id="term-tabs" class="tabs"></div>
+        <div class="term-actions">
+          <button class="btn small" data-new-term="claude">+ Claude</button>
+          <button class="btn small" data-new-term="codex">+ Codex</button>
+          <button class="btn small ghost" data-new-term="shell">+ Shell</button>
+        </div>
+      </div>
+      <div id="term-stage" class="term-stage">
+        <div class="empty" id="term-empty">
+          <p>Run Claude Code, Codex or a shell side by side.</p>
+          <p class="muted">Each terminal starts in a folder you pick. Interactive sessions are saved by the CLI itself, so they also show up in History.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- History -->
+    <section class="view" id="view-history">
+      <aside class="sidebar wide">
+        <div class="sidebar-head col">
+          <div class="row">
+            <h2>History</h2>
+            <button id="hist-refresh" class="btn small ghost" title="Rescan">Refresh</button>
+          </div>
+          <div class="seg" id="hist-filter">
+            <button class="active" data-agent="all">All</button>
+            <button data-agent="claude">Claude</button>
+            <button data-agent="codex">Codex</button>
+          </div>
+          <input id="hist-search" class="input" placeholder="Filter by title, folder or first message">
+          <button id="hist-deep" class="btn small ghost">Search inside sessions</button>
+        </div>
+        <div id="hist-list" class="list"></div>
+      </aside>
+      <main class="main" id="hist-main"></main>
+    </section>
+
+    <!-- Settings -->
+    <section class="view" id="view-settings">
+      <main class="main narrow" id="settings-main"></main>
+    </section>
+  </div>
+  <footer id="statusbar"><div id="usage"></div><div class="sb-spacer"></div><div id="sb-waiting"></div></footer>
+  <div id="toast"></div>
+
+  <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
+  <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

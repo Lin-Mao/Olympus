@@ -1,0 +1,71 @@
+// What each permission level and mode means for each CLI.
+//
+// Levels (tasks):  ask   - every action that needs permission waits for your approval
+//                  edits - file edits run on their own; commands still ask
+//                  auto  - the agent's own safety review decides
+//                  full  - no checks, no sandbox
+// Chats are plain conversations: read-only, web search allowed, nothing to approve.
+
+const LEVELS = ['ask', 'edits', 'auto', 'full'];
+
+const COWORK_PROMPT = (cwd) => [
+  `You are working on a task in the folder ${cwd}, in a long-running conversation with the user.`,
+  'Save every deliverable (documents, data, code, figures) as files in that folder, using clear file names.',
+  'When you finish a piece of work, reply with a short summary and the list of files you produced or changed.',
+  'If you need a decision from the user, ask with the AskUserQuestion tool instead of guessing.',
+].join(' ');
+
+const CHAT_PROMPT = [
+  'You are chatting with the user in Agora, a desktop chat app. This is a conversation, not a coding task.',
+  'Answer directly and conversationally, using Markdown when it helps. There is no project folder:',
+  'do not create or edit files. Search the web when the question needs current information.',
+].join(' ');
+
+const CLAUDE_CHAT_TOOLS = ['WebSearch', 'WebFetch'];
+const CLAUDE_CHAT_BLOCKED = ['Bash', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Task'];
+
+function normalizeLevel(level, fallback = 'ask') {
+  return LEVELS.includes(level) ? level : fallback;
+}
+
+function claudeOptions(task) {
+  if (task.mode === 'chat') {
+    return {
+      permissionMode: 'default',
+      allowedTools: [],
+      autoAllow: CLAUDE_CHAT_TOOLS,   // approved in canUseTool, so nothing bypasses the callback
+      disallowedTools: CLAUDE_CHAT_BLOCKED,
+      append: CHAT_PROMPT,
+      additionalDirectories: [],
+    };
+  }
+  const level = normalizeLevel(task.autonomy);
+  return {
+    permissionMode: { ask: 'default', edits: 'acceptEdits', auto: 'auto', full: 'bypassPermissions' }[level],
+    allowedTools: [],
+    autoAllow: [],
+    disallowedTools: [],
+    append: COWORK_PROMPT(task.cwd),
+    additionalDirectories: task.addDirs || [],
+  };
+}
+
+function claudePermissionMode(task) { return claudeOptions(task).permissionMode; }
+
+// Codex app-server thread and turn settings.
+function codexPolicy(task) {
+  if (task.mode === 'chat') {
+    return { approvalPolicy: 'never', sandbox: 'read-only', sandboxPolicy: { type: 'readOnly', networkAccess: true }, approvalsReviewer: 'user', developerInstructions: CHAT_PROMPT };
+  }
+  const level = normalizeLevel(task.autonomy);
+  const write = { type: 'workspaceWrite', writableRoots: task.addDirs || [], networkAccess: false };
+  const base = { developerInstructions: COWORK_PROMPT(task.cwd) };
+  switch (level) {
+    case 'full': return { ...base, approvalPolicy: 'never', sandbox: 'danger-full-access', sandboxPolicy: { type: 'dangerFullAccess' }, approvalsReviewer: 'user' };
+    case 'auto': return { ...base, approvalPolicy: 'on-request', sandbox: 'workspace-write', sandboxPolicy: write, approvalsReviewer: 'auto_review' };
+    case 'edits': return { ...base, approvalPolicy: 'on-request', sandbox: 'workspace-write', sandboxPolicy: write, approvalsReviewer: 'user' };
+    default: return { ...base, approvalPolicy: 'untrusted', sandbox: 'workspace-write', sandboxPolicy: write, approvalsReviewer: 'user' };
+  }
+}
+
+module.exports = { normalizeLevel, claudeOptions, claudePermissionMode, codexPolicy };

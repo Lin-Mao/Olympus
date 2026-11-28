@@ -1,0 +1,225 @@
+// Read session history that Claude Code and Codex write to disk.
+//   Claude Code: $CLAUDE_CONFIG_DIR or ~/.claude, then projects/<encoded-cwd>/<session-id>.jsonl
+//   Codex:       $CODEX_HOME or ~/.codex, then sessions/YYYY/MM/DD/rollout-*.jsonl
+const fs = require('fs');
+const path = require('path');
+const { claudeHome, codexHome } = require('./env');
+const { claudeToolSummary } = require('./parsers');
+
+const HEAD_BYTES = 256 * 1024;
+const cache = new Map(); // file -> { mtimeMs, meta }
+
+function readHead(file, bytes = HEAD_BYTES) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(bytes);
+    const n = fs.readSync(fd, buf, 0, bytes, 0);
+    const text = buf.subarray(0, n).toString('utf8');
+    // Drop a partial last line if we did not read the whole file.
+    return n === bytes ? text.slice(0, text.lastIndexOf('\n')) : text;
+  } finally { fs.closeSync(fd); }
+}
+
+function parseLines(text) {
+  const out = [];
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try { out.push(JSON.parse(line)); } catch { /* skip */ }
+  }
+  return out;
+}
+
+function textOf(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content.map((c) => {
+      if (!c) return '';
+      if (typeof c === 'string') return c;
+      if (c.type === 'text' || c.type === 'input_text' || c.type === 'output_text') return c.text || '';
+      return '';
+    }).filter(Boolean).join('\n');
+  }
+  return '';
+}
+
+// Messages that are machine-generated scaffolding rather than something the person typed.
+function isScaffold(text) {
+  const t = (text || '').trim();
+  return !t || t.startsWith('<') || t.startsWith('# AGENTS.md') || t.startsWith('Caveat:') || t.startsWith('[Request interrupted');
+}
+
+function oneLine(s, n = 140) {
+  const t = (s || '').replace(/\s+/g, ' ').trim();
+  return t.length > n ? t.slice(0, n - 1) + '…' : t;
+}
+
+function walkJsonl(root, maxDepth, out = [], depth = 0) {
+  let entries = [];
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return out; }
+  for (const e of entries) {
+    const full = path.join(root, e.name);
+    if (e.isDirectory() && depth < maxDepth) walkJsonl(full, maxDepth, out, depth + 1);
+    else if (e.isFile() && e.name.endsWith('.jsonl')) out.push(full);
+  }
+  return out;
+}
+
+// ---------- Claude Code ----------
+
+function claudeMeta(file) {
+  const lines = parseLines(readHead(file));
+  let cwd = null; let sessionId = path.basename(file, '.jsonl'); let title = null; let first = null; let startedAt = null; let gitBranch = null;
+  let count = 0;
+  for (const ev of lines) {
+    if (ev.type === 'summary' && ev.summary && !title) title = ev.summary;
+    if ((ev.type === 'custom-title' || ev.type === 'ai-title') && (ev.customTitle || ev.title)) title = ev.customTitle || ev.title;
+    if (ev.cwd && !cwd) cwd = ev.cwd;
+    if (ev.gitBranch && !gitBranch) gitBranch = ev.gitBranch;
+    if (ev.sessionId) sessionId = ev.sessionId;
+    if (ev.timestamp && !startedAt) startedAt = Date.parse(ev.timestamp) || null;
+    if (ev.type === 'user' && !ev.isMeta && ev.message) {
+      const t = textOf(ev.message.content);
+      if (!isScaffold(t)) { count += 1; if (!first) first = t; }
+    }
+    if (ev.type === 'assistant') count += 1;
+  }
+  return { agent: 'claude', sessionId, cwd, title: oneLine(title || first || '(no messages)'), firstMessage: oneLine(first, 400), gitBranch, startedAt, messagesInHead: count };
+}
+
+function claudeTranscript(file) {
+  const items = [];
+  for (const ev of parseLines(fs.readFileSync(file, 'utf8'))) {
+    const t = Date.parse(ev.timestamp) || null;
+    if (ev.isSidechain) continue;
+    if (ev.type === 'user' && ev.message && !ev.isMeta) {
+      const content = ev.message.content;
+      if (typeof content === 'string') { if (!isScaffold(content)) items.push({ role: 'user', text: content, t }); continue; }
+      for (const b of content || []) {
+        if (b.type === 'text' && !isScaffold(b.text)) items.push({ role: 'user', text: b.text, t });
+      }
+    } else if (ev.type === 'assistant' && ev.message) {
+      for (const b of ev.message.content || []) {
+        if (b.type === 'text' && b.text && b.text.trim()) items.push({ role: 'assistant', text: b.text, t });
+        else if (b.type === 'tool_use') items.push({ role: 'tool', text: `${b.name}: ${oneLine(claudeToolSummary(b.name, b.input), 200)}`, t });
+      }
+    }
+  }
+  return items;
+}
+
+// ---------- Codex ----------
+
+function codexMeta(file) {
+  const lines = parseLines(readHead(file));
+  let cwd = null; let sessionId = null; let first = null; let startedAt = null; let title = null; let count = 0; let model = null;
+  for (const ev of lines) {
+    const p = ev.payload || {};
+    if (ev.type === 'session_meta') {
+      sessionId = p.id || sessionId; cwd = p.cwd || cwd; startedAt = Date.parse(p.timestamp || ev.timestamp) || startedAt;
+      if (p.thread_name || p.name) title = p.thread_name || p.name;
+    }
+    if (ev.type === 'turn_context' && p.model && !model) model = p.model;
+    if (ev.type === 'event_msg' && p.type === 'user_message') {
+      const t = p.message || '';
+      if (!isScaffold(t)) { count += 1; if (!first) first = t; }
+    }
+    if (ev.type === 'event_msg' && p.type === 'agent_message') count += 1;
+    if (!first && ev.type === 'response_item' && p.type === 'message' && p.role === 'user') {
+      const t = textOf(p.content);
+      if (!isScaffold(t)) first = t;
+    }
+  }
+  if (!sessionId) {
+    const m = path.basename(file).match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+    sessionId = m ? m[1] : path.basename(file, '.jsonl');
+  }
+  return { agent: 'codex', sessionId, cwd, title: oneLine(title || first || '(no messages)'), firstMessage: oneLine(first, 400), model, startedAt, messagesInHead: count };
+}
+
+function codexTranscript(file) {
+  const items = [];
+  let sawEventMessages = false;
+  const lines = parseLines(fs.readFileSync(file, 'utf8'));
+  for (const ev of lines) if (ev.type === 'event_msg' && (ev.payload || {}).type === 'user_message') { sawEventMessages = true; break; }
+  for (const ev of lines) {
+    const p = ev.payload || {};
+    const t = Date.parse(ev.timestamp) || null;
+    if (sawEventMessages && ev.type === 'event_msg') {
+      if (p.type === 'user_message' && !isScaffold(p.message)) items.push({ role: 'user', text: p.message, t });
+      else if (p.type === 'agent_message' && p.message) items.push({ role: 'assistant', text: p.message, t });
+    } else if (!sawEventMessages && ev.type === 'response_item' && p.type === 'message') {
+      const text = textOf(p.content);
+      if (p.role === 'user' && !isScaffold(text)) items.push({ role: 'user', text, t });
+      if (p.role === 'assistant' && text) items.push({ role: 'assistant', text, t });
+    }
+    if (ev.type === 'response_item' && (p.type === 'function_call' || p.type === 'local_shell_call' || p.type === 'custom_tool_call')) {
+      let summary = '';
+      try {
+        const a = typeof p.arguments === 'string' ? JSON.parse(p.arguments) : (p.arguments || p.action || {});
+        summary = Array.isArray(a.command) ? a.command.join(' ') : (a.command || a.cmd || p.input || '');
+      } catch { summary = p.arguments || p.input || ''; }
+      items.push({ role: 'tool', text: `${p.name || 'shell'}: ${oneLine(String(summary), 200)}`, t });
+    }
+  }
+  return items;
+}
+
+// ---------- public API ----------
+
+function sources(env) {
+  return {
+    claude: path.join(claudeHome(env), 'projects'),
+    codex: path.join(codexHome(env), 'sessions'),
+  };
+}
+
+function listSessions(env, agents = ['claude', 'codex']) {
+  const src = sources(env);
+  const out = [];
+  const seen = new Set();
+  for (const agent of agents) {
+    const files = agent === 'claude' ? walkJsonl(src.claude, 1) : walkJsonl(src.codex, 4);
+    for (const file of files) {
+      seen.add(file);
+      let st;
+      try { st = fs.statSync(file); } catch { continue; }
+      if (st.size === 0) continue;
+      let hit = cache.get(file);
+      if (!hit || hit.mtimeMs !== st.mtimeMs) {
+        try {
+          const meta = agent === 'claude' ? claudeMeta(file) : codexMeta(file);
+          hit = { mtimeMs: st.mtimeMs, meta };
+          cache.set(file, hit);
+        } catch { continue; }
+      }
+      if (hit.meta.messagesInHead === 0 && hit.meta.title === '(no messages)') continue;
+      out.push({ ...hit.meta, file, size: st.size, updatedAt: st.mtimeMs });
+    }
+  }
+  for (const k of cache.keys()) if (!seen.has(k)) cache.delete(k);
+  return { sessions: out.sort((a, b) => b.updatedAt - a.updatedAt), sources: src };
+}
+
+function transcript(file, agent) {
+  const items = agent === 'codex' ? codexTranscript(file) : claudeTranscript(file);
+  return items.length > 600 ? [{ role: 'note', text: `Showing the last 600 of ${items.length} entries.` }, ...items.slice(-600)] : items;
+}
+
+// Full-text search inside session files. Returns the files that contain the query.
+async function searchContent(files, query) {
+  const q = query.toLowerCase();
+  const hits = [];
+  for (const file of files) {
+    try {
+      const text = await fs.promises.readFile(file, 'utf8');
+      const i = text.toLowerCase().indexOf(q);
+      if (i >= 0) {
+        const snippet = text.slice(Math.max(0, i - 60), i + q.length + 80).replace(/\\n/g, ' ').replace(/\s+/g, ' ');
+        hits.push({ file, snippet });
+      }
+    } catch { /* skip */ }
+  }
+  return hits;
+}
+
+module.exports = { listSessions, transcript, searchContent, sources };

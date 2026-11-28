@@ -1,0 +1,139 @@
+// Turn Claude Code's stream-json / Agent SDK messages into the common event shape used by the UI.
+// (Codex app-server notifications are mapped in sessions/codex-session.js.)
+//
+// Common events (all also get `t`, a timestamp, added by the caller):
+//   { kind: 'session', sessionId, model? }
+//   { kind: 'text', text }                 assistant prose
+//   { kind: 'thinking', text }
+//   { kind: 'tool', id, name, summary, detail? }
+//   { kind: 'tool_result', id, text, isError }
+//   { kind: 'file_change', changes: [{ path, change }] }
+//   { kind: 'todo', items: [{ text, done }] }
+//   { kind: 'usage', costUsd?, inputTokens?, outputTokens?, turns?, durationMs? }
+//   { kind: 'result', text, isError }
+//   { kind: 'error', text }
+//   { kind: 'rate_limit', info }           plan usage reported by Claude Code (not stored)
+//   { kind: 'raw', text }                  anything we do not recognise
+// The conversation log also holds: user, note, request, request_resolved (see tasks.js).
+
+const MAX_RESULT_CHARS = 4000;
+
+function clip(s, n = MAX_RESULT_CHARS) {
+  if (typeof s !== 'string') s = s == null ? '' : JSON.stringify(s);
+  return s.length > n ? s.slice(0, n) + `\n… (${s.length - n} more characters)` : s;
+}
+
+function toolResultText(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content.map((c) => (c && c.type === 'text' ? c.text : c && c.type === 'image' ? '[image]' : '')).join('\n');
+  }
+  return content == null ? '' : JSON.stringify(content);
+}
+
+function claudeToolSummary(name, input = {}) {
+  switch (name) {
+    case 'Bash': return input.command || '';
+    case 'Read': case 'Write': case 'Edit': case 'MultiEdit': case 'NotebookEdit':
+      return input.file_path || input.notebook_path || '';
+    case 'Grep': return `${input.pattern || ''}${input.path ? '  in ' + input.path : ''}`;
+    case 'Glob': return input.pattern || '';
+    case 'WebFetch': return input.url || '';
+    case 'WebSearch': return input.query || '';
+    case 'Task': case 'Agent': return input.description || input.prompt || '';
+    default: {
+      const first = Object.values(input).find((v) => typeof v === 'string');
+      return first || '';
+    }
+  }
+}
+
+class ClaudeParser {
+  parseLine(line) {
+    let ev;
+    try { ev = JSON.parse(line); } catch { return line.trim() ? [{ kind: 'raw', text: line }] : []; }
+    return this.parseEvent(ev);
+  }
+
+  // The Agent SDK yields the same message objects that `claude -p --output-format stream-json` prints.
+  parseEvent(ev) {
+    const out = [];
+    if (!ev || typeof ev !== 'object') return out;
+    switch (ev.type) {
+      case 'rate_limit_event':
+        if (ev.rate_limit_info) out.push({ kind: 'rate_limit', info: ev.rate_limit_info });
+        break;
+      case 'system':
+        if (ev.subtype === 'init') out.push({ kind: 'session', sessionId: ev.session_id, model: ev.model });
+        break;
+      case 'assistant': {
+        if (ev.parent_tool_use_id) break; // subagent chatter; the parent tool call already shows it
+        const content = (ev.message && ev.message.content) || [];
+        for (const block of content) {
+          if (block.type === 'text' && block.text && block.text.trim()) out.push({ kind: 'text', text: block.text });
+          else if (block.type === 'thinking' && block.thinking) out.push({ kind: 'thinking', text: block.thinking });
+          else if (block.type === 'tool_use') {
+            if (block.name === 'TodoWrite' && Array.isArray(block.input && block.input.todos)) {
+              out.push({
+                kind: 'todo',
+                items: block.input.todos.map((t) => ({ text: t.content || t.activeForm || '', done: t.status === 'completed', active: t.status === 'in_progress' })),
+              });
+            } else {
+              out.push({ kind: 'tool', id: block.id, name: block.name, summary: claudeToolSummary(block.name, block.input), detail: block.input });
+            }
+          }
+        }
+        break;
+      }
+      case 'user': {
+        if (ev.parent_tool_use_id) break;
+        const content = (ev.message && ev.message.content) || [];
+        if (Array.isArray(content)) {
+          for (const block of content) {
+            if (block.type === 'tool_result') {
+              out.push({ kind: 'tool_result', id: block.tool_use_id, text: clip(toolResultText(block.content)), isError: !!block.is_error });
+            }
+          }
+        }
+        break;
+      }
+      case 'result': {
+        const usage = ev.usage || {};
+        out.push({
+          kind: 'usage',
+          costUsd: ev.total_cost_usd,
+          inputTokens: (usage.input_tokens || 0) + (usage.cache_read_input_tokens || 0) + (usage.cache_creation_input_tokens || 0),
+          outputTokens: usage.output_tokens,
+          turns: ev.num_turns,
+          durationMs: ev.duration_ms,
+        });
+        const isError = !!ev.is_error || (ev.subtype && ev.subtype !== 'success');
+        out.push({ kind: 'result', text: ev.result || (isError ? `Stopped: ${ev.subtype}` : ''), isError });
+        if (ev.session_id) out.push({ kind: 'session', sessionId: ev.session_id });
+        break;
+      }
+      case 'stream_event':
+        break;
+      default:
+        break;
+    }
+    return out;
+  }
+}
+
+// Split a growing stdout buffer into complete lines.
+class LineBuffer {
+  constructor(onLine) { this.buf = ''; this.onLine = onLine; }
+  push(chunk) {
+    this.buf += chunk;
+    let i;
+    while ((i = this.buf.indexOf('\n')) >= 0) {
+      const line = this.buf.slice(0, i).replace(/\r$/, '');
+      this.buf = this.buf.slice(i + 1);
+      if (line) this.onLine(line);
+    }
+  }
+  flush() { if (this.buf.trim()) this.onLine(this.buf); this.buf = ''; }
+}
+
+module.exports = { ClaudeParser, LineBuffer, claudeToolSummary, clip };

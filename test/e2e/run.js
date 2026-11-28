@@ -1,0 +1,175 @@
+// End-to-end test: launches the real app, drives the UI, and saves screenshots.
+// Claude conversations run on the real Agent SDK against a fake Messages API (fake-anthropic.js);
+// Codex conversations talk to a fake `codex app-server` (bin/codex).
+// Run with:  npx electron test/e2e/run.js --out=/tmp/agora-e2e
+const { app, BrowserWindow } = require('electron');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const outDir = path.resolve(process.argv.find((a) => a.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'agora-e2e'));
+fs.mkdirSync(outDir, { recursive: true });
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-e2e-'));
+const bin = path.join(__dirname, 'bin');
+const userData = path.join(tmp, 'userData');
+const projCwd = path.join(tmp, 'MoE Project');
+fs.mkdirSync(projCwd, { recursive: true });
+fs.mkdirSync(userData, { recursive: true });
+fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
+  claudePath: path.join(bin, 'claude'), codexPath: path.join(bin, 'codex'), taskRoot: path.join(tmp, 'Agora'),
+}));
+
+// Seed session history.
+process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude-home');
+process.env.CODEX_HOME = path.join(tmp, 'codex-home');
+const w = (f, rows) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, rows.map((r) => JSON.stringify(r)).join('\n') + '\n'); };
+w(path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', 'p', '11111111-2222-3333-4444-555555555555.jsonl'), [
+  { type: 'user', sessionId: '11111111-2222-3333-4444-555555555555', cwd: projCwd, gitBranch: 'moesim-aws', timestamp: '2026-12-10T10:00:00Z', message: { role: 'user', content: 'Profile the AWS fused-ring matmul in MoeSim and find why decode latency regresses at 64 experts.' } },
+  { type: 'assistant', sessionId: '11111111-2222-3333-4444-555555555555', timestamp: '2026-12-10T10:00:05Z', message: { content: [{ type: 'text', text: 'The regression comes from **ring hop count** growing with mesh width.\n\n| Experts | Hops |\n|---|---|\n| 32 | 4 |\n| 64 | 8 |' }, { type: 'tool_use', id: 'x', name: 'Bash', input: { command: 'python -m moesim --experts 64' } }] } },
+]);
+w(path.join(process.env.CODEX_HOME, 'sessions', '2026', '12', '12', 'rollout-2026-12-12T08-00-00-0199aaaa-1111-2222-3333-444455556666.jsonl'), [
+  { timestamp: '2026-12-12T08:00:00Z', type: 'session_meta', payload: { id: '0199aaaa-1111-2222-3333-444455556666', cwd: projCwd, timestamp: '2026-12-12T08:00:00Z' } },
+  { timestamp: '2026-12-12T08:00:01Z', type: 'event_msg', payload: { type: 'user_message', message: 'Add synctex-based PDF sync scrolling to LocalTeX' } },
+  { timestamp: '2026-12-12T08:00:03Z', type: 'event_msg', payload: { type: 'agent_message', message: 'Implemented forward and inverse search via synctex.' } },
+]);
+
+app.setPath('userData', userData);
+const errors = [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Claude conversations run on the real Agent SDK and its bundled Claude Code, talking to a fake API.
+const fakeApi = require('./fake-anthropic');
+let api;
+async function setup() {
+  api = await fakeApi.start();
+  Object.assign(process.env, {
+    ANTHROPIC_BASE_URL: `http://127.0.0.1:${api.port}`, ANTHROPIC_API_KEY: 'sk-ant-fake',
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1',
+    HTTPS_PROXY: '', HTTP_PROXY: '', https_proxy: '', http_proxy: '', NO_PROXY: '127.0.0.1,localhost',
+    AGORA_CLAUDE_USAGE_URL: `http://127.0.0.1:${api.port}/api/oauth/usage`, AGORA_CLAUDE_USAGE_TOKEN: 'fake-oauth',
+  });
+}
+
+app.on('browser-window-created', (_e, win) => {
+  win.webContents.on('console-message', (e) => {
+    const level = e.level ?? e.params?.level;
+    if (level === 'error' || level === 3) errors.push(e.message || e.params?.message);
+  });
+  win.webContents.once('did-finish-load', () => drive(win).catch((err) => { console.error(err); app.exit(1); }));
+});
+
+async function drive(win) {
+  const js = (code) => win.webContents.executeJavaScript(code);
+  const shot = async (name) => { await sleep(350); const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(outDir, name + '.png'), img.toPNG()); };
+  const waitFor = async (expr, ms = 30000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) { if (await js(`!!(${expr})`)) return true; await sleep(150); }
+    throw new Error(`timed out: ${expr}`);
+  };
+  const type = (sel, text) => js(`(() => { const t = document.querySelector(${JSON.stringify(sel)}); t.value = ${JSON.stringify(text)}; t.dispatchEvent(new Event('input')); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
+  const report = {};
+  await sleep(1500);
+
+  // --- Chat with Claude: a long conversation in one session; a second message waits in the queue.
+  await type('#chat-main [data-input]', 'Tell me slowly about mixture of experts');
+  await waitFor(`document.querySelector('#chat-timeline .working')`);
+  await type('#chat-main [data-input]', 'And how many experts are active per token?');
+  await waitFor(`document.querySelector('#chat-main .pending-item')`);
+  await shot('a-chat-queued');
+  report.queuedShown = await js(`document.querySelector('#chat-main .pending-item .ptext').textContent`);
+  report.firstBubbleWhileThinking = await js(`document.querySelector('#chat-timeline .ev.user')?.textContent`);
+  await waitFor(`document.querySelectorAll('#chat-timeline .ev.text').length >= 2 && !document.querySelector('#chat-timeline .working')`, 40000);
+  await type('#chat-main [data-input]', 'Thanks, one more question');
+  await waitFor(`document.querySelectorAll('#chat-timeline .ev.text').length >= 3 && !document.querySelector('#chat-timeline .working')`, 40000);
+  await sleep(300);
+  await shot('b-chat-claude');
+  report.chatClaude = await js(`[...document.querySelectorAll('#chat-timeline .ev.user, #chat-timeline .ev.text')].map(e => e.textContent.trim().slice(0, 60))`);
+
+  // --- Chat with Codex over app-server.
+  await js(`document.querySelector('#new-chat-btn').click()`);
+  await sleep(200);
+  await js(`document.querySelector('#ch-agent button[data-value=codex]').click()`);
+  await type('#chat-main [data-input]', 'Hello Codex');
+  await waitFor(`document.querySelector('#chat-timeline .ev.text')`);
+  await type('#chat-main [data-input]', 'Still there?');
+  await waitFor(`document.querySelectorAll('#chat-timeline .ev.text').length >= 2`);
+  await shot('c-chat-codex');
+  report.chatCodex = await js(`[...document.querySelectorAll('#chat-timeline .ev.text')].map(e => e.textContent.trim())`);
+
+  // --- Task with Claude in "Ask me" mode: approve a command, then answer a question.
+  await js(`document.querySelector('[data-view=tasks]').click()`);
+  await sleep(300);
+  await js(`(() => { const t = document.querySelector('#c-prompt'); t.value = 'Please run ls in this folder'; t.dispatchEvent(new Event('input')); document.querySelector('#c-start').click(); })()`);
+  await waitFor(`document.querySelector('#timeline .ev.req.open')`);
+  await sleep(300);
+  await shot('d-task-approval');
+  report.approval = await js(`document.querySelector('#timeline .ev.req.open .req-sum')?.textContent`);
+  report.statusWhileWaiting = await js(`document.querySelector('.status-pill').textContent`);
+  report.railBadge = await js(`document.querySelector('.rail-btn[data-view=tasks] .rail-badge')?.textContent`);
+  await js(`document.querySelector('#timeline .ev.req.open [data-d=allow]').click()`);
+  await waitFor(`document.querySelector('.status-pill')?.textContent === 'idle'`);
+  await sleep(1200);
+  report.files = await js(`[...document.querySelectorAll('#t-files .name')].map(e => e.textContent)`);
+  report.approvalStatus = await js(`document.querySelector('#timeline .ev.req .req-status').textContent`);
+  await type('#task-main [data-input]', 'Now ask me which format I want');
+  await waitFor(`document.querySelector('#timeline .ev.req.question.open')`);
+  await shot('e-task-question');
+  await js(`(() => { const q = document.querySelector('#timeline .ev.req.question.open'); [...q.querySelectorAll('input[type=radio]')].find(i => i.value === 'LaTeX').click(); q.querySelector('[data-submit]').click(); })()`);
+  await waitFor(`document.querySelector('.status-pill')?.textContent === 'idle'`);
+  await sleep(300);
+  await shot('f-task-answered');
+  report.questionStatus = await js(`document.querySelector('#timeline .ev.req.question .req-status').textContent`);
+  report.lastReply = await js(`[...document.querySelectorAll('#timeline .ev.text, #timeline .ev.result')].pop()?.textContent.slice(0, 120)`);
+  await js(`(() => { const s = document.querySelector('#t-level'); s.value = 'edits'; s.dispatchEvent(new Event('change')); })()`);
+  await sleep(500);
+  report.levelAfter = await js(`document.querySelector('#t-level').value`);
+
+  // --- Task with Codex: command approval over app-server.
+  await js(`document.querySelector('#new-task-btn').click()`);
+  await sleep(200);
+  await js(`(() => { document.querySelector('#c-agent button[data-value=codex]').click(); const t = document.querySelector('#c-prompt'); t.value = 'Run the build please'; t.dispatchEvent(new Event('input')); document.querySelector('#c-start').click(); })()`);
+  await waitFor(`document.querySelector('#timeline .ev.req.open')`);
+  await shot('g-codex-approval');
+  await js(`document.querySelector('#timeline .ev.req.open [data-d=always]').click()`);
+  await waitFor(`document.querySelector('.status-pill')?.textContent === 'idle'`);
+  await sleep(1200);
+  await shot('h-codex-done');
+  report.codexStatus = await js(`document.querySelector('#timeline .ev.req .req-status').textContent`);
+  report.codexFiles = await js(`[...document.querySelectorAll('#t-files .name')].map(e => e.textContent)`);
+  report.progress = await js(`document.querySelector('#t-progress h3')?.textContent`);
+
+  // --- Usage bar and popover.
+  await js(`window.agora.usage.refresh()`);
+  await sleep(800);
+  report.usageBar = await js(`document.querySelector('#usage').textContent.replace(/\\s+/g, ' ').trim()`);
+  await js(`document.querySelector('#usage .u-chip').click()`);
+  await sleep(300);
+  await shot('i-usage');
+  report.usagePopover = await js(`document.querySelector('#usage-pop')?.textContent.replace(/\\s+/g, ' ').trim().slice(0, 400)`);
+  await js(`document.body.click()`);
+
+  // --- History: continue a Codex CLI session as a task, with its transcript shown first.
+  await js(`document.querySelector('[data-view=history]').click()`);
+  await sleep(1000);
+  report.histCount = await js(`document.querySelectorAll('#hist-list .item').length`);
+  await js(`[...document.querySelectorAll('#hist-list .item')].find(e => e.textContent.includes('synctex')).click()`);
+  await sleep(500);
+  await shot('j-history');
+  await js(`document.querySelector('#h-task').click()`);
+  await sleep(300);
+  await js(`(() => { const m = document.querySelector('.modal'); m.querySelector('#m-prompt').value = 'Now add the inverse search keybinding'; m.querySelector('[data-ok]').click(); })()`);
+  await waitFor(`document.querySelector('.status-pill')?.textContent === 'idle' && document.querySelectorAll('#timeline .ev.result').length`);
+  await shot('j2-continued');
+  report.continued = await js(`({ imported: document.querySelectorAll('#timeline .ev.imported').length, reply: document.querySelector('#timeline .ev.result')?.textContent.trim().slice(0, 100) })`);
+  await js(`document.querySelector('[data-view=settings]').click()`);
+  await sleep(600);
+  await shot('k-settings');
+
+  report.errors = errors;
+  fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(report, null, 2));
+  console.log(JSON.stringify(report, null, 2));
+  api.server.close();
+  app.exit(0);
+}
+
+setup().then(() => require('../../src/main/main.js'));

@@ -1,0 +1,14 @@
+#!/usr/bin/env node
+// Fake Claude Code CLI for terminal tabs in end-to-end tests: a tiny echo REPL.
+// (Conversations use the Agent SDK's bundled runtime against test/e2e/fake-anthropic.js.)
+const args = process.argv.slice(2);
+const resume = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : null;
+process.stdout.write(`\x1b[38;5;209m✻ Fake Claude Code\x1b[0m  cwd: ${process.cwd()}\r\n`);
+if (resume) process.stdout.write(`Resumed session ${resume}\r\n`);
+process.stdout.write('> ');
+if (process.stdin.setRawMode) process.stdin.setRawMode(true);
+process.stdin.on('data', (d) => {
+  const s = d.toString();
+  if (s === '\u0003') process.exit(0);
+  process.stdout.write(s === '\r' ? '\r\n> ' : s);
+});
