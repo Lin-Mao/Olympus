@@ -6,12 +6,14 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+// Run in the background: never take keyboard focus or post notifications while you work.
+process.env.AGORA_BACKGROUND = '1';
 const outDir = path.resolve(process.argv.find((a) => a.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'agora-preview'));
 fs.mkdirSync(outDir, { recursive: true });
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-pv-'));
 const userData = path.join(tmp, 'userData');
 fs.mkdirSync(userData, { recursive: true });
-fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ taskRoot: path.join(tmp, 'Agora'), defaultAutonomy: 'edits', claudeUsagePolling: false, sessionCards: false }));
+fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ taskRoot: path.join(tmp, 'Agora'), defaultAutonomy: 'edits', claudeUsagePolling: false, sessionCards: false, notifications: false }));
 process.env.AGORA_SESSION_FACTORY = path.join(__dirname, '..', 'fixtures', 'fake-session.js');
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude-home');
 process.env.CODEX_HOME = path.join(tmp, 'codex-home');

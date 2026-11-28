@@ -8,6 +8,8 @@ const assert = require('node:assert/strict');
 const os = require('os');
 const path = require('path');
 
+// Run in the background: never take keyboard focus or post notifications while you work.
+process.env.AGORA_BACKGROUND = '1';
 const outDir = path.resolve(process.argv.find((a) => a.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'agora-e2e'));
 fs.mkdirSync(outDir, { recursive: true });
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-e2e-'));
@@ -17,7 +19,7 @@ const projCwd = path.join(tmp, 'MoE Project');
 fs.mkdirSync(projCwd, { recursive: true });
 fs.mkdirSync(userData, { recursive: true });
 fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
-  claudePath: path.join(bin, 'claude'), codexPath: path.join(bin, 'codex'), taskRoot: path.join(tmp, 'Agora'),
+  claudePath: path.join(bin, 'claude'), codexPath: path.join(bin, 'codex'), taskRoot: path.join(tmp, 'Agora'), notifications: false,
 }));
 
 // Seed session history.

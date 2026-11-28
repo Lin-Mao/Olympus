@@ -89,6 +89,8 @@ npx electron test/e2e/run.js --out=/tmp/x   # drives the whole app, saves screen
 npx electron test/e2e/preview.js --out=/tmp/y  # conversations, preview pane, versions, attachments, isolation
 ```
 
+The end-to-end tests set `AGORA_BACKGROUND=1`: the window is shown without activating Agora (no Dock icon, no notifications), so a test run never takes the keyboard from the app you are working in. New e2e entry points should set it too.
+
 ## Preview security
 
 Previews run in a sandboxed frame on the `agora-preview://` protocol, one origin per conversation, so a page made in one conversation cannot read another's files. Pages may load scripts, styles and fonts from a few public CDNs (jsDelivr, cdnjs, unpkg, esm.sh), but `fetch`/XHR only reach their own folder, images and frames stay local, and links open in your browser. Markdown, CSV, code and diagrams render with bundled libraries (marked, KaTeX, highlight.js, Mermaid) and need no network.
