@@ -13,7 +13,7 @@ const icons = {
 };
 function icon(name) { return `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`; }
 
-export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, projectsChanged, renderTabs }) {
+export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, projectsChanged, renderTabs, openProject }) {
   const list = $('#session-list');
   const search = $('#session-search');
   const folded = new Set();
@@ -78,8 +78,9 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       const waiting = members.filter((t) => t.status === 'waiting').length;
       html += `<div class="project-block" data-project="${p.id}">
         <div class="project-row">
-          <button class="project-toggle" data-action="fold" aria-expanded="${expanded}" title="${esc(p.name)}">
-            <span class="chevron">›</span>${icon('folder')}<span class="project-name">${esc(p.name)}</span>
+          <button class="project-fold" data-action="fold" aria-expanded="${expanded}" aria-label="Toggle sessions in ${esc(p.name)}"><span class="chevron">›</span></button>
+          <button class="project-toggle" data-action="workspace" aria-current="${state.projectId === p.id && state.view === 'chat'}" title="Open ${esc(p.name)} workspace">
+            ${icon('folder')}<span class="project-name">${esc(p.name)}</span>
             ${p.pinned ? icon('pin') : ''}${waiting ? `<span class="needs">${waiting}</span>` : ''}
           </button>
           <button class="library-action" data-action="new" title="New session in this project" aria-label="New session in project">${icon('plus')}</button>
@@ -121,8 +122,8 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     });
   }
 
-  function editProject(p = {}) {
-    let sources = (p.sources || []).map((source) => ({ ...source }));
+  function editProject(p = {}, added = []) {
+    let sources = [...(p.sources || []).filter(s => !added.some(a => a.name === s.name)), ...added].map(source => ({ ...source }));
     const m = modal(p.id ? 'Project settings' : 'New project', `
       <label class="field"><span>Project name</span><input id="project-name" class="input" maxlength="100" placeholder="e.g. MoE research" value="${esc(p.name)}"></label>
       <div class="field"><label for="project-folder">Default folder <span class="muted">· optional</span></label>
@@ -214,6 +215,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     switch (action) {
       case 'create': return editProject();
       case 'settings': return editProject(project(pid));
+      case 'workspace': folded.delete(pid); return openProject(pid);
       case 'fold':
         if (search.value) { search.value = ''; folded.add(pid); }
         else if (folded.has(pid)) folded.delete(pid); else folded.add(pid);
@@ -224,5 +226,5 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     }
   };
   search.oninput = render;
-  return { render, reveal, project, options, editSession };
+  return { render, reveal, project, options, editSession, editProject };
 }

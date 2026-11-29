@@ -77,6 +77,9 @@ function sessionTitle(opts) {
 // Git just wrote every file in a new worktree. Keep the normal one-second
 // timestamp tolerance without counting that checkout as agent output.
 function fileCutoff(task, at = task.createdAt) {
+  // In a shared folder, the previous session may have saved a document less
+  // than a second ago. Do not attribute that write to a newly opened chat.
+  if (!task.ownFolder && !task.worktree) return at;
   return task.worktree ? Math.max(task.createdAt + 1, at - 1000) : at - 1000;
 }
 

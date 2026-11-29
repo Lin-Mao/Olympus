@@ -61,11 +61,11 @@
 .state-failed { color: var(--err); }
 .session-row:not(:hover, :has(:focus-visible)) .library-action { opacity: 0; }
 .knowledge-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
-.session-project, #ch-project, #term-project { width: auto; max-width: 190px; font-size: 12.5px; color: var(--text-2); background-color: var(--bg-2); }
+.session-project, :is(#ch-project, #right-ch-project), #term-project { width: auto; max-width: 190px; font-size: 12.5px; color: var(--text-2); background-color: var(--bg-2); }
 .session-project { max-width: 24%; }
 #term-project { max-width: 150px; padding: 4px 7px; }
 #c-folder, #project-folder { min-width: 0; }
-#ch-project { padding: 5px 10px; }
+:is(#ch-project, #right-ch-project) { padding: 5px 10px; }
 .modal input[type=checkbox] { accent-color: var(--accent); }
 .branch { font: 11.5px var(--mono); color: var(--ok); }
 .modal { max-height: 92vh; overflow-y: auto; }
@@ -100,7 +100,7 @@
 
 #branch-fields[hidden] { display: none; }
 .chat-facts .link, .chat-facts .branch { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#side.open { max-width: calc(100% - 400px); }
+
 @media (max-width: 1100px) {
   .chat-head, .chat-facts, .session-card { gap: 6px; padding-inline: 12px; }
   .chat-head { flex-wrap: wrap; }

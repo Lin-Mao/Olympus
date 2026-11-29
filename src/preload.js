@@ -37,6 +37,14 @@ contextBridge.exposeInMainWorld('olympus', {
   pickFolder: (defaultPath) => call('dialog:folder', defaultPath),
   openPath: (p) => call('shell:open', p),
   reveal: (p) => call('shell:reveal', p),
+  workspace: {
+    release: (id) => call('workspace:release', id),
+    changes: (id) => call('workspace:changes', id),
+    import: (id, rel) => call('workspace:import', id, rel),
+    onShortcut: fn => on('app:shortcut', fn),
+    browse: (id, options) => call('workspace:browse', id, options),
+    stamp: (id, rel) => call('workspace:stamp', id, rel),
+  },
   projects: {
     list: () => call('projects:list'),
     save: (input) => call('projects:save', input),
@@ -52,7 +60,7 @@ contextBridge.exposeInMainWorld('olympus', {
     send: (id, text, attachments) => call('tasks:send', id, text, attachments),
     steer: (id, message) => call('tasks:steer', id, message),
     stop: (id) => call('tasks:stop', id),
-    remove: (id) => call('tasks:remove', id),
+    remove: (id, keep) => call('tasks:remove', id, keep),
     files: (id) => call('tasks:files', id),
     respond: (id, requestId, response) => call('tasks:respond', id, requestId, response),
     setAutonomy: (id, level) => call('tasks:setAutonomy', id, level),

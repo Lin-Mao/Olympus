@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, Notification, net, nativeThe
 const path = require('path');
 const fs = require('fs');
 const { Settings } = require('./settings');
+const { resolveInside } = require('./artifacts');
 const { readSources } = require('./projects');
 const { TaskManager } = require('./tasks');
 const { TerminalManager } = require('./terminals');
@@ -12,6 +13,7 @@ const { ModelCatalog } = require('./models');
 const { LiveMonitor } = require('./live');
 const { SessionCards } = require('./session-cards');
 const preview = require('./preview');
+const { browse, changes, fileStamp, retainTabs, releaseTabs, workspaceRoot } = require('./workspace-files');
 
 const dev = !app.isPackaged && process.argv.includes('--olympus-dev') ? require('../../scripts/dev.cjs') : null;
 app.setName(dev ? 'Olympus Dev' : 'Olympus');
@@ -62,6 +64,14 @@ function createWindow({ front = app.isPackaged && !background } = {}) {
   if (!front) win.once('ready-to-show', () => {
     win.showInactive();
     if (process.platform === 'darwin') win.blur(); // sends it to the back; ignored while hidden
+  });
+  // Keep Cmd+W in the workspace even when a cross-origin document has focus.
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || input.isComposing || !(process.platform === 'darwin' ? input.meta : input.control) || input.alt) return;
+    const key = input.key.toLowerCase();
+    if (!['w', 'p', 't'].includes(key)) return;
+    event.preventDefault();
+    if (!input.isAutoRepeat) send('app:shortcut', { key, shiftKey: input.shift });
   });
   preview.guardFrames(win.webContents, (url) => shell.openExternal(url));
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
@@ -152,6 +162,9 @@ app.whenReady().then(async () => {
   handle('tasks:send', (id, text, attachments) => tasks.send(id, text, attachments));
   handle('tasks:steer', (id, message) => tasks.steer(id, message));
 
+  handle('workspace:browse', (id, options) => browse(tasks, id, options));
+  handle('workspace:stamp', (id, rel) => fileStamp(tasks, id, rel));
+
   // Preview pane
   handle('preview:versions', (id, rel) => tasks.artifactVersions(id, rel));
   handle('preview:inline', (id, kind, content) => tasks.inlineArtifact(id, kind, content));
@@ -178,7 +191,18 @@ app.whenReady().then(async () => {
   handle('usage:get', () => usage.get());
   handle('usage:refresh', () => usage.refresh());
   handle('tasks:stop', (id) => tasks.stop(id));
-  handle('tasks:remove', (id) => tasks.remove(id));
+  handle('tasks:remove', (id, keep = []) => {
+    retainTabs(tasks, id, keep);
+    try { tasks.remove(id); } catch (err) { releaseTabs(id); throw err; }
+  });
+  handle('workspace:release', (id) => releaseTabs(id));
+  handle('workspace:changes', (id) => changes(tasks, id));
+  handle('workspace:import', (id, rel) => {
+    const root = workspaceRoot(tasks, id);
+    const file = root && resolveInside(root.cwd, rel);
+    if (!file) throw Error('This file is no longer available.');
+    return readSources([file]);
+  });
   handle('tasks:files', (id) => tasks.files(id));
 
   // Terminals

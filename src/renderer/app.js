@@ -5,7 +5,8 @@ import { cardHtml } from './session-card.js';
 import { agentIcon, agentMark, decorateIcons } from './icons.js';
 import { createModelPicker } from './model-picker.js';
 import { esc, renderMarkdown } from './md.js';
-import { createSide, previewBlocks, kindOf, kindIcon, kindLabel, uiIcon, fileOnDisk } from './preview.js';
+import { createWorkspace } from './workspace.js';
+import { previewBlocks, kindOf, kindIcon, kindLabel, fileOnDisk } from './preview.js';
 
 const api = window.olympus;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -101,21 +102,22 @@ function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false } = {}) {
 
 // ---------- views ----------
 
-const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, projectsChanged, renderTabs });
+const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, projectsChanged, renderTabs, openProject: id => workspace.project(id) });
 
 function currentProject() {
   if (state.view === 'terminals') return $('#term-project').value || null;
-  if (state.view !== 'chat') return null;
-  return state.conv.selected === 'new' ? state.newConv?.projectId : state.tasks.get(state.conv.selected)?.projectId;
+  return state.view === 'chat' ? state.projectId : null;
 }
 
 function setView(v) {
   if ((v === 'live') !== (state.view === 'live')) attempt(() => api.live.watch(v === 'live'));
   if (v === 'terminals' && !state.activeTerm) $('#term-project').value = currentProject() || '';
   state.view = v;
+  document.body.classList.toggle('in-workspace', v === 'chat');
   $$('.rail-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   library.render();
   $$('.view').forEach((s) => s.classList.toggle('active', s.id === `view-${v}`));
+  if (v === 'chat') workspace.refreshFiles();
   if (v === 'terminals') fitActiveTerm();
   if (v === 'history' && !state.hist.sessions.length) loadHistory();
   if (v === 'settings') renderSettings();
@@ -183,11 +185,7 @@ function projectsChanged() {
     if (!draft.customCwd) draft.cwd = p?.cwd || '';
   }
   if (!state.newSessions.has(state.newConv?.projectId)) state.newConv = state.newSessions.get(null) || makeDraft(null);
-  if (state.conv.selected === 'new') renderConvMain();
-  else {
-    const label = $('#chat-main .session-project');
-    if (label) label.textContent = library.project(state.tasks.get(state.conv.selected)?.projectId)?.name || 'No project';
-  }
+  workspace.projectsChanged();
 }
 
 // A project selected explicitly in the header can take the current draft with
@@ -209,7 +207,7 @@ function chooseProject(pid) {
     nc.projectId = pid;
     if (!nc.customCwd) nc.cwd = library.project(pid)?.cwd || '';
   }
-  renderConvMain();
+  selectConv('new');
 }
 
 const WORKTREE_MODES = { auto: 'Auto', always: 'Always Worktree', queue: 'Queue' };
@@ -249,7 +247,7 @@ function sessionOptions(nc) {
       nc.title = $('#c-title', m).value.trim();
       const model = $('#c-model', m).value.trim();
       if (model !== nc.model) Object.assign(nc, { model, effort: '', fast: false, fastTier: '', ultracode: false });
-      renderConvMain();
+      workspace.render(true);
     },
   });
   $('#c-pick', m).onclick = async (e) => {
@@ -281,8 +279,8 @@ $$('.rail-btn').forEach((b) => { b.onclick = () => setView(b.dataset.view); });
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.target.closest?.('.modal-back, #model-pop')) return;
   if (e.key === 'Escape' && state.view === 'chat' && !e.repeat && !$('.modal-back, #model-pop, #ctx-pop, #usage-pop')
-      && (e.target === document.body || e.target.closest?.('#composer [data-input], #composer button, #chat-main .chat-head'))) {
-    const task = state.tasks.get(state.conv.selected);
+      && (e.target === document.body || e.target.closest?.('.composer2 [data-input], .composer2 button, .chat-head'))) {
+    const task = state.tasks.get(workspace.activeChat());
     if (isBusy(task) && task.status !== 'stopping') {
       e.preventDefault();
       attempt(() => api.tasks.stop(task.id));
@@ -290,11 +288,12 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (!(e.metaKey || e.ctrlKey) || $('.modal-back')) return;
+  if (state.view === 'chat' && (state.info.platform !== 'darwin' || e.metaKey) && workspace.shortcut(e)) return;
   const view = { 3: 'terminals', 4: 'history', 5: 'live', ',': 'settings' }[e.key];
   if (view) { e.preventDefault(); setView(view); }
   if (e.key === '1') { e.preventDefault(); newSession(currentProject()); }
   if (e.key.toLowerCase() === 'n' && !e.shiftKey) { e.preventDefault(); newSession(); }
-  if (e.key.toLowerCase() === 'k') { e.preventDefault(); $('#session-search').focus(); }
+  if (e.key.toLowerCase() === 'k') { e.preventDefault(); workspace.showRail(); $('#session-search').focus(); }
 });
 
 // Suggestions only fill the draft. They never change permissions or folders.
@@ -395,776 +394,834 @@ function permissionOptions(selected) {
     `<option value="${key}" title="${esc(hint)}" ${selected === key ? 'selected' : ''}>${label}</option>`).join('');
 }
 
-const side = createSide({
-  api, el: $('#side'), resizer: $('#side-resize'),
-  getTask: (id) => state.tasks.get(id),
-  getTodo: (id) => {
-    const evs = state.events.get(id) || [];
-    const todo = [...evs].reverse().find((e) => e.kind === 'todo');
-    return todo ? todo.items : null;
-  },
-  onAsk: (text, item) => quoteIntoComposer(text, item),
-  toast, attempt,
+const sending = new Set();
+const cardsLoading = new Set();
+function draftKey(pid) { return 'new:' + (pid || ''); }
+const workspace = createWorkspace({
+  api, state, library, toast, attempt, createChatPane, setView, loadEvents,
+  draft: pid => state.newSessions.get(pid) || makeDraft(pid),
 });
-document.addEventListener('olympus:side', (e) => { $('#c-side')?.classList.toggle('on', e.detail.open); });
-
-// The conversation on screen.
-let thread = null;
-function makeThread(el, id) {
-  return { el, id, toolEls: new Map(), requests: new Map(), lastText: null };   // lastText: { node, text }
+function selectConv(id) {
+  workspace.select(id, id === 'new' ? state.newConv.projectId : state.tasks.get(id)?.projectId);
 }
 
-// Show paths inside the conversation's folder relative to it.
-function rel(th, p) {
-  const t = state.tasks.get(th.id);
-  if (!p || !t) return p || '';
-  const root = t.cwd.endsWith('/') ? t.cwd : t.cwd + '/';
-  // macOS CLIs report realpaths: /var, /tmp and /etc live under /private.
-  return p.split('/private' + root).join('').split(root).join('');
+const eventLoads = new Map();
+function loadEvents(id) {
+  if (eventLoads.has(id)) return eventLoads.get(id);
+  if (state.events.has(id)) return Promise.resolve();
+  const load = readEvents(id).finally(() => eventLoads.delete(id));
+  eventLoads.set(id, load);
+  return load;
 }
 
-async function selectConv(id) {
-  state.conv.selected = id;
-  library.render();
-  if (id !== 'new') await loadEvents(id);
-  if (state.conv.selected === id) renderConvMain();
-}
-
-async function loadEvents(id) {
+async function readEvents(id) {
   if (state.events.has(id)) return;
   // Collect live events that arrive while the saved ones load, then merge by sequence number.
   const live = [];
   state.events.set(id, live);
   const saved = (await attempt(() => api.tasks.events(id))) || [];
+  if (!state.tasks.has(id)) return;
   const maxSeq = saved.reduce((m, e) => Math.max(m, e.seq || 0), 0);
   state.events.set(id, [...saved, ...live.filter((e) => (e.seq || 0) > maxSeq)]);
 }
 
-function renderConvMain() {
-  const id = state.conv.selected;
-  const t = id === 'new' ? null : state.tasks.get(id);
-  if (id !== 'new' && !t) return selectConv('new');
-  const main = $('#chat-main');
-  side.setConversation(t ? t.id : null);
+// Each group owns its own timeline, composer and request controls, including during async sends.
+function createChatPane(main, pane) {
+  let selected = null, thread = null, tab = null, takeFocus = false;
+  const $ = (selector, root) => {
+    if (!root && selector.startsWith('#') && selector !== '#session-search') {
+      return main.querySelector(pane ? selector.replace('#', '#right-') : selector);
+    }
+    return (root || document).querySelector(selector);
+  };
+  function scopeIds() {
+    if (pane) for (const el of main.querySelectorAll('[id]')) el.id = 'right-' + el.id;
+  }
 
-  if (!t) {
+  function rememberScroll() {
+    if (thread && tab && thread.el.clientHeight) {
+      const el = thread.el;
+      tab.scrollTop = el.scrollHeight - el.scrollTop - el.clientHeight < 30 ? null : el.scrollTop;
+    }
+  }
+  function paint(focus) {
+    takeFocus = focus;
+    renderConvMain();
+    takeFocus = false;
+    if (thread && tab?.scrollTop != null) { thread.el.scrollTop = tab.scrollTop; thread.refreshMarks(); }
+    if (thread) thread.el.onscroll = rememberScroll;
+  }
+  async function show(next, force, focus) {
+    if (!force && next === tab) return;
+    rememberScroll();
+    tab = next;
     thread = null;
+    selected = next?.chat;
+    main.replaceChildren();
+    if (!next) return;
+    if (selected !== 'new') await loadEvents(selected);
+    if (tab === next) paint(focus && workspace.activeChat() === selected);
+  }
+
+  function makeThread(el, id) {
+    return { el, id, toolEls: new Map(), requests: new Map(), lastText: null };   // lastText: { node, text }
+  }
+
+  // Show paths inside the conversation's folder relative to it.
+  function rel(th, p) {
+    const t = state.tasks.get(th.id);
+    if (!p || !t) return p || '';
+    const root = t.cwd.endsWith('/') ? t.cwd : t.cwd + '/';
+    // macOS CLIs report realpaths: /var, /tmp and /etc live under /private.
+    return p.split('/private' + root).join('').split(root).join('');
+  }
+
+  function renderConvMain() {
+    const id = selected;
+    const t = id === 'new' ? null : state.tasks.get(id);
+    if (!id || (id !== 'new' && !t)) return;
+
+
+    if (!t) {
+      thread = null;
+      main.innerHTML = `
+        <div class="chat-head">
+          <h1>${esc(state.newConv.title || 'New session')}</h1>
+          <select id="ch-project" aria-label="Project">${library.options(state.newConv.projectId)}</select>
+          <button class="btn small" id="session-options" title="Title, model, worktree and folders">Session options</button>
+        </div>
+        <div class="session-start">
+          <div class="session-welcome">
+            <h2>What can I help with?</h2>
+            ${state.newConv.projectId ? `<p>Using the instructions and knowledge in <strong>${esc(library.project(state.newConv.projectId)?.name)}</strong>.</p>` : ''}
+            ${composerHtml(true)}
+            <div class="suggest">${SUGGESTIONS.map((s, i) => `<button data-sg="${i}" title="${esc(s.text)}">${esc(s.label)}</button>`).join('')}</div>
+          </div>
+        </div>`;
+      scopeIds();
+      $('#ch-project').onchange = (e) => chooseProject(e.target.value || null);
+      $('#session-options').onclick = () => sessionOptions(state.newConv);
+      $$('[data-sg]', main).forEach((b) => {
+        b.onclick = () => {
+          const s = SUGGESTIONS[+b.dataset.sg];
+          const input = $('#composer [data-input]');
+          input.value = input.value ? input.value + '\n' + s.text : s.text;
+          input.dispatchEvent(new Event('input'));
+          input.focus();
+        };
+      });
+      mountComposer(null);
+      return;
+    }
+
+    const busy = isBusy(t);
+    const cost = !t.costUsd ? '' : t.costUsd < 0.01 ? '&lt;$0.01' : `$${t.costUsd.toFixed(2)}`;
+    const tokens = (t.inputTokens || t.outputTokens) ? `${tokensText(t.inputTokens || 0)} in · ${tokensText(t.outputTokens || 0)} out` : '';
+    const folderName = t.cwd.split('/').filter(Boolean).pop() || t.cwd;
     main.innerHTML = `
       <div class="chat-head">
-        <h1>${esc(state.newConv.title || 'New session')}</h1>
-        <select id="ch-project" aria-label="Project">${library.options(state.newConv.projectId)}</select>
-        <button class="btn small" id="session-options" title="Title, model, worktree and folders">Session options</button>
+        <h1 title="${esc(t.title)}">${esc(t.title)}</h1>
+        ${t.status === 'waiting' ? '<span class="status-pill waiting">needs you</span>' : ''}
+        ${busy ? '<button class="btn small danger" id="c-stop" title="Stop this turn (Esc)">Stop</button>' : ''}
+        <button class="btn small ghost" id="c-term" ${t.sessionId && !busy && !t.worktree?.removed ? '' : 'disabled'} title="Continue this conversation in a terminal">Terminal</button>
+        <button class="btn small ghost" id="c-del" ${busy && t.status !== 'queued' ? 'disabled' : ''}>Delete</button>
       </div>
-      <div class="session-start">
-        <div class="session-welcome">
-          <h2>What can I help with?</h2>
-          ${state.newConv.projectId ? `<p>Using the instructions and knowledge in <strong>${esc(library.project(state.newConv.projectId)?.name)}</strong>.</p>` : ''}
-          ${composerHtml(true)}
-          <div class="suggest">${SUGGESTIONS.map((s, i) => `<button data-sg="${i}" title="${esc(s.text)}">${esc(s.label)}</button>`).join('')}</div>
+      <div class="chat-facts">
+        ${agentMark(t.agent, agentLabel(t.agent) + (t.model ? ' · ' + esc(t.model) : ''))}
+        <button class="btn small ghost session-project" title="Edit session or move to a project">${esc(library.project(t.projectId)?.name || 'No project')}</button>
+        ${t.worktree && !t.worktree.removed ? `<button class="branch" id="review-worktree" title="Review changes, merge or discard">⑂ ${esc(t.worktreeBranch)} · Review changes</button>`
+          : t.worktreeBranch ? `<span class="branch">⑂ ${esc(t.worktreeBranch)}</span>` : ''}
+        ${t.worktree?.removed ? '<span>Worktree removed</span>' : `<span class="link" id="c-cwd" title="${esc(t.cwd)}">📁 ${t.ownFolder ? 'Session files' : esc(folderName)}</span>`}
+        ${cost ? `<span title="Estimated at API prices, not a bill. On a subscription, this use counts toward your plan.">${cost}</span>` : ''}
+        ${tokens ? `<span title="Tokens read and written over the whole session, including cached input. The ring by the message box shows the current context.">${tokens}</span>` : ''}
+        ${t.live || busy || t.worktree?.removed ? '' : '<span title="The agent process stopped to save memory. Your next message continues the conversation.">○ Asleep</span>'}
+      </div>
+      <div id="chat-card"></div>
+      <div class="timeline-wrap"><div class="timeline chat-timeline" id="chat-timeline"></div><nav class="turn-marks" id="turn-marks" aria-label="Your messages" hidden></nav></div>
+      ${t.worktree?.removed ? '<p class="muted worktree-archived">The worktree was moved to Trash. This conversation is available for reference.</p>' : composerHtml(false)}`;
+    scopeIds();
+    renderCard(t);
+
+    $('.session-project', main).onclick = () => library.editSession(t);
+    if ($('#c-cwd')) $('#c-cwd').onclick = () => attempt(() => api.openPath(t.cwd));
+    if ($('#review-worktree')) $('#review-worktree').onclick = () => reviewChanges(t);
+    if ($('#c-stop')) $('#c-stop').onclick = () => attempt(() => api.tasks.stop(t.id));
+    $('#c-term').onclick = async () => {
+      const cwd = await attempt(() => api.tasks.release(t.id));
+      if (cwd) openTerminal({ kind: t.agent, cwd, projectId: t.projectId, resumeId: t.sessionId, title: `${agentLabel(t.agent)} · ${t.title}` });
+    };
+    $('#c-del').onclick = () => modal('Delete conversation?', `<p class="muted">Removes "${esc(t.title)}" from Olympus. ${t.worktree?.removed ? '' : `Files in <code>${esc(tilde(t.cwd))}</code> are kept.`}</p>`, {
+      okLabel: 'Delete', danger: true,
+      onOk: async () => { await attempt(() => api.tasks.remove(t.id, workspace.keep(t.id))); },
+    });
+
+    thread = makeThread($('#chat-timeline'), t.id);
+    thread.refreshMarks = turnMarks(thread.el, $('#turn-marks'));
+    renderTimeline(thread);
+    mountComposer(t);
+  }
+
+  async function reviewChanges(t) {
+    const review = await attempt(() => api.tasks.worktree(t.id, 'review'));
+    const current = state.tasks.get(t.id);
+    if (!review || !current || selected !== t.id || current.worktree.removed) return;
+    const { branch, target, source } = current.worktree;
+    const busy = isBusy(current) || current.pending.length;
+    const reason = busy ? 'Finish the current turn and queued messages first.' : review.blocked;
+    const diff = esc(review.diff).replace(/^([+-]).*$/gm, (line, sign) =>
+      `<span class="${sign === '+' ? 'added' : 'deleted'}">${line}</span>`);
+    const m = modal('Review changes', `
+      <div class="branch">${esc(branch)} → ${esc(target || 'Detached HEAD')}</div>
+      <div class="hint">Original folder · ${esc(tilde(source))}</div>
+      ${review.changes ? `<h4>Uncommitted files</h4><pre>${esc(review.changes)}</pre>
+        <div class="hint">New, untracked files are listed by name only. Committing will include all listed files.</div>` : ''}
+      ${diff ? `<h4>Tracked changes</h4><pre>${diff}</pre>` : ''}
+      ${reason ? `<p class="muted">${esc(reason)}</p>` : ''}`, { okLabel: 'Close' });
+    $('.modal', m).classList.add('worktree-review');
+    $('[data-x]', m).remove();
+    $('[data-ok]', m).className = 'btn ghost';
+    $('.foot', m).insertAdjacentHTML('afterbegin', `<button class="btn danger" data-discard ${busy ? 'disabled' : ''}>Discard…</button>`);
+    $('.foot', m).insertAdjacentHTML('beforeend', `<button class="btn primary" data-merge ${reason ? 'disabled' : ''}>${review.changes ? 'Commit &amp; merge…' : 'Merge…'}</button>`);
+    const apply = async (action, question) => {
+      if (!confirm(question)) return;
+      $$('button', m).forEach((b) => { b.disabled = true; });
+      const result = await attempt(() => api.tasks.worktree(t.id, action, review.token));
+      m.remove();
+      if (result) toast(result);
+    };
+    $('[data-merge]', m).onclick = () => apply(review.changes ? 'commit-merge' : 'merge',
+      (review.changes ? `Commit all listed changes, including new files, to ${branch} and merge into ${target}?` : `Merge ${branch} into ${target}?`) +
+      '\n\nThe worktree stays available. Nothing will be pushed.');
+    $('[data-discard]', m).onclick = () => apply('discard',
+      `Move this entire worktree to Trash, including uncommitted and ignored files?\n\n${current.worktree.root}\n\n` +
+      'The conversation will become read-only. Unmerged branches are kept. Merged branches may be deleted.');
+    $('[data-ok]', m).focus();
+  }
+
+  // The session card: your last request and its result, as of the last finished turn.
+
+  function renderCard(t) {
+    const box = $('#chat-card');
+    if (!box || selected !== t.id) return;
+    box.innerHTML = cardHtml(t, { busy: isBusy(t), loading: cardsLoading.has(t.id), ago });
+    const button = $('[data-card-refresh]', box);
+    if (button) button.onclick = async () => {
+      cardsLoading.add(t.id);
+      renderCard(t);
+      await attempt(() => api.tasks.refreshCard(t.id));
+      cardsLoading.delete(t.id);
+      const now = state.tasks.get(t.id);
+      if (now) renderCard(now);
+    };
+  }
+
+  // ---------- composer: message, attachments, folders, permissions ----------
+
+  function composerHtml(isNew) {
+    return `
+      <div class="composer2" id="composer">
+        <div class="pending"></div>
+        <div class="att-chips"></div>
+        <div class="extra-folders"></div>
+        <textarea rows="1" data-input></textarea>
+        <div class="tools">
+          <button class="icon-btn" data-attach title="Attach files. You can also drop or paste them.">＋</button>
+          <button class="model-btn" data-model aria-haspopup="listbox" title="Model, effort and speed"></button>
+          <span class="folder-btn" data-folder></span>
+          <select class="level-select" data-level aria-label="Permissions">${permissionOptions()}</select>
+          <span class="spacer"></span>
+          <button class="steer-btn" data-steer hidden></button>
+          <button class="ctx-ring" data-context hidden></button>
+          <button class="btn primary" data-send>Send</button>
         </div>
+        <input type="file" multiple hidden data-file>
       </div>`;
-    $('#ch-project').onchange = (e) => chooseProject(e.target.value || null);
-    $('#session-options').onclick = () => sessionOptions(state.newConv);
-    $$('[data-sg]', main).forEach((b) => {
+  }
+
+  function autosize(ta) {
+    ta.style.height = 'auto';
+    ta.style.height = `${Math.min(260, Math.max(44, ta.scrollHeight + 2))}px`;
+  }
+
+
+  function composerKey() { return selected === 'new' ? draftKey(state.newConv.projectId) : selected; }
+
+
+  function paintSteer(key) {
+    const btn = $('#composer [data-steer]');
+    if (!btn || composerKey() !== key) return;
+    const task = state.tasks.get(key);
+    btn.hidden = task?.status !== 'running';
+    if (btn.hidden) return;
+    const draft = !!$('#composer [data-input]').value.trim() || !!state.attach.get(key)?.length;
+    const promote = !draft && task.pending?.length;
+    btn.disabled = sending.has(key) || (!draft && !promote);
+    btn.title = promote ? 'Send the first queued message to the running turn' : 'Add instructions to this turn without waiting for it to finish';
+    btn.innerHTML = `${promote ? 'Steer queued message' : 'Steer'} <kbd>${state.info.platform === 'darwin' ? '⌘' : 'Ctrl'} Enter</kbd>`;
+  }
+
+  function mountComposer(t) {
+    const root = $('#composer');
+    if (!root) return;
+    const key = composerKey();
+    const nc = state.newConv;
+    const input = $('[data-input]', root);
+    input.value = state.drafts.get(key) || '';
+    input.oninput = () => { state.drafts.set(key, input.value); autosize(input); paintSteer(key); };
+    requestAnimationFrame(() => autosize(input));
+
+    const session = t || nc;
+    const level = $('[data-level]', root);
+    const busy = isBusy(t);
+    level.value = session.autonomy;
+    level.title = AUTONOMY[session.autonomy].hint;
+    if (busy) {
+      level.disabled = session.autonomy === 'read';
+      $('option[value=read]', level).disabled = true;
+    }
+
+    $('[data-context]', root).onclick = (e) => { e.stopPropagation(); if (t) showContext(e.currentTarget, t.id); };
+
+    // Model, effort, Ultracode and Fast in one picker. A session keeps its provider.
+    const modelBtn = $('[data-model]', root);
+    const modelValue = () => {
+      // The new-session draft can be replaced while the picker is open (e.g. projects reloading).
+      const s = t ? state.tasks.get(t.id) || t : state.newConv;
+      return { agent: s.agent, model: s.model || '', effort: s.effort || '', fast: !!s.fast, fastTier: s.fastTier || '', ultracode: !!s.ultracode, fastState: s.fastState || null };
+    };
+    // Paint the button that is on screen now: the composer may have been rebuilt while the picker was open.
+    const paintModel = () => {
+      const btn = composerKey() === key ? $('#composer [data-model]') : null;
+      if (btn) btn.innerHTML = picker.buttonHtml(modelValue());
+      refreshComposer(key);
+    };
+    modelBtn.onclick = (e) => {
+      e.stopPropagation();
+      picker.open(modelBtn, {
+        value: modelValue(),
+        locked: !!t,
+        onChange: async (v) => {
+          if (!t) {
+            const draft = state.newConv;
+            Object.assign(draft, { agent: v.agent, model: v.model, effort: v.effort, fast: v.fast, fastTier: v.fastTier, ultracode: v.ultracode });
+            rememberModel(draft);
+            paintModel();
+            return true;
+          }
+          const r = await attempt(() => api.tasks.configure(t.id, { model: v.model, effort: v.effort, fast: v.fast, fastTier: v.fastTier, ultracode: v.ultracode }));
+          if (r) { state.tasks.set(r.id, r); paintModel(); }
+          return !!r;
+        },
+      });
+    };
+    // Show model names once the catalogs are known.
+    if (!picker.models(modelValue().agent).length) picker.load(modelValue().agent).then(() => { if (modelBtn.isConnected) paintModel(); });
+
+    const updateFolders = async (addDirs) => {
+      if (t) await attempt(() => api.tasks.update(t.id, { addDirs }));
+      else { nc.addDirs = addDirs; paintFolders(); }
+    };
+    const paintFolders = () => {
+      const fb = $('[data-folder]', root);
+      const cwd = t ? '' : nc.cwd;
+      const name = cwd ? ((nc.worktreeMode || state.settings.worktreeMode) === 'always' ? '⑂ ' + (nc.branch || 'New worktree') : cwd.split('/').filter(Boolean).pop() || cwd) : 'Add folder';
+      const hint = t ? 'Add a folder to this session. The original working folder and attachments stay in place.'
+        : cwd || 'Choose a working folder or leave it empty to use a separate session folder.';
+      fb.innerHTML = `<button class="btn small ghost" data-pick title="${esc(hint)}" ${busy ? 'disabled' : ''}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h6l3 3h7a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Zm0 3h18"/></svg>
+        <span>${esc(name)}</span></button>${cwd ? '<button class="x" data-clear title="Use a separate session folder">×</button>' : ''}`;
+      $('[data-pick]', fb).onclick = async () => {
+        const p = await attempt(() => api.pickFolder(cwd || undefined));
+        if (!p || !root.isConnected) return;
+        if (t) {
+          if (p === t.cwd || t.addDirs.includes(p)) return toast('This folder is already available.');
+          return updateFolders([...t.addDirs, p]);
+        }
+        nc.cwd = p;
+        nc.customCwd = true;
+        nc.addDirs = nc.addDirs.filter((dir) => dir !== p);
+        paintFolders();
+      };
+      const clr = $('[data-clear]', fb);
+      if (clr) clr.onclick = () => { nc.cwd = ''; nc.customCwd = true; nc.worktreeMode = ''; nc.branch = ''; paintFolders(); };
+      const folders = $('.extra-folders', root);
+      folders.innerHTML = session.addDirs.map((dir, i) => `<span class="chip" title="${esc(dir)}">
+        <span>${esc(dir.split('/').filter(Boolean).pop() || dir)}</span><button data-remove-dir="${i}" title="Remove folder from session" ${busy ? 'disabled' : ''}>×</button></span>`).join('');
+      folders.onclick = (e) => {
+        const i = e.target.dataset.removeDir;
+        if (i !== undefined) updateFolders(session.addDirs.filter((_, j) => j !== +i));
+      };
+    };
+
+    level.onchange = async () => {
+      const lv = level.value;
+      if (lv === 'full' && t && !confirm('Full access turns off permission checks and the sandbox. Continue?')) { level.value = t.autonomy; return; }
+      if (!t) { nc.autonomy = lv; level.title = AUTONOMY[lv].hint; return; }
+      level.disabled = true;
+      const result = await attempt(() => api.tasks.setAutonomy(t.id, lv));
+      if (!result) { level.value = t.autonomy; level.disabled = false; }
+    };
+
+    const fileInput = $('[data-file]', root);
+    $('[data-attach]', root).onclick = () => fileInput.click();
+    fileInput.onchange = () => { addFiles(key, [...fileInput.files]); fileInput.value = ''; };
+    input.onpaste = (e) => {
+      const files = [...(e.clipboardData?.files || [])];
+      const text = files.length ? '' : e.clipboardData?.getData('text/plain') || '';
+      if (files.length) { e.preventDefault(); addFiles(key, files); }
+      else if (text.length > PASTE_CHARS || lineCount(text) > PASTE_LINES) {
+        e.preventDefault();
+        addFiles(key, [new File([text], 'Pasted text.txt', { type: 'text/plain' })], text);
+      }
+    };
+
+    const sendBtn = $('[data-send]', root);
+    const send = async (steer = false) => {
+      const text = input.value.trim();
+      const atts = [...(state.attach.get(key) || [])];
+      const current = state.tasks.get(key);
+      const midTurn = steer && isBusy(current);
+      const pendingId = midTurn && !text && !atts.length ? current.pending?.[0]?.id : undefined;
+      if (sending.has(key) || (!text && !atts.length && !pendingId)) return;
+      if (midTurn && current.status !== 'running') {
+        toast(current.status === 'waiting' ? 'Answer the request above first.' : 'No turn is running yet. Press Enter to queue.');
+        return;
+      }
+      if (!t && nc.autonomy === 'full' && !confirm('Full access turns off all permission checks and the sandbox. Start anyway?')) return;
+      const payload = atts.map(({ name, path, data }) => (path ? { name, path } : { name, data }));
+      sending.add(key);
+      refreshComposer(key);
+      if (!t) sendBtn.textContent = 'Starting…';
+      const r = midTurn
+        ? await attempt(() => api.tasks.steer(key, { turn: current.turns, text, attachments: payload, pendingId }))
+        : t ? await attempt(() => api.tasks.send(t.id, text, payload))
+        : await attempt(() => api.tasks.create({ ...nc, prompt: text, attachments: payload }));
+      sending.delete(key);
+      refreshComposer(key);
+      // A status update can replace the composer while the IPC request is in flight.
+      const active = composerKey() === key && $('#composer [data-input]');
+      if (!r) { if (active) active.focus(); return; }
+      state.drafts.delete(key);
+      for (const a of atts) if (a.thumb) URL.revokeObjectURL(a.thumb);
+      const remaining = (state.attach.get(key) || []).filter((a) => !atts.includes(a));
+      if (remaining.length) state.attach.set(key, remaining);
+      else state.attach.delete(key);
+      if (active) { active.value = ''; autosize(active); }
+      renderAttachChips(key);
+      if (!t) {
+        state.newSessions.delete(nc.projectId);
+        state.tasks.set(r.id, r);
+        if (nc === state.newConv) {
+          state.newConv = makeDraft(nc.projectId);
+        }
+        workspace.started(nc.projectId, r);
+        library.reveal(nc.projectId);
+      } else if (active && state.view === 'chat' && workspace.activeChat() === selected && !$('.modal-back')) active.focus();
+    };
+    sendBtn.onclick = () => send();
+    $('[data-steer]', root).onclick = () => send(true);
+    input.onkeydown = (e) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      if (!e.repeat) send(state.info.platform === 'darwin' ? e.metaKey : e.ctrlKey);
+    };
+
+    renderAttachChips(key);
+    paintFolders();
+    paintModel();
+    if (takeFocus && state.view === 'chat' && !$('.modal-back') && document.activeElement !== $('#session-search')) input.focus({ preventScroll: true });
+  }
+
+  // Update placeholder, hint and the queued messages without touching what is being typed.
+  function refreshComposer(key) {
+    const root = $('#composer');
+    if (!root || composerKey() !== key) return;
+    const input = $('[data-input]', root);
+    const t = state.tasks.get(key);
+    const who = agentLabel(t ? t.agent : state.newConv.agent);
+    const busy = isBusy(t);
+    input.placeholder = t?.status === 'waiting' ? `${who} is waiting for your answer above. Messages you send now are queued.`
+      : t?.status === 'queued' ? 'This session is queued. Messages you send now go out in order.'
+      : busy ? `${who} is working. Your message goes out when this turn ends.`
+      : `Message ${who}…`;
+    $('[data-send]', root).textContent = busy ? 'Queue' : 'Send';
+    input.disabled = $('[data-send]', root).disabled = $('[data-attach]', root).disabled = sending.has(key);
+    paintSteer(key);
+    paintContext(root, t);
+    const pend = $('.pending', root);
+    const items = t?.pending || [];
+    pend.innerHTML = items.length ? `<div class="pending-head">Queued (${items.length})</div>` + items.map((p) => `
+      <div class="pending-item" data-pid="${p.id}">
+        <span class="ptext">${esc(p.text || '')}${p.files?.length ? ` <span class="muted">+${p.files.length} file${p.files.length > 1 ? 's' : ''}</span>` : ''}</span>
+        ${busy ? '' : '<button class="btn small" data-now>Send now</button>'}
+        <button class="x" title="Remove from queue">×</button>
+      </div>`).join('') : '';
+    $$('.pending-item', pend).forEach((el) => {
+      $('.x', el).onclick = () => attempt(() => api.tasks.removePending(key, el.dataset.pid));
+      const now = $('[data-now]', el);
+      if (now) now.onclick = () => attempt(() => api.tasks.sendPendingNow(key, el.dataset.pid));
+    });
+  }
+
+  // ---------- attachments ----------
+
+  // A longer paste becomes an attachment, so it does not bury the message.
+  const PASTE_CHARS = 2000;
+  const PASTE_LINES = 40;
+  const lineCount = (text) => text.trimEnd().split('\n').length;
+
+  // pasted: the text of a long paste, kept so it can go back into the message.
+  async function addFiles(key, files, pasted) {
+    const list = state.attach.get(key) || [];
+    for (const f of files) {
+      const p = api.pathForFile(f);
+      const item = { name: f.name || `pasted-${Date.now()}.png`, size: f.size, type: f.type, text: pasted };
+      if (p) item.path = p;
+      else {
+        if (f.size > 25 * 1024 * 1024) { toast(`${item.name} is too large to paste. Drop it from Finder instead.`, true); continue; }
+        item.data = await new Promise((resolve) => {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result).split(',')[1] || '');
+          r.readAsDataURL(f);
+        });
+      }
+      if (f.type.startsWith('image/')) item.thumb = URL.createObjectURL(f);
+      list.push(item);
+    }
+    state.attach.set(key, list);
+    renderAttachChips(key);
+    $('#composer [data-input]')?.focus();
+  }
+
+  function renderAttachChips(key) {
+    const box = $('#composer .att-chips');
+    if (!box || composerKey() !== key) return;
+    paintSteer(key);
+    const list = state.attach.get(key) || [];
+    const pastedSize = (text) => (lineCount(text) > 1 ? `${lineCount(text).toLocaleString()} lines` : `${text.length.toLocaleString()} characters`);
+    box.innerHTML = list.map((a, i) => a.text ? `
+      <span class="att-chip pasted" title="${esc(a.text.trim().split('\n').slice(0, 8).join('\n').slice(0, 500))}">
+        <span class="ficon">${kindIcon(kindOf(a.name))}</span><span class="nm">Pasted text</span><span class="muted">${pastedSize(a.text)}</span>
+        <button class="as-text" data-text="${i}" title="Put it in the message instead">Insert as text</button>
+        <button class="x" data-i="${i}" title="Remove">×</button>
+      </span>` : `
+      <span class="att-chip" title="${esc(a.path || a.name)}">
+        ${a.thumb ? `<img src="${a.thumb}" alt="">` : `<span class="ficon">${kindIcon(kindOf(a.name))}</span>`}
+        <span class="nm">${esc(a.name)}</span><span class="muted">${bytes(a.size || 0)}</span>
+        <button class="x" data-i="${i}" title="Remove">×</button>
+      </span>`).join('');
+    $$('.x', box).forEach((b) => {
       b.onclick = () => {
-        const s = SUGGESTIONS[+b.dataset.sg];
+        const [gone] = list.splice(+b.dataset.i, 1);
+        if (gone?.thumb) URL.revokeObjectURL(gone.thumb);
+        renderAttachChips(key);
+      };
+    });
+    $$('.as-text', box).forEach((b) => {
+      b.onclick = () => {
+        if (sending.has(key)) return;
         const input = $('#composer [data-input]');
-        input.value = input.value ? input.value + '\n' + s.text : s.text;
-        input.dispatchEvent(new Event('input'));
+        const [item] = list.splice(+b.dataset.text, 1);
+        input.setRangeText(item.text, input.selectionEnd, input.selectionEnd, 'end');
+        input.dispatchEvent(new Event('input'));   // saves the draft and fits the height
+        renderAttachChips(key);
         input.focus();
       };
     });
-    mountComposer(null);
-    return;
   }
 
-  const busy = isBusy(t);
-  const cost = !t.costUsd ? '' : t.costUsd < 0.01 ? '&lt;$0.01' : `$${t.costUsd.toFixed(2)}`;
-  const tokens = (t.inputTokens || t.outputTokens) ? `${tokensText(t.inputTokens || 0)} in · ${tokensText(t.outputTokens || 0)} out` : '';
-  const folderName = t.cwd.split('/').filter(Boolean).pop() || t.cwd;
-  main.innerHTML = `
-    <div class="chat-head">
-      <h1 title="${esc(t.title)}">${esc(t.title)}</h1>
-      ${t.status === 'waiting' ? '<span class="status-pill waiting">needs you</span>' : ''}
-      ${busy ? '<button class="btn small danger" id="c-stop" title="Stop this turn (Esc)">Stop</button>' : ''}
-      <button class="btn small ghost" id="c-term" ${t.sessionId && !busy && !t.worktree?.removed ? '' : 'disabled'} title="Continue this conversation in a terminal">Terminal</button>
-      <button class="btn small ghost" id="c-del" ${busy && t.status !== 'queued' ? 'disabled' : ''}>Delete</button>
-      <button class="icon-btn side-btn ${side.isOpen() ? 'on' : ''}" id="c-side" title="Preview and files" aria-label="Preview and files">${uiIcon('panel')}</button>
-    </div>
-    <div class="chat-facts">
-      ${agentMark(t.agent, agentLabel(t.agent) + (t.model ? ' · ' + esc(t.model) : ''))}
-      <button class="btn small ghost session-project" title="Edit session or move to a project">${esc(library.project(t.projectId)?.name || 'No project')}</button>
-      ${t.worktree && !t.worktree.removed ? `<button class="branch" id="review-worktree" title="Review changes, merge or discard">⑂ ${esc(t.worktreeBranch)} · Review changes</button>`
-        : t.worktreeBranch ? `<span class="branch">⑂ ${esc(t.worktreeBranch)}</span>` : ''}
-      ${t.worktree?.removed ? '<span>Worktree removed</span>' : `<span class="link" id="c-cwd" title="${esc(t.cwd)}">📁 ${t.ownFolder ? 'Session files' : esc(folderName)}</span>`}
-      ${cost ? `<span title="Estimated at API prices, not a bill. On a subscription, this use counts toward your plan.">${cost}</span>` : ''}
-      ${tokens ? `<span title="Tokens read and written over the whole session, including cached input. The ring by the message box shows the current context.">${tokens}</span>` : ''}
-      ${t.live || busy || t.worktree?.removed ? '' : '<span title="The agent process stopped to save memory. Your next message continues the conversation.">○ Asleep</span>'}
-    </div>
-    <div id="chat-card"></div>
-    <div class="timeline-wrap"><div class="timeline chat-timeline" id="chat-timeline"></div><nav class="turn-marks" id="turn-marks" aria-label="Your messages" hidden></nav></div>
-    ${t.worktree?.removed ? '<p class="muted worktree-archived">The worktree was moved to Trash. This conversation is available for reference.</p>' : composerHtml(false)}`;
-  renderCard(t);
-
-  $('#chat-main .session-project').onclick = () => library.editSession(t);
-  if ($('#c-cwd')) $('#c-cwd').onclick = () => attempt(() => api.openPath(t.cwd));
-  if ($('#review-worktree')) $('#review-worktree').onclick = () => reviewChanges(t);
-  $('#c-side').onclick = () => side.toggle();
-  if ($('#c-stop')) $('#c-stop').onclick = () => attempt(() => api.tasks.stop(t.id));
-  $('#c-term').onclick = async () => {
-    const cwd = await attempt(() => api.tasks.release(t.id));
-    if (cwd) openTerminal({ kind: t.agent, cwd, projectId: t.projectId, resumeId: t.sessionId, title: `${agentLabel(t.agent)} · ${t.title}` });
-  };
-  $('#c-del').onclick = () => modal('Delete conversation?', `<p class="muted">Removes "${esc(t.title)}" from Olympus. ${t.worktree?.removed ? '' : `Files in <code>${esc(tilde(t.cwd))}</code> are kept.`}</p>`, {
-    okLabel: 'Delete', danger: true,
-    onOk: async () => { await attempt(() => api.tasks.remove(t.id)); },
-  });
-
-  thread = makeThread($('#chat-timeline'), t.id);
-  thread.refreshMarks = turnMarks(thread.el, $('#turn-marks'));
-  renderTimeline(thread);
-  mountComposer(t);
-}
-
-async function reviewChanges(t) {
-  const review = await attempt(() => api.tasks.worktree(t.id, 'review'));
-  const current = state.tasks.get(t.id);
-  if (!review || !current || state.conv.selected !== t.id || current.worktree.removed) return;
-  const { branch, target, source } = current.worktree;
-  const busy = isBusy(current) || current.pending.length;
-  const reason = busy ? 'Finish the current turn and queued messages first.' : review.blocked;
-  const diff = esc(review.diff).replace(/^([+-]).*$/gm, (line, sign) =>
-    `<span class="${sign === '+' ? 'added' : 'deleted'}">${line}</span>`);
-  const m = modal('Review changes', `
-    <div class="branch">${esc(branch)} → ${esc(target || 'Detached HEAD')}</div>
-    <div class="hint">Original folder · ${esc(tilde(source))}</div>
-    ${review.changes ? `<h4>Uncommitted files</h4><pre>${esc(review.changes)}</pre>
-      <div class="hint">New, untracked files are listed by name only. Committing will include all listed files.</div>` : ''}
-    ${diff ? `<h4>Tracked changes</h4><pre>${diff}</pre>` : ''}
-    ${reason ? `<p class="muted">${esc(reason)}</p>` : ''}`, { okLabel: 'Close' });
-  $('.modal', m).classList.add('worktree-review');
-  $('[data-x]', m).remove();
-  $('[data-ok]', m).className = 'btn ghost';
-  $('.foot', m).insertAdjacentHTML('afterbegin', `<button class="btn danger" data-discard ${busy ? 'disabled' : ''}>Discard…</button>`);
-  $('.foot', m).insertAdjacentHTML('beforeend', `<button class="btn primary" data-merge ${reason ? 'disabled' : ''}>${review.changes ? 'Commit &amp; merge…' : 'Merge…'}</button>`);
-  const apply = async (action, question) => {
-    if (!confirm(question)) return;
-    $$('button', m).forEach((b) => { b.disabled = true; });
-    const result = await attempt(() => api.tasks.worktree(t.id, action, review.token));
-    m.remove();
-    if (result) toast(result);
-  };
-  $('[data-merge]', m).onclick = () => apply(review.changes ? 'commit-merge' : 'merge',
-    (review.changes ? `Commit all listed changes, including new files, to ${branch} and merge into ${target}?` : `Merge ${branch} into ${target}?`) +
-    '\n\nThe worktree stays available. Nothing will be pushed.');
-  $('[data-discard]', m).onclick = () => apply('discard',
-    `Move this entire worktree to Trash, including uncommitted and ignored files?\n\n${current.worktree.root}\n\n` +
-    'The conversation will become read-only. Unmerged branches are kept. Merged branches may be deleted.');
-  $('[data-ok]', m).focus();
-}
-
-// The session card: your last request and its result, as of the last finished turn.
-const cardsLoading = new Set();
-function renderCard(t) {
-  const box = $('#chat-card');
-  if (!box || state.conv.selected !== t.id) return;
-  box.innerHTML = cardHtml(t, { busy: isBusy(t), loading: cardsLoading.has(t.id), ago });
-  const button = $('[data-card-refresh]', box);
-  if (button) button.onclick = async () => {
-    cardsLoading.add(t.id);
-    renderCard(t);
-    await attempt(() => api.tasks.refreshCard(t.id));
-    cardsLoading.delete(t.id);
-    const now = state.tasks.get(t.id);
-    if (now) renderCard(now);
-  };
-}
-
-// ---------- composer: message, attachments, folders, permissions ----------
-
-function composerHtml(isNew) {
-  return `
-    <div class="composer2" id="composer">
-      <div class="pending"></div>
-      <div class="att-chips"></div>
-      <div class="extra-folders"></div>
-      <textarea rows="1" data-input></textarea>
-      <div class="tools">
-        <button class="icon-btn" data-attach title="Attach files. You can also drop or paste them.">＋</button>
-        <button class="model-btn" data-model aria-haspopup="listbox" title="Model, effort and speed"></button>
-        <span class="folder-btn" data-folder></span>
-        <select class="level-select" data-level aria-label="Permissions">${permissionOptions()}</select>
-        <span class="spacer"></span>
-        <button class="steer-btn" data-steer hidden></button>
-        <button class="ctx-ring" data-context hidden></button>
-        <button class="btn primary" data-send>Send</button>
-      </div>
-      <input type="file" multiple hidden data-file>
-    </div>`;
-}
-
-function autosize(ta) {
-  ta.style.height = 'auto';
-  ta.style.height = `${Math.min(260, Math.max(44, ta.scrollHeight + 2))}px`;
-}
-
-function draftKey(pid) { return 'new:' + (pid || ''); }
-function composerKey() { return state.conv.selected === 'new' ? draftKey(state.newConv.projectId) : state.conv.selected; }
-const sending = new Set();
-
-function paintSteer(key) {
-  const btn = $('#composer [data-steer]');
-  if (!btn || composerKey() !== key) return;
-  const task = state.tasks.get(key);
-  btn.hidden = task?.status !== 'running';
-  if (btn.hidden) return;
-  const draft = !!$('#composer [data-input]').value.trim() || !!state.attach.get(key)?.length;
-  const promote = !draft && task.pending?.length;
-  btn.disabled = sending.has(key) || (!draft && !promote);
-  btn.title = promote ? 'Send the first queued message to the running turn' : 'Add instructions to this turn without waiting for it to finish';
-  btn.innerHTML = `${promote ? 'Steer queued message' : 'Steer'} <kbd>${state.info.platform === 'darwin' ? '⌘' : 'Ctrl'} Enter</kbd>`;
-}
-
-function mountComposer(t) {
-  const root = $('#composer');
-  if (!root) return;
-  const key = composerKey();
-  const nc = state.newConv;
-  const input = $('[data-input]', root);
-  input.value = state.drafts.get(key) || '';
-  input.oninput = () => { state.drafts.set(key, input.value); autosize(input); paintSteer(key); };
-  requestAnimationFrame(() => autosize(input));
-
-  const session = t || nc;
-  const level = $('[data-level]', root);
-  const busy = isBusy(t);
-  level.value = session.autonomy;
-  level.title = AUTONOMY[session.autonomy].hint;
-  if (busy) {
-    level.disabled = session.autonomy === 'read';
-    $('option[value=read]', level).disabled = true;
-  }
-
-  $('[data-context]', root).onclick = (e) => { e.stopPropagation(); if (t) showContext(e.currentTarget, t.id); };
-
-  // Model, effort, Ultracode and Fast in one picker. A session keeps its provider.
-  const modelBtn = $('[data-model]', root);
-  const modelValue = () => {
-    // The new-session draft can be replaced while the picker is open (e.g. projects reloading).
-    const s = t ? state.tasks.get(t.id) || t : state.newConv;
-    return { agent: s.agent, model: s.model || '', effort: s.effort || '', fast: !!s.fast, fastTier: s.fastTier || '', ultracode: !!s.ultracode, fastState: s.fastState || null };
-  };
-  // Paint the button that is on screen now: the composer may have been rebuilt while the picker was open.
-  const paintModel = () => {
-    const btn = composerKey() === key ? $('#composer [data-model]') : null;
-    if (btn) btn.innerHTML = picker.buttonHtml(modelValue());
-    refreshComposer(key);
-  };
-  modelBtn.onclick = (e) => {
-    e.stopPropagation();
-    picker.open(modelBtn, {
-      value: modelValue(),
-      locked: !!t,
-      onChange: async (v) => {
-        if (!t) {
-          const draft = state.newConv;
-          Object.assign(draft, { agent: v.agent, model: v.model, effort: v.effort, fast: v.fast, fastTier: v.fastTier, ultracode: v.ultracode });
-          rememberModel(draft);
-          paintModel();
-          return true;
-        }
-        const r = await attempt(() => api.tasks.configure(t.id, { model: v.model, effort: v.effort, fast: v.fast, fastTier: v.fastTier, ultracode: v.ultracode }));
-        if (r) { state.tasks.set(r.id, r); paintModel(); }
-        return !!r;
-      },
-    });
-  };
-  // Show model names once the catalogs are known.
-  if (!picker.models(modelValue().agent).length) picker.load(modelValue().agent).then(() => { if (modelBtn.isConnected) paintModel(); });
-
-  const updateFolders = async (addDirs) => {
-    if (t) await attempt(() => api.tasks.update(t.id, { addDirs }));
-    else { nc.addDirs = addDirs; paintFolders(); }
-  };
-  const paintFolders = () => {
-    const fb = $('[data-folder]', root);
-    const cwd = t ? '' : nc.cwd;
-    const name = cwd ? ((nc.worktreeMode || state.settings.worktreeMode) === 'always' ? '⑂ ' + (nc.branch || 'New worktree') : cwd.split('/').filter(Boolean).pop() || cwd) : 'Add folder';
-    const hint = t ? 'Add a folder to this session. The original working folder and attachments stay in place.'
-      : cwd || 'Choose a working folder or leave it empty to use a separate session folder.';
-    fb.innerHTML = `<button class="btn small ghost" data-pick title="${esc(hint)}" ${busy ? 'disabled' : ''}>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h6l3 3h7a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Zm0 3h18"/></svg>
-      <span>${esc(name)}</span></button>${cwd ? '<button class="x" data-clear title="Use a separate session folder">×</button>' : ''}`;
-    $('[data-pick]', fb).onclick = async () => {
-      const p = await attempt(() => api.pickFolder(cwd || undefined));
-      if (!p || !root.isConnected) return;
-      if (t) {
-        if (p === t.cwd || t.addDirs.includes(p)) return toast('This folder is already available.');
-        return updateFolders([...t.addDirs, p]);
-      }
-      nc.cwd = p;
-      nc.customCwd = true;
-      nc.addDirs = nc.addDirs.filter((dir) => dir !== p);
-      paintFolders();
-    };
-    const clr = $('[data-clear]', fb);
-    if (clr) clr.onclick = () => { nc.cwd = ''; nc.customCwd = true; nc.worktreeMode = ''; nc.branch = ''; paintFolders(); };
-    const folders = $('.extra-folders', root);
-    folders.innerHTML = session.addDirs.map((dir, i) => `<span class="chip" title="${esc(dir)}">
-      <span>${esc(dir.split('/').filter(Boolean).pop() || dir)}</span><button data-remove-dir="${i}" title="Remove folder from session" ${busy ? 'disabled' : ''}>×</button></span>`).join('');
-    folders.onclick = (e) => {
-      const i = e.target.dataset.removeDir;
-      if (i !== undefined) updateFolders(session.addDirs.filter((_, j) => j !== +i));
-    };
-  };
-
-  level.onchange = async () => {
-    const lv = level.value;
-    if (lv === 'full' && t && !confirm('Full access turns off permission checks and the sandbox. Continue?')) { level.value = t.autonomy; return; }
-    if (!t) { nc.autonomy = lv; level.title = AUTONOMY[lv].hint; return; }
-    level.disabled = true;
-    const result = await attempt(() => api.tasks.setAutonomy(t.id, lv));
-    if (!result) { level.value = t.autonomy; level.disabled = false; }
-  };
-
-  const fileInput = $('[data-file]', root);
-  $('[data-attach]', root).onclick = () => fileInput.click();
-  fileInput.onchange = () => { addFiles(key, [...fileInput.files]); fileInput.value = ''; };
-  input.onpaste = (e) => {
-    const files = [...(e.clipboardData?.files || [])];
-    const text = files.length ? '' : e.clipboardData?.getData('text/plain') || '';
-    if (files.length) { e.preventDefault(); addFiles(key, files); }
-    else if (text.length > PASTE_CHARS || lineCount(text) > PASTE_LINES) {
+  // Drop files anywhere on the conversation to attach them.
+  (function setupDrop() {
+    let depth = 0;
+    main.addEventListener('dragenter', (e) => { if (e.dataTransfer?.types?.includes('Files')) { depth++; main.classList.add('dropping'); } });
+    main.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) main.classList.remove('dropping'); });
+    main.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files') || workspace.draggingFile()) e.preventDefault(); });
+    main.addEventListener('drop', (e) => {
+      depth = 0;
+      main.classList.remove('dropping');
+      if (workspace.dropFile(e, pane)) return;
+      if (!e.dataTransfer?.files?.length) return;
       e.preventDefault();
-      addFiles(key, [new File([text], 'Pasted text.txt', { type: 'text/plain' })], text);
-    }
-  };
+      addFiles(composerKey(), [...e.dataTransfer.files]);
+    });
+  })();
 
-  const sendBtn = $('[data-send]', root);
-  const send = async (steer = false) => {
-    const text = input.value.trim();
-    const atts = [...(state.attach.get(key) || [])];
-    const current = state.tasks.get(key);
-    const midTurn = steer && isBusy(current);
-    const pendingId = midTurn && !text && !atts.length ? current.pending?.[0]?.id : undefined;
-    if (sending.has(key) || (!text && !atts.length && !pendingId)) return;
-    if (midTurn && current.status !== 'running') {
-      toast(current.status === 'waiting' ? 'Answer the request above first.' : 'No turn is running yet. Press Enter to queue.');
-      return;
-    }
-    if (!t && nc.autonomy === 'full' && !confirm('Full access turns off all permission checks and the sandbox. Start anyway?')) return;
-    const payload = atts.map(({ name, path, data }) => (path ? { name, path } : { name, data }));
-    sending.add(key);
-    refreshComposer(key);
-    if (!t) sendBtn.textContent = 'Starting…';
-    const r = midTurn
-      ? await attempt(() => api.tasks.steer(key, { turn: current.turns, text, attachments: payload, pendingId }))
-      : t ? await attempt(() => api.tasks.send(t.id, text, payload))
-      : await attempt(() => api.tasks.create({ ...nc, prompt: text, attachments: payload }));
-    sending.delete(key);
-    refreshComposer(key);
-    // A status update can replace the composer while the IPC request is in flight.
-    const active = composerKey() === key && $('#composer [data-input]');
-    if (!r) { if (active) active.focus(); return; }
-    state.drafts.delete(key);
-    for (const a of atts) if (a.thumb) URL.revokeObjectURL(a.thumb);
-    const remaining = (state.attach.get(key) || []).filter((a) => !atts.includes(a));
-    if (remaining.length) state.attach.set(key, remaining);
-    else state.attach.delete(key);
-    if (active) { active.value = ''; autosize(active); }
-    renderAttachChips(key);
-    if (!t) {
-      state.newSessions.delete(nc.projectId);
-      state.tasks.set(r.id, r);
-      if (nc === state.newConv) {
-        state.newConv = makeDraft(nc.projectId);
-        if (state.conv.selected === 'new') selectConv(r.id);
-      }
-      library.reveal(nc.projectId);
-    } else if (active && state.view === 'chat' && !$('.modal-back')) active.focus();
-  };
-  sendBtn.onclick = () => send();
-  $('[data-steer]', root).onclick = () => send(true);
-  input.onkeydown = (e) => {
-    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
-    e.preventDefault();
-    if (!e.repeat) send(state.info.platform === 'darwin' ? e.metaKey : e.ctrlKey);
-  };
-
-  renderAttachChips(key);
-  paintFolders();
-  paintModel();
-  if (state.view === 'chat' && !$('.modal-back') && document.activeElement !== $('#session-search')) input.focus();
-}
-
-// Update placeholder, hint and the queued messages without touching what is being typed.
-function refreshComposer(key) {
-  const root = $('#composer');
-  if (!root || composerKey() !== key) return;
-  const input = $('[data-input]', root);
-  const t = state.tasks.get(key);
-  const who = agentLabel(t ? t.agent : state.newConv.agent);
-  const busy = isBusy(t);
-  input.placeholder = t?.status === 'waiting' ? `${who} is waiting for your answer above. Messages you send now are queued.`
-    : t?.status === 'queued' ? 'This session is queued. Messages you send now go out in order.'
-    : busy ? `${who} is working. Your message goes out when this turn ends.`
-    : `Message ${who}…`;
-  $('[data-send]', root).textContent = busy ? 'Queue' : 'Send';
-  input.disabled = $('[data-send]', root).disabled = $('[data-attach]', root).disabled = sending.has(key);
-  paintSteer(key);
-  paintContext(root, t);
-  const pend = $('.pending', root);
-  const items = t?.pending || [];
-  pend.innerHTML = items.length ? `<div class="pending-head">Queued (${items.length})</div>` + items.map((p) => `
-    <div class="pending-item" data-pid="${p.id}">
-      <span class="ptext">${esc(p.text || '')}${p.files?.length ? ` <span class="muted">+${p.files.length} file${p.files.length > 1 ? 's' : ''}</span>` : ''}</span>
-      ${busy ? '' : '<button class="btn small" data-now>Send now</button>'}
-      <button class="x" title="Remove from queue">×</button>
-    </div>`).join('') : '';
-  $$('.pending-item', pend).forEach((el) => {
-    $('.x', el).onclick = () => attempt(() => api.tasks.removePending(key, el.dataset.pid));
-    const now = $('[data-now]', el);
-    if (now) now.onclick = () => attempt(() => api.tasks.sendPendingNow(key, el.dataset.pid));
-  });
-}
-
-// ---------- attachments ----------
-
-// A longer paste becomes an attachment, so it does not bury the message.
-const PASTE_CHARS = 2000;
-const PASTE_LINES = 40;
-const lineCount = (text) => text.trimEnd().split('\n').length;
-
-// pasted: the text of a long paste, kept so it can go back into the message.
-async function addFiles(key, files, pasted) {
-  const list = state.attach.get(key) || [];
-  for (const f of files) {
-    const p = api.pathForFile(f);
-    const item = { name: f.name || `pasted-${Date.now()}.png`, size: f.size, type: f.type, text: pasted };
-    if (p) item.path = p;
-    else {
-      if (f.size > 25 * 1024 * 1024) { toast(`${item.name} is too large to paste. Drop it from Finder instead.`, true); continue; }
-      item.data = await new Promise((resolve) => {
-        const r = new FileReader();
-        r.onload = () => resolve(String(r.result).split(',')[1] || '');
-        r.readAsDataURL(f);
-      });
-    }
-    if (f.type.startsWith('image/')) item.thumb = URL.createObjectURL(f);
-    list.push(item);
+  // "Ask about this" from the preview: quote the selection into the message box.
+  function quoteIntoComposer(text, item) {
+    const input = $('#composer [data-input]');
+    if (!input) return;
+    const where = item ? (item.rel.startsWith('__inline/') ? item.title : item.rel) : '';
+    const quote = text.split('\n').map((l) => `> ${l}`).join('\n');
+    input.value = `${where ? `In ${where}:\n` : ''}${quote}\n\n${input.value}`;
+    state.drafts.set(composerKey(), input.value);
+    autosize(input);
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
   }
-  state.attach.set(key, list);
-  renderAttachChips(key);
-  $('#composer [data-input]')?.focus();
-}
 
-function renderAttachChips(key) {
-  const box = $('#composer .att-chips');
-  if (!box || composerKey() !== key) return;
-  paintSteer(key);
-  const list = state.attach.get(key) || [];
-  const pastedSize = (text) => (lineCount(text) > 1 ? `${lineCount(text).toLocaleString()} lines` : `${text.length.toLocaleString()} characters`);
-  box.innerHTML = list.map((a, i) => a.text ? `
-    <span class="att-chip pasted" title="${esc(a.text.trim().split('\n').slice(0, 8).join('\n').slice(0, 500))}">
-      <span class="ficon">${kindIcon(kindOf(a.name))}</span><span class="nm">Pasted text</span><span class="muted">${pastedSize(a.text)}</span>
-      <button class="as-text" data-text="${i}" title="Put it in the message instead">Insert as text</button>
-      <button class="x" data-i="${i}" title="Remove">×</button>
-    </span>` : `
-    <span class="att-chip" title="${esc(a.path || a.name)}">
-      ${a.thumb ? `<img src="${a.thumb}" alt="">` : `<span class="ficon">${kindIcon(kindOf(a.name))}</span>`}
-      <span class="nm">${esc(a.name)}</span><span class="muted">${bytes(a.size || 0)}</span>
-      <button class="x" data-i="${i}" title="Remove">×</button>
-    </span>`).join('');
-  $$('.x', box).forEach((b) => {
-    b.onclick = () => {
-      const [gone] = list.splice(+b.dataset.i, 1);
-      if (gone?.thumb) URL.revokeObjectURL(gone.thumb);
+  // ---------- timeline ----------
+
+  function renderTimeline(th) {
+    const el = th.el;
+    el.innerHTML = '';
+    for (const ev of state.events.get(th.id) || []) appendEvent(th, ev, false);
+    updateWorking(th);
+    el.scrollTop = el.scrollHeight;
+    th.refreshMarks();
+  }
+
+  function fileChip(th, f) {
+    const k = kindOf(f);
+    return `<button class="file-chip" data-file="${esc(f)}" data-kind="${k || ''}"><span class="ficon">${kindIcon(k)}</span>${esc(f.split('/').pop())}</button>`;
+  }
+
+  function openFileChip(th, btn) {
+    const t = state.tasks.get(th.id);
+    if (btn.dataset.kind) workspace.fromChat(th.id, { rel: btn.dataset.file, kind: btn.dataset.kind, title: btn.dataset.file.split('/').pop() });
+    else if (t) api.openPath(fileOnDisk(t, btn.dataset.file));
+  }
+
+  // Cards under a reply for HTML / SVG / Mermaid blocks it contains.
+  function blockCards(th, blocks) {
+    const wrap = div('block-cards', blocks.map((b, i) => `
+      <button class="artifact-card" data-b="${i}">
+        <span class="art-ico">${kindIcon(b.kind)}</span>
+        <span class="art-text"><span class="art-name">${esc(b.title)}</span><span class="art-meta">${kindLabel(b.kind)} · click to preview</span></span>
+      </button>`).join(''));
+    $$('[data-b]', wrap).forEach((btn) => { btn.onclick = () => openBlock(th.id, blocks[+btn.dataset.b]); });
+    return wrap;
+  }
+
+  async function openBlock(id, b, auto = false) {
+    const r = await attempt(() => api.preview.inline(id, b.kind, b.code));
+    if (r && thread?.id === id) workspace.fromChat(id, { rel: r.rel, kind: b.kind, title: b.title }, { auto });
+  }
+
+  function appendEvent(th, ev, live = true) {
+    const el = th.el;
+    if (!el?.isConnected) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    let node = null;
+    switch (ev.kind) {
+      case 'user':
+        node = div('ev user', `<div class="bubble">${ev.text ? esc(ev.text) : ''}${ev.files?.length ? `<div class="bubble-files">${ev.files.map((f) => fileChip(th, f)).join('')}</div>` : ''}</div>`);
+        if (ev.steered) node.title = 'Sent to the running turn';
+        $$('.file-chip', node).forEach((b) => { b.onclick = () => openFileChip(th, b); });
+        break;
+      case 'text': {
+        node = div('ev text', `<div class="md">${renderMarkdown(ev.text)}</div>`);
+        th.lastText = { node, text: ev.text.trim() };
+        const blocks = previewBlocks(ev.text);
+        if (blocks.length) {
+          node.appendChild(blockCards(th, blocks));
+          if (live) openBlock(th.id, blocks[blocks.length - 1], true);
+        }
+        break;
+      }
+      case 'thinking':
+        node = div('ev thinking', esc(ev.text));
+        node.onclick = () => node.classList.toggle('open');
+        break;
+      case 'tool': {
+        node = div('ev tool', `<div class="line"><span class="name">${esc(ev.name)}</span><span class="sum">${esc(rel(th, ev.summary || ''))}</span><span class="st">…</span></div><pre></pre>`);
+        $('.line', node).onclick = () => node.classList.toggle('open');
+        if (ev.detail && typeof ev.detail === 'object') $('pre', node).textContent = JSON.stringify(ev.detail, null, 2);
+        if (ev.id) th.toolEls.set(ev.id, node);
+        break;
+      }
+      case 'tool_result': {
+        const tn = th.toolEls.get(ev.id);
+        if (tn) {
+          const st = $('.st', tn);
+          st.textContent = ev.isError ? 'error' : 'done';
+          st.className = 'st ' + (ev.isError ? 'err' : 'ok');
+          const pre = $('pre', tn);
+          pre.textContent = (pre.textContent ? pre.textContent + '\n\n── output ──\n' : '') + (ev.text || '(no output)');
+        }
+        return;
+      }
+      case 'file_change':
+        node = div('ev files', ev.changes.map((c) => `${c.change === 'add' ? '+' : c.change === 'delete' ? '−' : '~'} ${esc(rel(th, c.path))}`).join('<br>'));
+        if (live) workspace.refreshFiles();
+        break;
+      case 'artifact':
+        node = div('ev', `
+          <button class="artifact-card">
+            <span class="art-ico">${kindIcon(ev.fileKind)}</span>
+            <span class="art-text"><span class="art-name">${esc(ev.rel)}</span><span class="art-meta">${kindLabel(ev.fileKind)} · ${ev.version > 1 ? `version ${ev.version}` : 'new'}</span></span>
+            <span class="art-open">Open</span>
+          </button>`);
+        $('.artifact-card', node).onclick = () => workspace.fromChat(th.id, { rel: ev.rel, kind: ev.fileKind, title: ev.rel.split('/').pop() });
+        if (live) workspace.fromChat(th.id, { rel: ev.rel, kind: ev.fileKind, title: ev.rel.split('/').pop() }, { auto: true });
+        break;
+      case 'todo':
+        if (live) workspace.refreshFiles();
+        return;
+      case 'usage':
+        return;
+      case 'result':
+        if (!ev.text && !ev.isError) return;
+        if (ev.isError) { node = div('ev error', esc(ev.text || 'The agent reported an error.')); break; }
+        // Both CLIs repeat the final assistant message as the result; show it once.
+        if (th.lastText && th.lastText.text === ev.text.trim()) return;
+        node = div('ev text', `<div class="md">${renderMarkdown(ev.text)}</div>`);
+        th.lastText = { node, text: ev.text.trim() };
+        break;
+      case 'request':
+        node = requestCard(th, ev);
+        break;
+      case 'request_resolved': {
+        const card = th.requests.get(ev.id);
+        if (card) markResolved(card, ev);
+        return;
+      }
+      case 'note':
+        node = div('ev note', esc(ev.text)); break;
+      case 'error':
+        node = div('ev error', esc(ev.text)); break;
+      case 'raw':
+        node = div('ev raw', esc(ev.text)); break;
+      default:
+        return;
+    }
+    if (ev.imported) node.classList.add('imported');
+    const working = $('.working', el);
+    if (working) el.insertBefore(node, working); else el.appendChild(node);
+    if (live && nearBottom) el.scrollTop = el.scrollHeight;
+    if (live && ev.kind === 'user') th.refreshMarks();
+  }
+
+  function div(cls, html) { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; return d; }
+
+  // A permission prompt or a question from the agent, answered in place.
+  function requestCard(th, ev) {
+    const t = state.tasks.get(th.id);
+    const who = agentLabel(t?.agent);
+    const open = (t?.openRequests || []).includes(ev.id);
+    let node;
+    if (ev.requestKind === 'question') {
+      node = div('ev req question', `
+        <div class="req-head">${esc(who)} has a question</div>
+        ${(ev.questions || []).map((q, qi) => `
+          <div class="q" data-qid="${esc(q.id)}">
+            ${q.header ? `<span class="chip-h">${esc(q.header)}</span>` : ''}
+            <div class="q-text">${esc(q.question)}</div>
+            ${(q.options || []).map((o) => `
+              <label class="opt"><input type="${q.multiSelect ? 'checkbox' : 'radio'}" name="q${qi}-${ev.id}" value="${esc(o.label)}">
+                <span><b>${esc(o.label)}</b>${o.description ? ` <span class="muted">${esc(o.description)}</span>` : ''}</span></label>`).join('')}
+            <input class="input other" placeholder="Other answer (optional)">
+          </div>`).join('')}
+        <div class="req-actions"><button class="btn primary small" data-submit>Submit</button><button class="btn small ghost" data-skip>Skip</button></div>
+        <div class="req-status"></div>`);
+      $('[data-submit]', node).onclick = () => {
+        const answers = {};
+        for (const q of $$('.q', node)) {
+          const picked = $$('input[type=radio]:checked, input[type=checkbox]:checked', q).map((i) => i.value);
+          const other = $('.other', q).value.trim();
+          if (other) picked.push(other);
+          if (picked.length) answers[q.dataset.qid] = picked;
+        }
+        if (!Object.keys(answers).length) return toast('Pick an answer, or choose Skip.');
+        answer(th, ev, node, { answers });
+      };
+      $('[data-skip]', node).onclick = () => answer(th, ev, node, { answers: {} });
+    } else {
+      node = div('ev req approval', `
+        <div class="req-head">${esc(who)} wants to use <b>${esc(ev.tool)}</b></div>
+        ${ev.summary ? `<pre class="req-sum">${esc(rel(th, ev.summary))}</pre>` : ''}
+        ${ev.reason ? `<div class="req-reason">${esc(ev.reason)}</div>` : ''}
+        ${ev.detail ? `<details><summary>Details</summary><pre>${esc(JSON.stringify(ev.detail, null, 2))}</pre></details>` : ''}
+        <div class="req-actions">
+          <button class="btn primary small" data-d="allow">Allow</button>
+          ${ev.canAlways ? '<button class="btn small" data-d="always">Always allow in this conversation</button>' : ''}
+          <button class="btn small danger" data-d="deny">Deny</button>
+        </div>
+        <div class="req-status"></div>`);
+      $$('[data-d]', node).forEach((b) => { b.onclick = () => answer(th, ev, node, { decision: b.dataset.d }); });
+    }
+    node.classList.add(open ? 'open' : 'closed');
+    if (!open) $('.req-status', node).textContent = 'No longer waiting';
+    th.requests.set(ev.id, node);
+    return node;
+  }
+
+  async function answer(th, ev, node, response) {
+    $$('button', node).forEach((b) => { b.disabled = true; });
+    const ok = await attempt(() => api.tasks.respond(th.id, ev.id, response));
+    if (ok === undefined) $$('button', node).forEach((b) => { b.disabled = false; });
+  }
+
+  function markResolved(card, ev) {
+    card.classList.remove('open');
+    card.classList.add('closed');
+    const label = { allow: 'Allowed', always: 'Always allowed in this conversation', deny: 'Denied', cancelled: 'Cancelled' }[ev.decision];
+    let text = label || 'Answered';
+    if (ev.answers) {
+      const parts = Object.values(ev.answers).map((a) => (Array.isArray(a) ? a.join(', ') : a));
+      text = parts.length ? `Answered: ${parts.join(' · ')}` : 'Skipped';
+    }
+    $('.req-status', card).textContent = text;
+    card.dataset.decision = ev.decision || 'answered';
+  }
+
+  function refreshRequestCards(th) {
+    if (!th) return;
+    const t = state.tasks.get(th.id);
+    for (const [id, card] of th.requests) {
+      const open = (t?.openRequests || []).includes(id);
+      if (open && card.classList.contains('closed') && !card.dataset.decision) {
+        card.classList.replace('closed', 'open');
+        $('.req-status', card).textContent = '';
+        $$('button', card).forEach((b) => { b.disabled = false; });
+      } else if (!open && card.classList.contains('open')) {
+        card.classList.replace('open', 'closed');
+      }
+    }
+  }
+
+  function updateWorking(th) {
+    const el = th?.el;
+    if (!el?.isConnected) return;
+    const t = state.tasks.get(th.id);
+    const running = isBusy(t);
+    let w = $('.working', el);
+    if (running && !w) { w = div('working', ''); el.appendChild(w); }
+    if (!running && w) w.remove();
+    if (w) w.innerHTML = t.status === 'waiting' ? '<span class="dot waiting"></span>Waiting for you'
+      : t.status === 'queued' ? `<span class="dot queued"></span>${esc(queuedText(t))}`
+      : `<span class="dot running"></span>${t.status === 'stopping' ? 'Stopping…' : `${agentLabel(t.agent)} is working…`}`;
+  }
+
+  // What a queued session is waiting for.
+  function queuedText(t) {
+    const { kind, id } = t.queuedFor || {};
+    const other = kind === 'folder' && state.tasks.get(id);
+    if (other) return `Queued · starts when “${other.title}” finishes in this folder`;
+    if (kind === 'slots') return 'Queued · starts when another session finishes (limit in Settings)';
+    if (kind === 'worktree') return 'Queued · starts when the worktree operation finishes';
+    return 'Queued';
+  }
+
+  return {
+    show, quote: quoteIntoComposer,
+    focus: () => $('#composer [data-input]')?.focus({ preventScroll: true }),
+    attach(file) {
+      if (!$('#composer')) return;
+      const key = composerKey();
+      state.attach.set(key, [...(state.attach.get(key) || []), { path: file.path, name: file.name, size: file.size }]);
       renderAttachChips(key);
-    };
-  });
-  $$('.as-text', box).forEach((b) => {
-    b.onclick = () => {
-      if (sending.has(key)) return;
-      const input = $('#composer [data-input]');
-      const [item] = list.splice(+b.dataset.text, 1);
-      input.setRangeText(item.text, input.selectionEnd, input.selectionEnd, 'end');
-      input.dispatchEvent(new Event('input'));   // saves the draft and fits the height
-      renderAttachChips(key);
-      input.focus();
-    };
-  });
-}
-
-// Drop files anywhere on the conversation to attach them.
-(function setupDrop() {
-  const main = $('#chat-main');
-  let depth = 0;
-  main.addEventListener('dragenter', (e) => { if (e.dataTransfer?.types?.includes('Files')) { depth++; main.classList.add('dropping'); } });
-  main.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) main.classList.remove('dropping'); });
-  main.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
-  main.addEventListener('drop', (e) => {
-    depth = 0;
-    main.classList.remove('dropping');
-    if (!e.dataTransfer?.files?.length) return;
-    e.preventDefault();
-    addFiles(composerKey(), [...e.dataTransfer.files]);
-  });
-})();
-
-// "Ask about this" from the preview: quote the selection into the message box.
-function quoteIntoComposer(text, item) {
-  const input = $('#composer [data-input]');
-  if (!input) return;
-  const where = item ? (item.rel.startsWith('__inline/') ? item.title : item.rel) : '';
-  const quote = text.split('\n').map((l) => `> ${l}`).join('\n');
-  input.value = `${where ? `In ${where}:\n` : ''}${quote}\n\n${input.value}`;
-  state.drafts.set(composerKey(), input.value);
-  autosize(input);
-  input.focus();
-  input.setSelectionRange(input.value.length, input.value.length);
-}
-
-// ---------- timeline ----------
-
-function renderTimeline(th) {
-  const el = th.el;
-  el.innerHTML = '';
-  for (const ev of state.events.get(th.id) || []) appendEvent(th, ev, false);
-  updateWorking(th);
-  el.scrollTop = el.scrollHeight;
-  th.refreshMarks();
-}
-
-function fileChip(th, f) {
-  const k = kindOf(f);
-  return `<button class="file-chip" data-file="${esc(f)}" data-kind="${k || ''}"><span class="ficon">${kindIcon(k)}</span>${esc(f.split('/').pop())}</button>`;
-}
-
-function openFileChip(th, btn) {
-  const t = state.tasks.get(th.id);
-  if (btn.dataset.kind) side.open({ rel: btn.dataset.file, kind: btn.dataset.kind, title: btn.dataset.file.split('/').pop() });
-  else if (t) api.openPath(fileOnDisk(t, btn.dataset.file));
-}
-
-// Cards under a reply for HTML / SVG / Mermaid blocks it contains.
-function blockCards(th, blocks) {
-  const wrap = div('block-cards', blocks.map((b, i) => `
-    <button class="artifact-card" data-b="${i}">
-      <span class="art-ico">${kindIcon(b.kind)}</span>
-      <span class="art-text"><span class="art-name">${esc(b.title)}</span><span class="art-meta">${kindLabel(b.kind)} · click to preview</span></span>
-    </button>`).join(''));
-  $$('[data-b]', wrap).forEach((btn) => { btn.onclick = () => openBlock(th.id, blocks[+btn.dataset.b]); });
-  return wrap;
-}
-
-async function openBlock(id, b) {
-  const r = await attempt(() => api.preview.inline(id, b.kind, b.code));
-  if (r && thread?.id === id) side.open({ rel: r.rel, kind: b.kind, title: b.title });
-}
-
-function appendEvent(th, ev, live = true) {
-  const el = th.el;
-  if (!el?.isConnected) return;
-  const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-  let node = null;
-  switch (ev.kind) {
-    case 'user':
-      node = div('ev user', `<div class="bubble">${ev.text ? esc(ev.text) : ''}${ev.files?.length ? `<div class="bubble-files">${ev.files.map((f) => fileChip(th, f)).join('')}</div>` : ''}</div>`);
-      if (ev.steered) node.title = 'Sent to the running turn';
-      $$('.file-chip', node).forEach((b) => { b.onclick = () => openFileChip(th, b); });
-      break;
-    case 'text': {
-      node = div('ev text', `<div class="md">${renderMarkdown(ev.text)}</div>`);
-      th.lastText = { node, text: ev.text.trim() };
-      const blocks = previewBlocks(ev.text);
-      if (blocks.length) {
-        node.appendChild(blockCards(th, blocks));
-        if (live) openBlock(th.id, blocks[blocks.length - 1]);
-      }
-      break;
-    }
-    case 'thinking':
-      node = div('ev thinking', esc(ev.text));
-      node.onclick = () => node.classList.toggle('open');
-      break;
-    case 'tool': {
-      node = div('ev tool', `<div class="line"><span class="name">${esc(ev.name)}</span><span class="sum">${esc(rel(th, ev.summary || ''))}</span><span class="st">…</span></div><pre></pre>`);
-      $('.line', node).onclick = () => node.classList.toggle('open');
-      if (ev.detail && typeof ev.detail === 'object') $('pre', node).textContent = JSON.stringify(ev.detail, null, 2);
-      if (ev.id) th.toolEls.set(ev.id, node);
-      break;
-    }
-    case 'tool_result': {
-      const tn = th.toolEls.get(ev.id);
-      if (tn) {
-        const st = $('.st', tn);
-        st.textContent = ev.isError ? 'error' : 'done';
-        st.className = 'st ' + (ev.isError ? 'err' : 'ok');
-        const pre = $('pre', tn);
-        pre.textContent = (pre.textContent ? pre.textContent + '\n\n── output ──\n' : '') + (ev.text || '(no output)');
-      }
-      return;
-    }
-    case 'file_change':
-      node = div('ev files', ev.changes.map((c) => `${c.change === 'add' ? '+' : c.change === 'delete' ? '−' : '~'} ${esc(rel(th, c.path))}`).join('<br>'));
-      if (live) side.refreshFiles();
-      break;
-    case 'artifact':
-      node = div('ev', `
-        <button class="artifact-card">
-          <span class="art-ico">${kindIcon(ev.fileKind)}</span>
-          <span class="art-text"><span class="art-name">${esc(ev.rel)}</span><span class="art-meta">${kindLabel(ev.fileKind)} · ${ev.version > 1 ? `version ${ev.version}` : 'new'}</span></span>
-          <span class="art-open">Open</span>
-        </button>`);
-      $('.artifact-card', node).onclick = () => side.open({ rel: ev.rel, kind: ev.fileKind, title: ev.rel.split('/').pop() });
-      if (live) side.open({ rel: ev.rel, kind: ev.fileKind, title: ev.rel.split('/').pop() }, { auto: true });
-      break;
-    case 'todo':
-      if (live) side.refreshFiles();
-      return;
-    case 'usage':
-      return;
-    case 'result':
-      if (!ev.text && !ev.isError) return;
-      if (ev.isError) { node = div('ev error', esc(ev.text || 'The agent reported an error.')); break; }
-      // Both CLIs repeat the final assistant message as the result; show it once.
-      if (th.lastText && th.lastText.text === ev.text.trim()) return;
-      node = div('ev text', `<div class="md">${renderMarkdown(ev.text)}</div>`);
-      th.lastText = { node, text: ev.text.trim() };
-      break;
-    case 'request':
-      node = requestCard(th, ev);
-      break;
-    case 'request_resolved': {
-      const card = th.requests.get(ev.id);
-      if (card) markResolved(card, ev);
-      return;
-    }
-    case 'note':
-      node = div('ev note', esc(ev.text)); break;
-    case 'error':
-      node = div('ev error', esc(ev.text)); break;
-    case 'raw':
-      node = div('ev raw', esc(ev.text)); break;
-    default:
-      return;
-  }
-  if (ev.imported) node.classList.add('imported');
-  const working = $('.working', el);
-  if (working) el.insertBefore(node, working); else el.appendChild(node);
-  if (live && nearBottom) el.scrollTop = el.scrollHeight;
-  if (live && ev.kind === 'user') th.refreshMarks();
-}
-
-function div(cls, html) { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; return d; }
-
-// A permission prompt or a question from the agent, answered in place.
-function requestCard(th, ev) {
-  const t = state.tasks.get(th.id);
-  const who = agentLabel(t?.agent);
-  const open = (t?.openRequests || []).includes(ev.id);
-  let node;
-  if (ev.requestKind === 'question') {
-    node = div('ev req question', `
-      <div class="req-head">${esc(who)} has a question</div>
-      ${(ev.questions || []).map((q, qi) => `
-        <div class="q" data-qid="${esc(q.id)}">
-          ${q.header ? `<span class="chip-h">${esc(q.header)}</span>` : ''}
-          <div class="q-text">${esc(q.question)}</div>
-          ${(q.options || []).map((o) => `
-            <label class="opt"><input type="${q.multiSelect ? 'checkbox' : 'radio'}" name="q${qi}-${ev.id}" value="${esc(o.label)}">
-              <span><b>${esc(o.label)}</b>${o.description ? ` <span class="muted">${esc(o.description)}</span>` : ''}</span></label>`).join('')}
-          <input class="input other" placeholder="Other answer (optional)">
-        </div>`).join('')}
-      <div class="req-actions"><button class="btn primary small" data-submit>Submit</button><button class="btn small ghost" data-skip>Skip</button></div>
-      <div class="req-status"></div>`);
-    $('[data-submit]', node).onclick = () => {
-      const answers = {};
-      for (const q of $$('.q', node)) {
-        const picked = $$('input[type=radio]:checked, input[type=checkbox]:checked', q).map((i) => i.value);
-        const other = $('.other', q).value.trim();
-        if (other) picked.push(other);
-        if (picked.length) answers[q.dataset.qid] = picked;
-      }
-      if (!Object.keys(answers).length) return toast('Pick an answer, or choose Skip.');
-      answer(th, ev, node, { answers });
-    };
-    $('[data-skip]', node).onclick = () => answer(th, ev, node, { answers: {} });
-  } else {
-    node = div('ev req approval', `
-      <div class="req-head">${esc(who)} wants to use <b>${esc(ev.tool)}</b></div>
-      ${ev.summary ? `<pre class="req-sum">${esc(rel(th, ev.summary))}</pre>` : ''}
-      ${ev.reason ? `<div class="req-reason">${esc(ev.reason)}</div>` : ''}
-      ${ev.detail ? `<details><summary>Details</summary><pre>${esc(JSON.stringify(ev.detail, null, 2))}</pre></details>` : ''}
-      <div class="req-actions">
-        <button class="btn primary small" data-d="allow">Allow</button>
-        ${ev.canAlways ? '<button class="btn small" data-d="always">Always allow in this conversation</button>' : ''}
-        <button class="btn small danger" data-d="deny">Deny</button>
-      </div>
-      <div class="req-status"></div>`);
-    $$('[data-d]', node).forEach((b) => { b.onclick = () => answer(th, ev, node, { decision: b.dataset.d }); });
-  }
-  node.classList.add(open ? 'open' : 'closed');
-  if (!open) $('.req-status', node).textContent = 'No longer waiting';
-  th.requests.set(ev.id, node);
-  return node;
-}
-
-async function answer(th, ev, node, response) {
-  $$('button', node).forEach((b) => { b.disabled = true; });
-  const ok = await attempt(() => api.tasks.respond(th.id, ev.id, response));
-  if (ok === undefined) $$('button', node).forEach((b) => { b.disabled = false; });
-}
-
-function markResolved(card, ev) {
-  card.classList.remove('open');
-  card.classList.add('closed');
-  const label = { allow: 'Allowed', always: 'Always allowed in this conversation', deny: 'Denied', cancelled: 'Cancelled' }[ev.decision];
-  let text = label || 'Answered';
-  if (ev.answers) {
-    const parts = Object.values(ev.answers).map((a) => (Array.isArray(a) ? a.join(', ') : a));
-    text = parts.length ? `Answered: ${parts.join(' · ')}` : 'Skipped';
-  }
-  $('.req-status', card).textContent = text;
-  card.dataset.decision = ev.decision || 'answered';
-}
-
-function refreshRequestCards(th) {
-  if (!th) return;
-  const t = state.tasks.get(th.id);
-  for (const [id, card] of th.requests) {
-    const open = (t?.openRequests || []).includes(id);
-    if (open && card.classList.contains('closed') && !card.dataset.decision) {
-      card.classList.replace('closed', 'open');
-      $('.req-status', card).textContent = '';
-      $$('button', card).forEach((b) => { b.disabled = false; });
-    } else if (!open && card.classList.contains('open')) {
-      card.classList.replace('open', 'closed');
-    }
-  }
-}
-
-function updateWorking(th) {
-  const el = th?.el;
-  if (!el?.isConnected) return;
-  const t = state.tasks.get(th.id);
-  const running = isBusy(t);
-  let w = $('.working', el);
-  if (running && !w) { w = div('working', ''); el.appendChild(w); }
-  if (!running && w) w.remove();
-  if (w) w.innerHTML = t.status === 'waiting' ? '<span class="dot waiting"></span>Waiting for you'
-    : t.status === 'queued' ? `<span class="dot queued"></span>${esc(queuedText(t))}`
-    : `<span class="dot running"></span>${t.status === 'stopping' ? 'Stopping…' : `${agentLabel(t.agent)} is working…`}`;
-}
-
-// What a queued session is waiting for.
-function queuedText(t) {
-  const { kind, id } = t.queuedFor || {};
-  const other = kind === 'folder' && state.tasks.get(id);
-  if (other) return `Queued · starts when “${other.title}” finishes in this folder`;
-  if (kind === 'slots') return 'Queued · starts when another session finishes (limit in Settings)';
-  if (kind === 'worktree') return 'Queued · starts when the worktree operation finishes';
-  return 'Queued';
+      $('#composer [data-input]').focus();
+    },
+    event(id, ev) { if (thread?.id === id) appendEvent(thread, ev); },
+    update(t, changed) {
+      if (thread?.id !== t.id) return;
+      if (changed) {
+        const active = main.contains(document.activeElement);
+        rememberScroll();
+        paint(active);
+      } else { renderCard(t); updateWorking(thread); refreshComposer(t.id); refreshRequestCards(thread); }
+    },
+  };
 }
 
 api.tasks.onUpdate((t) => {
@@ -1175,12 +1232,8 @@ api.tasks.onUpdate((t) => {
     || prev.worktree?.removed !== t.worktree?.removed
     || prev.autonomy !== t.autonomy || prev.effort !== t.effort || prev.fast !== t.fast || prev.fastTier !== t.fastTier || prev.ultracode !== t.ultracode
     || JSON.stringify(prev.fastState || null) !== JSON.stringify(t.fastState || null) || prev.live !== t.live || prev.model !== t.model || prev.addDirs.join('\n') !== t.addDirs.join('\n');
+  workspace.taskUpdate(t, prev, changed);
   library.render();
-  if (state.conv.selected === t.id) {
-    if (t.worktree?.removed && !prev?.worktree?.removed) side.setConversation(null);
-    if (changed) renderConvMain();
-    else { renderCard(t); updateWorking(thread); refreshComposer(t.id); refreshRequestCards(thread); }
-  }
   renderAttention();
 });
 api.tasks.onEvent((id, ev) => {
@@ -1188,15 +1241,15 @@ api.tasks.onEvent((id, ev) => {
   if (!list) return;
   if (ev.seq && list.some((e) => e.seq === ev.seq)) return; // already have it
   list.push(ev);
-  if (thread?.id === id) appendEvent(thread, ev);
+  workspace.event(id, ev);
 });
 api.tasks.onRemoved((id) => {
   state.tasks.delete(id);
   state.events.delete(id);
   state.attach.delete(id);
   state.drafts.delete(id);
-  side.forget(id);
-  if (state.conv.selected === id) selectConv('new'); else library.render();
+  workspace.forget(id);
+  library.render();
   renderAttention();
 });
 
@@ -1489,6 +1542,10 @@ async function renderSettings() {
     <label class="field check"><input type="checkbox" data-k="sessionCards" ${s.sessionCards ? 'checked' : ''}> <span>Write a short title and card for each session: one line for your last request, one for the result</span></label>
     <p class="hint">When a session starts and after each turn, a small model (Haiku for Claude, a small GPT model for Codex) reads an excerpt and updates them. Titles you write yourself are kept. This uses a little of that provider's plan. When off, you can still update a card by hand.</p>
     <label class="field check"><input type="checkbox" data-k="claudeUseInstalled" ${s.claudeUseInstalled ? 'checked' : ''}> <span>Run Claude conversations on my installed <code>claude</code> instead of the runtime bundled with Olympus</span></label>
+    <h2>Workspace</h2>
+    <label class="field"><span>Automatically preview generated documents</span>
+      <select class="input" data-k="documentPreview">${[['beside', 'Beside chat'], ['tab', 'In a new tab'], ['off', 'Never']].map(([v,label]) => `<option value="${v}" ${s.documentPreview === v ? 'selected' : ''}>${label}</option>`).join('')}</select>
+      <span class="hint">Background sessions never switch your tabs.</span></label>
     <h2>Usage</h2>
     <label class="field"><span>Ask the accounts for usage at most every (minutes)</span><input class="input" type="number" min="0" max="1440" data-k="usageCheckMinutes" value="${s.usageCheckMinutes ?? 60}" style="width:100px"><div class="hint">Readings that arrive during your conversations are free and always shown. Asking the accounts directly is kept rare (30 minutes at the least) so it does not look like scraping; 0 means only when you press Refresh. After an error or a "too many requests" answer Olympus waits longer each time, up to 6 hours.</div></label>
     <label class="field check"><input type="checkbox" data-k="claudeUsagePolling" ${s.claudeUsagePolling ? 'checked' : ''}> <span>Ask Anthropic for Claude plan usage with Claude Code's sign-in</span></label>
@@ -1657,7 +1714,7 @@ api.onOpen(({ id }) => {
   renderAttention();
   state.usage = await attempt(() => api.usage.get()) || null;
   renderUsage();
-  selectConv('new');
+  workspace.start();
   if (!state.info.agents?.claude && !state.info.agents?.codex) {
     toast('Neither claude nor codex was found. Check Settings.', true);
   }
