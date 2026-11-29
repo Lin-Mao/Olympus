@@ -1,10 +1,11 @@
 import { createLibrary } from './library.js';
 import { createLive } from './live.js';
 import { turnMarks } from './turn-marks.js';
+import { quoteSelection } from './quote.js';
 import { cardHtml } from './session-card.js';
 import { agentIcon, agentMark, decorateIcons } from './icons.js';
 import { createModelPicker } from './model-picker.js';
-import { esc, renderMarkdown } from './md.js';
+import { esc, renderMarkdown, renderMessage } from './md.js';
 import { createSide, previewBlocks, kindOf, kindIcon, kindLabel, uiIcon, fileOnDisk } from './preview.js';
 
 const api = window.olympus;
@@ -406,6 +407,7 @@ const side = createSide({
   onAsk: (text, item) => quoteIntoComposer(text, item),
   toast, attempt,
 });
+quoteSelection({ getList: () => (state.view === 'chat' && $('#composer') ? $('#chat-timeline') : null), onAsk: (text) => quoteIntoComposer(text) });
 document.addEventListener('olympus:side', (e) => { $('#c-side')?.classList.toggle('on', e.detail.open); });
 
 // The conversation on screen.
@@ -912,16 +914,18 @@ function renderAttachChips(key) {
 })();
 
 // "Ask about this" from the preview: quote the selection into the message box.
+// Goes after what is already typed, so you can quote a part, answer it, and quote the next.
 function quoteIntoComposer(text, item) {
   const input = $('#composer [data-input]');
-  if (!input) return;
+  if (!input || input.disabled) return;
   const where = item ? (item.rel.startsWith('__inline/') ? item.title : item.rel) : '';
-  const quote = text.split('\n').map((l) => `> ${l}`).join('\n');
-  input.value = `${where ? `In ${where}:\n` : ''}${quote}\n\n${input.value}`;
-  state.drafts.set(composerKey(), input.value);
-  autosize(input);
+  const quote = text.split('\n').map((l) => `> ${l}`.trimEnd()).join('\n');
+  const before = input.value.trimEnd();
+  input.value = `${before ? `${before}\n\n` : ''}${where ? `In ${where}:\n` : ''}${quote}\n\n`;
+  input.oninput();
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
+  input.scrollTop = input.scrollHeight;
 }
 
 // ---------- timeline ----------
@@ -969,7 +973,7 @@ function appendEvent(th, ev, live = true) {
   let node = null;
   switch (ev.kind) {
     case 'user':
-      node = div('ev user', `<div class="bubble">${ev.text ? esc(ev.text) : ''}${ev.files?.length ? `<div class="bubble-files">${ev.files.map((f) => fileChip(th, f)).join('')}</div>` : ''}</div>`);
+      node = div('ev user', `<div class="bubble">${ev.text ? renderMessage(ev.text) : ''}${ev.files?.length ? `<div class="bubble-files">${ev.files.map((f) => fileChip(th, f)).join('')}</div>` : ''}</div>`);
       if (ev.steered) node.title = 'Sent to the running turn';
       $$('.file-chip', node).forEach((b) => { b.onclick = () => openFileChip(th, b); });
       break;
@@ -1423,7 +1427,7 @@ async function selectSession(file) {
   const tr = $('#h-tr');
   if (!items || !items.length) { tr.innerHTML = '<div class="muted">No readable messages in this session.</div>'; return; }
   tr.innerHTML = items.map((it) => {
-    if (it.role === 'user') return `<div class="tr user"><div class="bubble">${esc(it.text)}</div></div>`;
+    if (it.role === 'user') return `<div class="tr user"><div class="bubble">${renderMessage(it.text)}</div></div>`;
     if (it.role === 'assistant') return `<div class="tr assistant md">${renderMarkdown(it.text)}</div>`;
     if (it.role === 'tool') return `<div class="tr tool">▸ ${esc(it.text)}</div>`;
     return `<div class="tr note">${esc(it.text)}</div>`;

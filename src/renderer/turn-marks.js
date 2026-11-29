@@ -13,7 +13,12 @@ export function turnMarks(list, nav) {
   let jump = null;      // { i, top }: stays current until you scroll on
   let frame = 0;
 
-  const startOf = (node) => node.querySelector('.bubble').innerText.replace(/\s+/g, ' ').trim().slice(0, 160);
+  // What you wrote, rather than the part you quoted.
+  const startOf = (node) => {
+    const bubble = node.querySelector('.bubble');
+    const own = [...bubble.childNodes].filter((n) => n.nodeName !== 'BLOCKQUOTE').map((n) => n.textContent).join(' ').trim();
+    return (own || bubble.innerText).replace(/\s+/g, ' ').trim().slice(0, 160);
+  };
 
   function current() {
     if (jump && Math.abs(list.scrollTop - jump.top) < 2) return jump.i;

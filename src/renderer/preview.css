@@ -133,6 +133,7 @@
 .pv-empty-ico .ui-ico:last-child { transform: rotate(8deg) translate(-9px, 3px); }
 
 .ask-btn { position: fixed; z-index: 40; display: inline-flex; align-items: center; gap: 7px; border: 0; border-radius: 10px; padding: 7px 12px; background: var(--text); color: var(--bg); font-size: 12.5px; font-weight: 600; cursor: pointer; box-shadow: 0 6px 20px rgba(0,0,0,.28); animation: pv-pop .12s ease-out; }
+.ask-btn[hidden] { display: none; }
 .ask-btn .ui-ico { width: 14px; height: 14px; stroke-width: 2; }
 .ask-btn:hover { background: color-mix(in srgb, var(--text) 88%, var(--bg)); }
 

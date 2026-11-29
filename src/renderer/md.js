@@ -5,6 +5,24 @@ export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// A message the user typed: shown as written, except that lines quoted with > look like a quote.
+export function renderMessage(text) {
+  const lines = String(text ?? '').split('\n');
+  const quoted = (l) => /^>( |$)/.test(l);
+  if (!lines.some(quoted)) return esc(text);
+  const out = [];
+  for (let i = 0; i < lines.length;) {
+    const start = i;
+    const q = quoted(lines[i]);
+    while (i < lines.length && quoted(lines[i]) === q) i += 1;
+    const part = lines.slice(start, i);
+    if (q) out.push(`<blockquote>${esc(part.map((l) => l.replace(/^> ?/, '')).join('\n'))}</blockquote>`);
+    // The quote's own margins stand in for the blank lines around it.
+    else if (part.some((l) => l.trim())) out.push(`<div>${esc(part.join('\n').replace(/^(\s*\n)+|(\n\s*)+$/g, ''))}</div>`);
+  }
+  return out.join('');
+}
+
 function inline(s) {
   // s is already escaped
   const codes = [];

@@ -2,6 +2,7 @@
 // sessions (test/fixtures/fake-session.js), drives the UI, checks what the preview frames render,
 // and saves screenshots. Run with:  npx electron test/e2e/preview.js --out=/tmp/olympus-preview
 const { app, BrowserWindow, dialog, nativeTheme } = require('electron');
+const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -206,6 +207,43 @@ async function drive(win) {
   r.pdfFrameSandboxed = await js(`document.querySelector('#pv-iframe').hasAttribute('sandbox')`);
   await shot('8-pdf');
 
+  // Quote from the conversation: two parts in turn, each above its own comment.
+  const pick = (nth) => js(`(() => {
+    const p = [...document.querySelectorAll('#chat-timeline .ev.text .md')].at(${nth});
+    p.scrollIntoView({ block: 'center' });
+    const range = document.createRange(); range.selectNodeContents(p);
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    return sel.toString().trim();
+  })()`);
+  const typeMore = (text) => js(`(() => { const t = document.querySelector('#composer [data-input]'); t.value += ${JSON.stringify(text)}; t.dispatchEvent(new Event('input')); })()`);
+  const quoted = (text) => text.split('\n').map((l) => `> ${l}`.trimEnd()).join('\n');
+  const firstPart = await pick(-2);
+  await waitFor(`document.querySelector('.ask-btn:not([hidden])')`);
+  // Right above the selected words, not the middle of their paragraph.
+  r.quoteOffset = await js(`(() => { const b = document.querySelector('.ask-btn').getBoundingClientRect(); const t = [...document.querySelectorAll('#chat-timeline .ev.text .md')].at(-2).querySelector('p'); const x = document.createRange(); x.selectNodeContents(t.firstChild); const w = x.getBoundingClientRect(); return [Math.round(b.left + b.width / 2 - (w.left + w.width / 2)), Math.round(w.top - b.bottom)]; })()`);
+  assert.ok(Math.abs(r.quoteOffset[0]) <= 8 && r.quoteOffset[1] >= 0 && r.quoteOffset[1] <= 16, String(r.quoteOffset));
+  await shot('8-quote-select');
+  await js(`document.querySelector('.ask-btn').click()`);
+  await typeMore('First comment');
+  const secondPart = await pick(-1);
+  await waitFor(`document.querySelector('.ask-btn:not([hidden])')`);
+  await js(`document.querySelector('.ask-btn').click()`);
+  await typeMore('Second comment');
+  const draft = `${quoted(firstPart)}\n\nFirst comment\n\n${quoted(secondPart)}\n\nSecond comment`;
+  assert.equal(await js(`document.querySelector('#composer [data-input]').value`), draft);
+  assert.equal(await js(`document.querySelector('.ask-btn') === null && getSelection().toString() === ''`), true);
+  // Escape only drops the selection: the app's own handler, which stops the agent, must not see it.
+  await pick(-1);
+  await waitFor(`document.querySelector('.ask-btn')`);
+  assert.equal(await js(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`), false);
+  assert.equal(await js(`document.querySelector('.ask-btn')`), null);
+  await shot('8-quote-draft');
+  await say(draft);
+  await waitFor(`document.querySelectorAll('#chat-timeline .ev.user blockquote').length === 2`);
+  await idle();
+  r.quote = 'passed';
+  await shot('8-quote-sent');
+
   // 6. Export the Markdown document as PDF.
   await js(`[...document.querySelectorAll('#chat-timeline .artifact-card')].find(c => c.querySelector('.art-name')?.textContent === 'notes.md').click()`);
   await waitFor(`document.querySelector('#pv-iframe')?.src.includes('notes.md')`);
@@ -294,7 +332,6 @@ async function drive(win) {
   r.effortSaved = await js(`window.olympus.tasks.list().then(l => l.find(t => t.id === ${JSON.stringify(convId)})?.effort)`);
   r.conversations = await js(`document.querySelectorAll('#session-list .session-row').length`);
   r.errors = errors;
-  const assert = require('node:assert/strict');
   assert.deepEqual([r.shortPaste, r.fortyLines, r.noChips], [false, false, []]);
   assert.deepEqual(r.textChips, [['Pasted text', '60 lines'], ['Pasted text', '2,001 characters']]);
   assert.deepEqual([r.longPaste, r.boxKept, r.textBack], [true, 'Look: ', true]);
