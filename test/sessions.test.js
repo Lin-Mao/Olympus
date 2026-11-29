@@ -272,12 +272,13 @@ test('codex: thread, turn, items and approvals over app-server', async () => {
   rpc.emit('notification', 'item/completed', { threadId: 'thr-1', item: { type: 'fileChange', id: 'f1', status: 'completed', changes: [{ path: '/w/a.md', kind: { type: 'add' }, diff: '' }] } });
   rpc.emit('notification', 'turn/plan/updated', { threadId: 'thr-1', plan: [{ step: 'one', status: 'completed' }, { step: 'two', status: 'inProgress' }] });
   rpc.emit('notification', 'item/completed', { threadId: 'thr-1', item: { type: 'agentMessage', id: 'm', text: 'Done.' } });
-  rpc.emit('notification', 'thread/tokenUsage/updated', { threadId: 'thr-1', tokenUsage: { last: { inputTokens: 900, outputTokens: 50 }, total: {} } });
+  rpc.emit('notification', 'thread/tokenUsage/updated', { threadId: 'thr-1', tokenUsage: { last: { inputTokens: 900, outputTokens: 50 }, total: { inputTokens: 5000, outputTokens: 300 } } });
   rpc.emit('notification', 'turn/completed', { threadId: 'thr-1', turn: { id: 'turn-1', status: 'completed' } });
   assert.deepStrictEqual(evs.map((e) => e.kind), ['tool', 'tool_result', 'file_change', 'todo', 'text', 'usage', 'result']);
   assert.strictEqual(evs[2].changes[0].change, 'add');
   assert.strictEqual(evs[3].items[1].active, true);
   assert.strictEqual(evs[5].inputTokens, 900);
+  assert.deepStrictEqual([evs[5].totalInputTokens, evs[5].totalOutputTokens], [5000, 300]);
   assert.deepStrictEqual(end, { isError: false, text: 'Done.', interrupted: false });
 
   // A later turn picks up a new permission level.
@@ -416,7 +417,22 @@ test('cost follows the running total Claude reports, and totals saved by older v
   assert.strictEqual(cost(reopen()), '0.79');
   // As saved by a version that added the totals up.
   const file = path.join(tm.dir, t.id, 'task.json');
-  const { costReported, ...old } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const { reported, ...old } = JSON.parse(fs.readFileSync(file, 'utf8'));
   fs.writeFileSync(file, JSON.stringify({ ...old, costUsd: 1.16 }));
   assert.strictEqual(cost(reopen()), '0.79');
+});
+
+test('Codex tokens follow the session total, which also corrects sessions saved by older versions', async () => {
+  const tm = manager();
+  const t = tm.create({ autonomy: 'read', prompt: 'hello' });
+  await until(() => tm.get(t.id).status === 'done');
+  const session = fake.created.at(-1);
+  Object.assign(tm.get(t.id), { inputTokens: 630, outputTokens: 2 });   // only each turn's last request
+  const usage = (input, output) => {
+    session.emit('event', { kind: 'usage', inputTokens: 90, outputTokens: 1, totalInputTokens: input, totalOutputTokens: output });
+    return [tm.get(t.id).inputTokens, tm.get(t.id).outputTokens];
+  };
+  assert.deepStrictEqual(usage(5486, 22), [5486, 22]);
+  assert.deepStrictEqual(usage(5486, 22), [5486, 22]);
+  assert.deepStrictEqual(usage(6000, 30), [6000, 30]);
 });

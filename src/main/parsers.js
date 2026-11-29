@@ -9,7 +9,8 @@
 //   { kind: 'tool_result', id, text, isError }
 //   { kind: 'file_change', changes: [{ path, change }] }
 //   { kind: 'todo', items: [{ text, done }] }
-//   { kind: 'usage', costUsd?, inputTokens?, outputTokens?, turns?, durationMs? }   costUsd: session total so far
+//   { kind: 'usage', costUsd?, inputTokens?, outputTokens?, turns?, durationMs? }   costUsd: session total so far.
+//     Codex: tokens of the last request, plus totalInputTokens and totalOutputTokens for the session
 //   { kind: 'result', text, isError }
 //   { kind: 'error', text }
 //   { kind: 'rate_limit', info }           plan usage reported by Claude Code (not stored)

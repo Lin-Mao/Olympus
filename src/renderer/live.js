@@ -131,7 +131,10 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, p
     text(goal, r.card?.goal || '');
     goal.title = r.card?.goal || '';
     const where = { olympus: 'in Olympus', terminal: 'Olympus terminal', external: 'outside Olympus' }[r.source];
-    text(b.querySelector('.where'), [tilde(r.cwd), where].filter(Boolean).join(' · '));
+    // The folder's name fits; the full path is in the tooltip.
+    const folder = tilde(r.cwd || '');
+    text(b.querySelector('.where'), [folder.split('/').filter(Boolean).pop() || folder, where].filter(Boolean).join(' · '));
+    b.querySelector('.where').title = folder;
     const strip = b.querySelector('.live-strip');
     r.cells.forEach((c, i) => {
       const cls = `live-cell ${c ? c.state : 'none'}`;

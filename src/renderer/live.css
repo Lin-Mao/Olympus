@@ -1,7 +1,8 @@
-/* Live view. State colors are checked for color-blind separation on both themes. */
-:root { --live-needs: #d95926; --live-tool: #3987e5; --live-model: #199e70; --live-idle: #3a404b; }
+/* Live view. State colors are checked for color-blind separation on both themes.
+   --live-needs marks "needs you" across the app; --needs-text is its readable shade for words. */
+:root { --live-needs: #d95926; --live-tool: #3987e5; --live-model: #199e70; --live-idle: #3a404b; --needs-text: #f0885c; }
 @media (prefers-color-scheme: light) {
-  :root { --live-needs: #eb6834; --live-tool: #2a78d6; --live-model: #1baf7a; --live-idle: #d3d7de; }
+  :root { --live-needs: #eb6834; --live-tool: #2a78d6; --live-model: #1baf7a; --live-idle: #d3d7de; --needs-text: #b5461a; }
 }
 #view-live { position: relative; }
 .live-head { padding: 34px 24px 14px; border-bottom: 1px solid var(--line); -webkit-app-region: drag; display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 8px 24px; }

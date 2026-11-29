@@ -138,6 +138,7 @@ class CodexSession extends EventEmitter {
     if (method === 'turn/started' && p.turn?.id) { this.turnId = p.turn.id; return; }
     if (method === 'thread/tokenUsage/updated') {
       this.usage = p.tokenUsage?.last || null;
+      this.total = p.tokenUsage?.total || null;
       const last = this.usage;
       const max = p.tokenUsage?.modelContextWindow || 0;
       if (last) {
@@ -161,7 +162,7 @@ class CodexSession extends EventEmitter {
       const t = p.turn || {};
       if (!this.turnActive || (this.turnId && t.id && this.turnId !== t.id)) return;
       const u = this.usage || {};
-      this.emit('event', { kind: 'usage', inputTokens: u.inputTokens || 0, outputTokens: u.outputTokens || 0, durationMs: t.durationMs });
+      this.emit('event', { kind: 'usage', inputTokens: u.inputTokens || 0, outputTokens: u.outputTokens || 0, totalInputTokens: this.total?.inputTokens, totalOutputTokens: this.total?.outputTokens, durationMs: t.durationMs });
       let isError = false; let text = this.mapper.lastMessage;
       if (t.status === 'failed') { isError = true; text = t.error?.message || 'The turn failed.'; }
       if (t.status === 'interrupted') { isError = true; text = 'Stopped.'; }

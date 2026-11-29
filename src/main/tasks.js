@@ -80,13 +80,14 @@ function fileCutoff(task, at = task.createdAt) {
   return task.worktree ? Math.max(task.createdAt + 1, at - 1000) : at - 1000;
 }
 
-// Claude reports a running total for the session, not the cost of one turn. A lower total than
-// last time means its count restarted; a zero comes with crashes and says nothing.
-function addCost(t, total) {
+// Claude's cost and Codex's tokens come as running totals for the session, not per turn. A lower
+// total than last time means the count restarted; a zero comes with crashes and says nothing.
+function addTotal(t, field, total) {
   if (!(total > 0)) return;
-  const last = t.costReported || 0;
-  t.costUsd = (t.costUsd || 0) + (total >= last ? total - last : total);
-  t.costReported = total;
+  const seen = (t.reported ||= {});
+  // The first total replaces what older versions added up.
+  t[field] = seen[field] === undefined ? total : t[field] + (total >= seen[field] ? total - seen[field] : total);
+  seen[field] = total;
 }
 
 class TaskManager extends EventEmitter {
@@ -132,9 +133,8 @@ class TaskManager extends EventEmitter {
           t.autoTitle = fromMessage(t.title, first) ? 'message' : null;
           if (t.autoTitle) t.title = shortTitle(first) || t.title;
         }
-        if (t.costUsd && t.costReported === undefined) {   // running totals used to be added up
-          t.costUsd = 0;
-          for (const e of events) if (e.kind === 'usage') addCost(t, e.costUsd);
+        if (t.costUsd && t.reported?.costUsd === undefined) {   // running totals used to be added up
+          for (const e of events) if (e.kind === 'usage') addTotal(t, 'costUsd', e.costUsd);
         }
         if (t.ownFolder) removeIfEmpty(t.cwd);
         this.tasks.set(t.id, t);
@@ -594,9 +594,14 @@ class TaskManager extends EventEmitter {
     session.on('event', (ev) => {
       const t = task(); if (!t) return;
       if (ev.kind === 'usage') {
-        addCost(t, ev.costUsd);
-        t.inputTokens = (t.inputTokens || 0) + (ev.inputTokens || 0);
-        t.outputTokens = (t.outputTokens || 0) + (ev.outputTokens || 0);
+        addTotal(t, 'costUsd', ev.costUsd);
+        if (ev.totalInputTokens > 0) {
+          addTotal(t, 'inputTokens', ev.totalInputTokens);
+          addTotal(t, 'outputTokens', ev.totalOutputTokens);
+        } else {
+          t.inputTokens = (t.inputTokens || 0) + (ev.inputTokens || 0);
+          t.outputTokens = (t.outputTokens || 0) + (ev.outputTokens || 0);
+        }
       }
       this.appendEvent(t, ev);
       this.trackArtifacts(t, ev);

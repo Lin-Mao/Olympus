@@ -10,7 +10,7 @@ export function cardText(card) { return [card?.goal, card?.progress].filter(Bool
 export function cardHtml(t, { busy, loading, ago }) {
   const card = t.card;
   const refresh = (label) => `<button class="card-refresh" data-card-refresh ${loading ? 'disabled' : ''} title="Update this card now">${loading ? 'Updating…' : label}</button>`;
-  if (!card) return busy || !t.turns ? '' : `<div class="session-card empty">${refresh('Summarize this session')}</div>`;
+  if (!card) return busy || !t.turns ? '' : `<div class="session-card no-card">${refresh('Summarize this session')}</div>`;
   const behind = (t.turns || 0) - (card.turn || 0);
   const when = busy ? 'Before this turn' : behind > 0 ? `${behind} turn${behind === 1 ? '' : 's'} behind` : ago(card.at);
   const line = (cls, title, value) => (value ? `<p class="${cls}" title="${title}">${esc(value)}</p>` : '');

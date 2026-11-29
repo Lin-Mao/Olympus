@@ -478,8 +478,8 @@ function renderConvMain() {
   }
 
   const busy = isBusy(t);
-  const cost = t.costUsd ? `$${t.costUsd.toFixed(2)}` : '';
-  const tokens = (t.inputTokens || t.outputTokens) ? `${Math.round((t.inputTokens || 0) / 1000)}k in · ${Math.round((t.outputTokens || 0) / 1000)}k out` : '';
+  const cost = !t.costUsd ? '' : t.costUsd < 0.01 ? '&lt;$0.01' : `$${t.costUsd.toFixed(2)}`;
+  const tokens = (t.inputTokens || t.outputTokens) ? `${tokensText(t.inputTokens || 0)} in · ${tokensText(t.outputTokens || 0)} out` : '';
   const folderName = t.cwd.split('/').filter(Boolean).pop() || t.cwd;
   main.innerHTML = `
     <div class="chat-head">

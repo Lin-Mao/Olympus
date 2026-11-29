@@ -132,6 +132,7 @@ async function drive(win) {
   await type('#chat-main [data-input]', 'Still there?');
   await waitFor(`document.querySelectorAll('#chat-timeline .ev.text').length >= 2`);
   await waitFor(`document.querySelector('.chat-head h1').textContent === '论文解读' && document.querySelector('#session-list .selected .session-title').textContent === '论文解读'`);
+  await waitFor(`document.querySelector('.chat-facts').textContent.includes('2.5M in · 1.3k out')`);
   await shot('c-chat-codex');
   // Lists and headers show the provider's mark alone; the name is in its label.
   const marks = (where) => js(`[...document.querySelectorAll('${where} .agent-mark')].map((m) => [m.getAttribute('aria-label'), m.textContent, !!m.querySelector('svg')])`);

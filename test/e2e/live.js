@@ -38,6 +38,9 @@ module.exports = async function testLive({ js, waitFor, shot, projCwd }) {
   assert.ok(await js(`${row('Outside')}.querySelectorAll('.live-cell.tool').length > 5`));
   // The state column holds only the state icon, its name and how long (nothing leaks into the icon).
   assert.equal(await js(`[...document.querySelectorAll('#view-live .live-state .live-cell')].map((e) => e.textContent).join('')`), '');
+  // Only the folder's name, with the full path in the tooltip.
+  assert.equal(await js(`${row('Outside')}.querySelector('.where').textContent`), `${path.basename(projCwd)} · outside Olympus`);
+  assert.ok((await js(`${row('Outside')}.querySelector('.where').title`)).endsWith(`/${path.basename(projCwd)}`));
   // Long-idle sessions fold away until opened.
   await waitFor(`${row('Forgotten session')}`);
   assert.match(await js(`${row('Forgotten session')}.closest('section').querySelector('h2').textContent`), /Idle for over 30 minutes 1/);
