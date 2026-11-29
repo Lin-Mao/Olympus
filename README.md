@@ -11,7 +11,7 @@ A local desktop workspace for Claude Code and Codex, built around long-running c
 - **History**: browse and search sessions the CLIs saved on disk (`~/.claude/projects`, `~/.codex/sessions`), resume one in a terminal, or continue it in Olympus.
 - **Usage**: the status bar shows how much of your Claude and Codex plan limits you have used, and when each window resets.
 
-Each conversation keeps one agent process for as long as you talk to it. Messages you send while it is working wait in a queue and go out when the turn ends. When the agent wants to run a command, change a file, or ask you something, a card appears in the conversation and it waits for your answer. An idle agent is put to sleep after 30 minutes and wakes with the full conversation on your next message.
+Each conversation keeps one agent process for as long as you talk to it. Messages you send while it is working wait in a queue and go out when the turn ends. When the agent wants to run a command, change a file, or ask you something, a card appears in the conversation and it waits for your answer. An idle agent is put to sleep after an hour and wakes with the full conversation on your next message.
 
 Olympus uses the sign-ins you already have, so it runs on your existing subscriptions. It cannot read chats from the Claude or ChatGPT apps; those live on their servers.
 

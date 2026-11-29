@@ -1,5 +1,6 @@
 import { createLibrary } from './library.js';
 import { createLive } from './live.js';
+import { turnMarks } from './turn-marks.js';
 import { cardHtml } from './session-card.js';
 import { agentIcon, agentMark, decorateIcons } from './icons.js';
 import { createModelPicker } from './model-picker.js';
@@ -501,7 +502,7 @@ function renderConvMain() {
       ${t.live || busy || t.worktree?.removed ? '' : '<span title="The agent process stopped to save memory. Your next message continues the conversation.">○ Asleep</span>'}
     </div>
     <div id="chat-card"></div>
-    <div class="timeline chat-timeline" id="chat-timeline"></div>
+    <div class="timeline-wrap"><div class="timeline chat-timeline" id="chat-timeline"></div><nav class="turn-marks" id="turn-marks" aria-label="Your messages" hidden></nav></div>
     ${t.worktree?.removed ? '<p class="muted worktree-archived">The worktree was moved to Trash. This conversation is available for reference.</p>' : composerHtml(false)}`;
   renderCard(t);
 
@@ -520,6 +521,7 @@ function renderConvMain() {
   });
 
   thread = makeThread($('#chat-timeline'), t.id);
+  thread.refreshMarks = turnMarks(thread.el, $('#turn-marks'));
   renderTimeline(thread);
   mountComposer(t);
 }
@@ -902,6 +904,7 @@ function renderTimeline(th) {
   for (const ev of state.events.get(th.id) || []) appendEvent(th, ev, false);
   updateWorking(th);
   el.scrollTop = el.scrollHeight;
+  th.refreshMarks();
 }
 
 function fileChip(th, f) {
@@ -1022,6 +1025,7 @@ function appendEvent(th, ev, live = true) {
   const working = $('.working', el);
   if (working) el.insertBefore(node, working); else el.appendChild(node);
   if (live && nearBottom) el.scrollTop = el.scrollHeight;
+  if (live && ev.kind === 'user') th.refreshMarks();
 }
 
 function div(cls, html) { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; return d; }

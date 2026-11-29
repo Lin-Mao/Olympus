@@ -14,9 +14,9 @@ const { claudeHome, codexHome } = require('./env');
 const { claudeToolSummary } = require('./parsers');
 const history = require('./history');
 
-// The timeline shows the last 20 minutes as 60 blocks of 20 seconds.
-const CELL_MS = 20 * 1000;
-const CELLS = 60;
+// The timeline shows the last hour as 120 blocks of 30 seconds.
+const CELL_MS = 30 * 1000;
+const CELLS = 120;
 const KEEP_MS = CELL_MS * (CELLS + 6);
 const TAIL_BYTES = 1024 * 1024;
 const MAX_TAIL_BYTES = 32 * 1024 * 1024;
@@ -43,7 +43,7 @@ class Timeline {
     while (this.segs.length > 1 && this.segs[1].t < cutoff) this.segs.shift();
   }
 
-  // Fixed 10-second blocks, oldest first. A block shows the state that took most of it, except
+  // Fixed blocks, oldest first. A block shows the state that took most of it, except
   // that waiting for you always shows. null = the session was not there yet.
   cells(now) {
     const end = Math.floor(now / CELL_MS) * CELL_MS + CELL_MS;
