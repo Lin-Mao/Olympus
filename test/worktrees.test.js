@@ -1,0 +1,232 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { TaskManager } = require('../src/main/tasks');
+const { Settings } = require('../src/main/settings');
+const fake = require('./fixtures/fake-session');
+
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+const write = (cwd, text) => fs.writeFileSync(path.join(cwd, 'docs', 'paper.md'), text);
+const read = (cwd) => fs.readFileSync(path.join(cwd, 'docs', 'paper.md'), 'utf8');
+
+function setup(t) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agora-worktrees-')));
+  const cwd = path.join(dir, 'Local repo');
+  const trash = path.join(dir, 'Trash');
+  const settings = new Settings(dir);
+  settings.set({ taskRoot: path.join(dir, 'sessions') });
+  const managers = [];
+  const load = () => {
+    const tm = new TaskManager(dir, settings, {
+      sessionFactory: fake.createSession,
+      trashItem: async (folder) => fs.renameSync(folder, trash),
+    });
+    managers.push(tm);
+    return tm;
+  };
+  t.after(() => {
+    for (const manager of managers) manager.stopAll();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  fs.mkdirSync(path.join(cwd, 'docs'), { recursive: true });
+  git(cwd, 'init', '-q', '-b', 'main');
+  git(cwd, 'config', 'user.name', 'Test');
+  git(cwd, 'config', 'user.email', 'test@example.com');
+  git(cwd, 'config', 'commit.gpgSign', 'false');
+  write(cwd, 'original\n');
+  git(cwd, 'add', 'docs');
+  git(cwd, 'commit', '-qm', 'Initial');
+  return { tm: load(), settings, cwd, dir, load, trash };
+}
+
+async function wait(task, status = 'done') {
+  for (let i = 0; i < 400 && task.status !== status; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(task.status, status, task.error || task.status);
+}
+
+test('Auto gives concurrent Claude and Codex writers private branches and keeps read-only and resumed sessions in place', async (t) => {
+  const { cwd, dir, tm, settings } = setup(t);
+  assert.equal(settings.get().worktreeMode, 'auto');
+  const project = tm.projects.save({ name: 'Paper', cwd });
+  const alias = path.join(dir, 'alias');
+  fs.symlinkSync(cwd, alias, 'dir');
+  const [first, second, third] = await Promise.all([
+    tm.start({ projectId: project.id, prompt: 'approve first' }),
+    tm.start({ cwd: alias, agent: 'codex', prompt: 'approve second' }),
+    tm.start({ cwd, prompt: 'approve third' }),
+  ]);
+  assert.equal(first.cwd, cwd);
+  assert.equal(first.worktree, null);
+  assert.match(second.worktreeBranch, /^agora\/codex-[\da-f]{8}$/);
+  assert.match(third.worktreeBranch, /^agora\/claude-[\da-f]{8}$/);
+  assert.notEqual(second.cwd, third.cwd);
+  assert.equal(second.worktree.source, cwd);
+  assert.equal(git(cwd, 'branch', '--show-current'), 'main');
+  assert.equal(git(third.cwd, 'branch', '--show-current'), third.worktreeBranch);
+  await Promise.all([first, second, third].map((task) => wait(task, 'waiting')));
+  const reader = await tm.start({ cwd, autonomy: 'read', prompt: 'read' });
+  assert.equal(reader.cwd, cwd);
+  await wait(reader);
+  const resumed = await tm.start({ cwd, prompt: 'next', sessionId: 'saved', worktreeMode: 'always' });
+  assert.equal(resumed.status, 'queued');
+  assert.equal(resumed.cwd, cwd);
+  await assert.rejects(tm.worktreeAction(second.id, 'discard'), /Finish/);
+  await tm.stop(first.id);
+  await wait(resumed);
+  assert.equal(resumed.cwd, cwd);
+});
+
+test('Queue persists, Auto can override it per session, and extra shared folders and writer limits still apply', async (t) => {
+  const { cwd, dir, tm, settings } = setup(t);
+  const extra = path.join(dir, 'references');
+  fs.mkdirSync(extra);
+  settings.set({ worktreeMode: 'queue', maxParallel: 1 });
+  assert.equal(new Settings(dir).get().worktreeMode, 'queue');
+  const options = { cwd, prompt: 'approve writing', addDirs: [extra] };
+  await tm.start(options);
+  const queued = await tm.start({ cwd, prompt: 'next' });
+  assert.equal(queued.status, 'queued');
+  assert.equal(queued.cwd, cwd);
+  const shared = await tm.start({ ...options, worktreeMode: 'auto' });
+  assert.equal(shared.cwd, cwd);
+  assert.equal(shared.status, 'queued');
+  const isolated = await tm.start({ cwd, prompt: 'next', worktreeMode: 'auto' });
+  assert.notEqual(isolated.cwd, cwd);
+  assert.equal(isolated.status, 'queued');
+  assert.equal(settings.set({ worktreeMode: 'bad' }).worktreeMode, 'auto');
+});
+
+test('Auto queues ordinary folders and empty Git repos without initializing or copying them', async (t) => {
+  const { dir, tm } = setup(t);
+  for (const name of ['notes', 'empty']) {
+    const cwd = path.join(dir, name);
+    fs.mkdirSync(cwd);
+    if (name === 'empty') git(cwd, 'init', '-q');
+    await tm.start({ cwd, prompt: 'approve first' });
+    const other = await tm.start({ cwd, prompt: 'next' });
+    assert.equal(other.status, 'queued');
+    assert.equal(other.cwd, cwd);
+    assert.equal(fs.existsSync(path.join(cwd, '.git')), name === 'empty');
+    assert.equal(fs.existsSync(cwd + '-worktrees'), false);
+  }
+  const standalone = await tm.start({ prompt: 'standalone' });
+  assert.ok(standalone.ownFolder);
+  await wait(standalone);
+});
+
+test('Auto lets a user cancel, queue, or isolate dirty projects and retains the selected subfolder', async (t) => {
+  const { cwd, tm } = setup(t);
+  const opts = { cwd: path.join(cwd, 'docs'), prompt: 'approve editing' };
+  await tm.start(opts);
+  write(cwd, 'uncommitted');
+  assert.equal(await tm.start(opts, () => 'cancel'), null);
+  assert.equal(tm.list().length, 1);
+  const queued = await tm.start(opts, () => 'queue');
+  assert.equal(queued.status, 'queued');
+  assert.equal(queued.cwd, opts.cwd);
+  const isolated = await tm.start(opts, (info) => {
+    assert.equal(info.source, cwd);
+    return 'isolate';
+  });
+  assert.equal(isolated.cwd, path.join(isolated.worktree.root, 'docs'));
+  assert.equal(read(isolated.worktree.root), 'original\n');
+  assert.equal(read(cwd), 'uncommitted');
+  await wait(isolated, 'waiting');
+});
+
+test('Freshly checked out documents are not reported as new output from the agent', async (t) => {
+  const { cwd, tm } = setup(t);
+  const task = await tm.start({ cwd, prompt: 'script make chart', worktreeMode: 'always' });
+  await wait(task);
+  assert.deepEqual(tm.events(task.id).filter((ev) => ev.kind === 'artifact').map((ev) => ev.rel), ['chart.svg']);
+  assert.deepEqual(tm.files(task.id).filter((file) => file.newer).map((file) => file.rel), ['chart.svg']);
+});
+
+test('Review detects changes even to a new file, requires approval, and preserves the transcript after disposal', async (t) => {
+  const { cwd, tm, load, trash } = setup(t);
+  const task = await tm.start({ cwd, prompt: 'hello', worktreeMode: 'always' });
+  await wait(task);
+  const { id, worktreeBranch: branch } = task;
+  const wt = task.cwd;
+  write(wt, 'updated\n');
+  const newFile = path.join(wt, 'new [results].csv');
+  fs.writeFileSync(newFile, 'initial');
+  const review = await tm.worktreeAction(id, 'review');
+  assert.match(review.diff, /\+updated/);
+  assert.match(review.changes, /new \[results\].csv/);
+  await assert.rejects(tm.worktreeAction(id, 'merge', review.token), /uncommitted/);
+  fs.writeFileSync(newFile, 'final data');
+  await assert.rejects(tm.worktreeAction(id, 'commit-merge', review.token), /changed/);
+  assert.equal(read(cwd), 'original\n');
+  const refreshed = await tm.worktreeAction(id, 'review');
+  await assert.rejects(tm.worktreeAction(id, 'commit-merge', refreshed.token, [{ cwd }]), /terminal/);
+  const pending = tm.worktreeAction(id, 'commit-merge', refreshed.token);
+  assert.throws(() => tm.send(id, 'one more change'), /unavailable/);
+  await assert.rejects(tm.start({ cwd, prompt: 'another' }), /operation/);
+  await pending;
+  assert.equal(read(cwd), 'updated\n');
+  assert.equal(fs.readFileSync(path.join(cwd, path.basename(newFile)), 'utf8'), 'final data');
+  assert.equal(git(cwd, 'status', '--porcelain'), '');
+  const again = load();
+  const merged = await again.worktreeAction(id, 'review');
+  assert.equal(merged.merged, true);
+  assert.match(merged.blocked, /No changes/);
+  await again.worktreeAction(id, 'discard', merged.token);
+  assert.equal(fs.existsSync(wt), false);
+  assert.equal(read(trash), 'updated\n');
+  assert.equal(git(cwd, 'branch', '--list', branch), '');
+  assert.ok(!git(cwd, 'worktree', 'list').includes(wt));
+  const archived = load();
+  assert.equal(archived.get(id).worktree.removed, true);
+  assert.throws(() => archived.send(id, 'more'), /unavailable/);
+  assert.ok(archived.events(id).some((ev) => ev.kind === 'user' && ev.text === 'hello'));
+});
+
+test('Merge protects the destination from dirty files, branch switches and conflicting changes', async (t) => {
+  const { cwd, tm } = setup(t);
+  const { id, cwd: wt } = await tm.start({ cwd, prompt: 'hello', worktreeMode: 'always' });
+  await wait(tm.get(id));
+  write(wt, 'branch\n');
+  git(wt, 'commit', '-qam', 'Worktree edit');
+  write(cwd, 'local\n');
+  const dirty = await tm.worktreeAction(id, 'review');
+  assert.match(dirty.blocked, /stash/);
+  await assert.rejects(tm.worktreeAction(id, 'merge', dirty.token), /stash/);
+  git(cwd, 'commit', '-qam', 'Original edit');
+  git(cwd, 'checkout', '-qb', 'other');
+  const other = await tm.worktreeAction(id, 'review');
+  assert.match(other.blocked, /branch/);
+  git(cwd, 'checkout', '-q', 'main');
+  const review = await tm.worktreeAction(id, 'review');
+  await assert.rejects(tm.worktreeAction(id, 'merge', review.token), /conflicts/);
+  assert.equal(read(cwd), 'local\n');
+  assert.equal(git(cwd, 'status', '--porcelain'), '');
+  assert.equal(fs.existsSync(path.join(cwd, '.git', 'MERGE_HEAD')), false);
+  assert.equal(read(wt), 'branch\n');
+});
+
+test('Discard refuses a switched or locked checkout and keeps an unmerged branch and local files recoverable', async (t) => {
+  const { cwd, tm, trash, settings } = setup(t);
+  settings.set({ worktreeMode: 'always' });
+  const task = await tm.start({ cwd, prompt: 'hello', branch: 'paper/review' });
+  await wait(task);
+  const { id, cwd: wt, worktreeBranch: branch } = task;
+  write(wt, 'branch\n');
+  git(wt, 'commit', '-qam', 'Independent change');
+  write(wt, 'unsaved draft\n');
+  const review = await tm.worktreeAction(id, 'review');
+  git(cwd, 'worktree', 'lock', wt);
+  await assert.rejects(tm.worktreeAction(id, 'discard', review.token), /locked/);
+  git(cwd, 'worktree', 'unlock', wt);
+  git(wt, 'checkout', '-qb', 'other');
+  await assert.rejects(tm.worktreeAction(id, 'discard', review.token), /branch/);
+  git(wt, 'checkout', '-q', branch);
+  const latest = await tm.worktreeAction(id, 'review');
+  await tm.worktreeAction(id, 'discard', latest.token);
+  assert.equal(git(cwd, 'show', branch + ':docs/paper.md'), 'branch');
+  assert.equal(read(trash), 'unsaved draft\n');
+  assert.equal(read(cwd), 'original\n');
+});

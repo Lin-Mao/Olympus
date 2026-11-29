@@ -127,7 +127,15 @@ app.whenReady().then(async () => {
   // Tasks
   handle('tasks:list', () => tasks.list());
   handle('tasks:events', (id) => tasks.events(id));
-  handle('tasks:create', (opts) => tasks.start(opts));
+  handle('tasks:create', (opts) => tasks.start(opts, async ({ source, base }) => {
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question', message: 'The busy folder has uncommitted changes',
+      detail: `An isolated worktree starts at ${base.slice(0, 8)} and won't include those changes. Queue this session if it needs the latest files in ${source}.`,
+      buttons: ['Create worktree', 'Queue in original', 'Cancel'], defaultId: 1, cancelId: 2,
+    });
+    return ['isolate', 'queue', 'cancel'][response];
+  }));
+  handle('tasks:worktree', (id, action, token) => tasks.worktreeAction(id, action, token, terms.list()));
   handle('tasks:send', (id, text, attachments) => tasks.send(id, text, attachments));
   handle('tasks:steer', (id, message) => tasks.steer(id, message));
 
@@ -163,7 +171,9 @@ app.whenReady().then(async () => {
   // Terminals
   handle('term:create', (opts) => {
     const project = tasks.projects.get(opts.projectId);
-    return terms.create({ ...opts, cwd: opts.cwd || project?.cwd, projectId: project?.id || null });
+    const cwd = opts.cwd || project?.cwd;
+    if (cwd && tasks.reserved([cwd])) throw new Error('A worktree operation is in progress. Try again shortly.');
+    return terms.create({ ...opts, cwd, projectId: project?.id || null });
   });
   handle('term:update', (id, patch) => terms.update(id, { ...patch, projectId: tasks.projects.get(patch.projectId)?.id || null }));
   handle('term:list', () => terms.list());

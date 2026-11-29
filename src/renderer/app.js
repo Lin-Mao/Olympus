@@ -144,7 +144,7 @@ api.live.onUpdate(live.update);
 
 function makeDraft(projectId) {
   const result = { ...loadNewDefaults(), projectId, cwd: library.project(projectId)?.cwd || '',
-    customCwd: false, worktree: false, branch: '', addDirs: [], title: '' };
+    customCwd: false, worktreeMode: '', branch: '', addDirs: [], title: '' };
   state.newSessions.set(projectId, result);
   return result;
 }
@@ -196,7 +196,7 @@ function chooseProject(pid) {
   const key = draftKey(nc.projectId);
   const next = draftKey(pid);
   const stored = state.newSessions.get(pid);
-  if (stored && (state.drafts.get(next) || state.attach.get(next)?.length || stored.worktree || stored.customCwd || stored.addDirs.length || stored.title || stored.model)) {
+  if (stored && (state.drafts.get(next) || state.attach.get(next)?.length || stored.worktreeMode || stored.customCwd || stored.addDirs.length || stored.title || stored.model)) {
     state.newConv = stored;
     toast('Restored the draft for this project.');
   } else {
@@ -211,6 +211,17 @@ function chooseProject(pid) {
   renderConvMain();
 }
 
+const WORKTREE_MODES = { auto: 'Auto', always: 'Always Worktree', queue: 'Queue' };
+const worktreeHelp = {
+  auto: 'Use the original folder unless another session is editing it. For a busy Git folder, start an isolated worktree. Other folders wait.',
+  always: 'Start in a new Git worktree even when the selected folder is free.',
+  queue: 'Stay in the original folder and wait for other writers. Useful when sharing the same documents.',
+};
+function worktreeOptions(selected, inherit = false) {
+  const modes = inherit ? { '': 'Use setting · ' + WORKTREE_MODES[state.settings.worktreeMode], ...WORKTREE_MODES } : WORKTREE_MODES;
+  return Object.entries(modes).map(([key, label]) => `<option value="${key}" ${selected === key ? 'selected' : ''}>${label}</option>`).join('');
+}
+
 function sessionOptions(nc) {
   const dirs = [...nc.addDirs];
   const m = modal('Session options', `
@@ -218,20 +229,22 @@ function sessionOptions(nc) {
     <label class="field"><span>Model</span><input class="input" id="c-model" value="${esc(nc.model)}" placeholder="CLI default"></label>
     <label class="field"><span>Working folder <span class="muted">(optional)</span></span>
       <div class="folder-pick"><input class="input" id="c-folder" value="${esc(nc.cwd)}" placeholder="New folder in ${esc(tilde(state.settings.taskRoot))}"><button class="btn" id="c-pick">Choose…</button></div>
-      <div class="hint">Leave blank to use a separate session folder. Sessions that can edit the same folder take turns.</div></label>
-      <label class="field check"><input type="checkbox" id="c-worktree" ${nc.worktree ? 'checked' : ''}><span>Create an isolated Git worktree</span></label>
-      <label class="field" id="branch-fields" ${nc.worktree ? '' : 'hidden'}><span>New branch</span>
-        <input class="input" id="c-branch" value="${esc(nc.branch)}" placeholder="feat/search">
-        <div class="hint">Choose the Git repository root above. The new worktree starts at HEAD, without uncommitted edits.</div>
+      <div class="hint">Leave blank to use a separate session folder.</div></label>
+      <label class="field"><span>Worktree mode</span><select id="c-worktree">${worktreeOptions(nc.worktreeMode, true)}</select>
+        <div class="hint" id="worktree-help"></div></label>
+      <label class="field" id="branch-fields" hidden><span>New branch (optional)</span>
+        <input class="input" id="c-branch" value="${esc(nc.branch)}" placeholder="Generate automatically">
+        <div class="hint">The new worktree starts at HEAD, without uncommitted edits.</div>
       </label>
       <button class="btn small" id="c-add-dir">+ Add context folder</button><div class="chips" id="c-dirs"></div>`, {
     okLabel: 'Save',
     onOk: () => {
       const cwd = $('#c-folder', m).value.trim();
       const branch = $('#c-branch', m).value.trim();
-      const worktree = $('#c-worktree', m).checked;
-      if (worktree && (!cwd || !branch)) { toast('Choose a repository and enter a branch name.', true); return false; }
-      Object.assign(nc, { cwd, customCwd: cwd !== (library.project(nc.projectId)?.cwd || ''), branch, worktree, addDirs: dirs.filter((d) => d !== cwd) });
+      const worktreeMode = $('#c-worktree', m).value;
+      if (worktreeMode === 'always' && !cwd) { toast('Choose a Git folder first.', true); return false; }
+      Object.assign(nc, { cwd, customCwd: cwd !== (library.project(nc.projectId)?.cwd || ''), worktreeMode,
+        branch: (worktreeMode || state.settings.worktreeMode) === 'always' ? branch : '', addDirs: dirs.filter((d) => d !== cwd) });
       nc.title = $('#c-title', m).value.trim();
       const model = $('#c-model', m).value.trim();
       if (model !== nc.model) Object.assign(nc, { model, effort: '', fast: false, fastTier: '', ultracode: false });
@@ -244,10 +257,13 @@ function sessionOptions(nc) {
     const path = await attempt(() => api.pickFolder(field.value || undefined));
     if (path) field.value = path;
   };
-  $('#c-worktree', m).onchange = (e) => {
-    $('#branch-fields', m).hidden = !e.target.checked;
-    if (e.target.checked) $('#c-branch', m).focus();
+  const paintMode = () => {
+    const mode = $('#c-worktree', m).value || state.settings.worktreeMode;
+    $('#worktree-help', m).textContent = worktreeHelp[mode];
+    $('#branch-fields', m).hidden = mode !== 'always';
   };
+  $('#c-worktree', m).onchange = paintMode;
+  paintMode();
   const chips = $('#c-dirs', m);
   const paint = () => {
     chips.innerHTML = dirs.map((dir, i) => `<span class="chip">${esc(tilde(dir))}<button data-i="${i}">×</button></span>`).join('');
@@ -470,32 +486,34 @@ function renderConvMain() {
       <h1 title="${esc(t.title)}">${esc(t.title)}</h1>
       ${t.status === 'waiting' ? '<span class="status-pill waiting">needs you</span>' : ''}
       ${busy ? '<button class="btn small danger" id="c-stop" title="Stop this turn (Esc)">Stop</button>' : ''}
-      <button class="btn small ghost" id="c-term" ${t.sessionId && !busy ? '' : 'disabled'} title="Continue this conversation in a terminal">Terminal</button>
+      <button class="btn small ghost" id="c-term" ${t.sessionId && !busy && !t.worktree?.removed ? '' : 'disabled'} title="Continue this conversation in a terminal">Terminal</button>
       <button class="btn small ghost" id="c-del" ${busy && t.status !== 'queued' ? 'disabled' : ''}>Delete</button>
       <button class="icon-btn side-btn ${side.isOpen() ? 'on' : ''}" id="c-side" title="Preview and files" aria-label="Preview and files">${uiIcon('panel')}</button>
     </div>
     <div class="chat-facts">
       ${agentBadge(t.agent, t.model ? ' · ' + esc(t.model) : '')}
       <button class="btn small ghost session-project" title="Edit session or move to a project">${esc(library.project(t.projectId)?.name || 'No project')}</button>
-      ${t.worktreeBranch ? `<span class="branch">⑂ ${esc(t.worktreeBranch)}</span>` : ''}
-      <span class="link" id="c-cwd" title="${esc(t.cwd)}">📁 ${t.ownFolder ? 'Session files' : esc(folderName)}</span>
+      ${t.worktree && !t.worktree.removed ? `<button class="branch" id="review-worktree" title="Review changes, merge or discard">⑂ ${esc(t.worktreeBranch)} · Review changes</button>`
+        : t.worktreeBranch ? `<span class="branch">⑂ ${esc(t.worktreeBranch)}</span>` : ''}
+      ${t.worktree?.removed ? '<span>Worktree removed</span>' : `<span class="link" id="c-cwd" title="${esc(t.cwd)}">📁 ${t.ownFolder ? 'Session files' : esc(folderName)}</span>`}
       ${cost ? `<span>${cost}</span>` : ''}${tokens ? `<span>${tokens}</span>` : ''}
       <span title="${t.live ? 'The agent process is running' : 'Starts again on your next message'}">${t.live ? '● live' : '○ asleep'}</span>
     </div>
     <div id="chat-card"></div>
     <div class="timeline chat-timeline" id="chat-timeline"></div>
-    ${composerHtml(false)}`;
+    ${t.worktree?.removed ? '<p class="muted worktree-archived">The worktree was moved to Trash. This conversation is available for reference.</p>' : composerHtml(false)}`;
   renderCard(t);
 
   $('#chat-main .session-project').onclick = () => library.editSession(t);
-  $('#c-cwd').onclick = () => attempt(() => api.openPath(t.cwd));
+  if ($('#c-cwd')) $('#c-cwd').onclick = () => attempt(() => api.openPath(t.cwd));
+  if ($('#review-worktree')) $('#review-worktree').onclick = () => reviewChanges(t);
   $('#c-side').onclick = () => side.toggle();
   if ($('#c-stop')) $('#c-stop').onclick = () => attempt(() => api.tasks.stop(t.id));
   $('#c-term').onclick = async () => {
     const cwd = await attempt(() => api.tasks.release(t.id));
     if (cwd) openTerminal({ kind: t.agent, cwd, projectId: t.projectId, resumeId: t.sessionId, title: `${agentLabel(t.agent)} · ${t.title}` });
   };
-  $('#c-del').onclick = () => modal('Delete conversation?', `<p class="muted">Removes "${esc(t.title)}" from Agora. Files in <code>${esc(tilde(t.cwd))}</code> are kept.</p>`, {
+  $('#c-del').onclick = () => modal('Delete conversation?', `<p class="muted">Removes "${esc(t.title)}" from Agora. ${t.worktree?.removed ? '' : `Files in <code>${esc(tilde(t.cwd))}</code> are kept.`}</p>`, {
     okLabel: 'Delete', danger: true,
     onOk: async () => { await attempt(() => api.tasks.remove(t.id)); },
   });
@@ -503,6 +521,43 @@ function renderConvMain() {
   thread = makeThread($('#chat-timeline'), t.id);
   renderTimeline(thread);
   mountComposer(t);
+}
+
+async function reviewChanges(t) {
+  const review = await attempt(() => api.tasks.worktree(t.id, 'review'));
+  const current = state.tasks.get(t.id);
+  if (!review || !current || state.conv.selected !== t.id || current.worktree.removed) return;
+  const { branch, target, source } = current.worktree;
+  const busy = isBusy(current) || current.pending.length;
+  const reason = busy ? 'Finish the current turn and queued messages first.' : review.blocked;
+  const diff = esc(review.diff).replace(/^([+-]).*$/gm, (line, sign) =>
+    `<span class="${sign === '+' ? 'added' : 'deleted'}">${line}</span>`);
+  const m = modal('Review changes', `
+    <div class="branch">${esc(branch)} → ${esc(target || 'Detached HEAD')}</div>
+    <div class="hint">Original folder · ${esc(tilde(source))}</div>
+    ${review.changes ? `<h4>Uncommitted files</h4><pre>${esc(review.changes)}</pre>
+      <div class="hint">New, untracked files are listed by name only. Committing will include all listed files.</div>` : ''}
+    ${diff ? `<h4>Tracked changes</h4><pre>${diff}</pre>` : ''}
+    ${reason ? `<p class="muted">${esc(reason)}</p>` : ''}`, { okLabel: 'Close' });
+  $('.modal', m).classList.add('worktree-review');
+  $('[data-x]', m).remove();
+  $('[data-ok]', m).className = 'btn ghost';
+  $('.foot', m).insertAdjacentHTML('afterbegin', `<button class="btn danger" data-discard ${busy ? 'disabled' : ''}>Discard…</button>`);
+  $('.foot', m).insertAdjacentHTML('beforeend', `<button class="btn primary" data-merge ${reason ? 'disabled' : ''}>${review.changes ? 'Commit &amp; merge…' : 'Merge…'}</button>`);
+  const apply = async (action, question) => {
+    if (!confirm(question)) return;
+    $$('button', m).forEach((b) => { b.disabled = true; });
+    const result = await attempt(() => api.tasks.worktree(t.id, action, review.token));
+    m.remove();
+    if (result) toast(result);
+  };
+  $('[data-merge]', m).onclick = () => apply(review.changes ? 'commit-merge' : 'merge',
+    (review.changes ? `Commit all listed changes, including new files, to ${branch} and merge into ${target}?` : `Merge ${branch} into ${target}?`) +
+    '\n\nThe worktree stays available. Nothing will be pushed.');
+  $('[data-discard]', m).onclick = () => apply('discard',
+    `Move this entire worktree to Trash, including uncommitted and ignored files?\n\n${current.worktree.root}\n\n` +
+    'The conversation will become read-only. Unmerged branches are kept. Merged branches may be deleted.');
+  $('[data-ok]', m).focus();
 }
 
 // The session card: goal, progress and what is next for you, as of the last finished turn.
@@ -631,7 +686,7 @@ function mountComposer(t) {
   const paintFolders = () => {
     const fb = $('[data-folder]', root);
     const cwd = t ? '' : nc.cwd;
-    const name = cwd ? (nc.worktree ? nc.branch : cwd.split('/').filter(Boolean).pop() || cwd) : 'Add folder';
+    const name = cwd ? ((nc.worktreeMode || state.settings.worktreeMode) === 'always' ? '⑂ ' + (nc.branch || 'New worktree') : cwd.split('/').filter(Boolean).pop() || cwd) : 'Add folder';
     const hint = t ? 'Add a folder to this session. The original working folder and attachments stay in place.'
       : cwd || 'Choose a working folder or leave it empty to use a separate session folder.';
     fb.innerHTML = `<button class="btn small ghost" data-pick title="${esc(hint)}" ${busy ? 'disabled' : ''}>
@@ -650,7 +705,7 @@ function mountComposer(t) {
       paintFolders();
     };
     const clr = $('[data-clear]', fb);
-    if (clr) clr.onclick = () => { nc.cwd = ''; nc.customCwd = true; nc.worktree = false; paintFolders(); };
+    if (clr) clr.onclick = () => { nc.cwd = ''; nc.customCwd = true; nc.worktreeMode = ''; nc.branch = ''; paintFolders(); };
     const folders = $('.extra-folders', root);
     folders.innerHTML = session.addDirs.map((dir, i) => `<span class="chip" title="${esc(dir)}">
       <span>${esc(dir.split('/').filter(Boolean).pop() || dir)}</span><button data-remove-dir="${i}" title="Remove folder from session" ${busy ? 'disabled' : ''}>×</button></span>`).join('');
@@ -1073,10 +1128,12 @@ api.tasks.onUpdate((t) => {
   state.tasks.set(t.id, t);
   // Re-render the header only when something it shows changes; otherwise patch the live parts.
   const changed = !prev || prev.status !== t.status || prev.sessionId !== t.sessionId || prev.title !== t.title || prev.projectId !== t.projectId
+    || prev.worktree?.removed !== t.worktree?.removed
     || prev.autonomy !== t.autonomy || prev.effort !== t.effort || prev.fast !== t.fast || prev.fastTier !== t.fastTier || prev.ultracode !== t.ultracode
     || JSON.stringify(prev.fastState || null) !== JSON.stringify(t.fastState || null) || prev.live !== t.live || prev.model !== t.model || prev.addDirs.join('\n') !== t.addDirs.join('\n');
   library.render();
   if (state.conv.selected === t.id) {
+    if (t.worktree?.removed && !prev?.worktree?.removed) side.setConversation(null);
     if (changed) renderConvMain();
     else { renderCard(t); updateWorking(thread); refreshComposer(t.id); refreshRequestCards(thread); }
   }
@@ -1375,7 +1432,9 @@ async function renderSettings() {
     <label class="field"><span>Codex CLI path</span><input class="input" data-k="codexPath" value="${esc(s.codexPath)}" placeholder="codex (from PATH)"></label>
     <h2>Sessions</h2>
     <label class="field"><span>Default location for session files</span><div class="folder-pick"><input class="input" data-k="taskRoot" value="${esc(s.taskRoot)}"><button class="btn" id="s-root">Choose…</button></div></label>
-    <label class="field"><span>Parallel sessions</span><input class="input" type="number" min="1" max="16" data-k="maxParallel" value="${s.maxParallel}" style="width:100px"><div class="hint">Sessions that can edit the same folder take turns. Read-only sessions can run alongside them.</div></label>
+    <label class="field"><span>Parallel sessions</span><input class="input" type="number" min="1" max="16" data-k="maxParallel" value="${s.maxParallel}" style="width:100px"><div class="hint">Read-only sessions can run alongside writers without using a slot.</div></label>
+    <label class="field"><span>Worktree mode</span><select data-k="worktreeMode">${worktreeOptions(s.worktreeMode)}</select>
+      <div class="hint" id="settings-worktree-help">${worktreeHelp[s.worktreeMode]}</div></label>
     <label class="field"><span>Default provider</span><select data-k="defaultAgent"><option value="claude" ${s.defaultAgent === 'claude' ? 'selected' : ''}>Claude</option><option value="codex" ${s.defaultAgent === 'codex' ? 'selected' : ''}>Codex</option></select></label>
     <label class="field"><span>Default permissions</span><select data-k="defaultAutonomy">${permissionOptions(s.defaultAutonomy)}</select></label>
     <label class="field"><span>Default Claude model</span><input class="input" data-k="claudeModel" value="${esc(s.claudeModel)}" placeholder="CLI default"></label>
@@ -1399,6 +1458,7 @@ async function renderSettings() {
     $$('[data-k]', main).forEach((el) => { patch[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value; });
     const previous = state.settings;
     state.settings = await attempt(() => api.settings.set(patch)) || previous;
+    $('#settings-worktree-help', main).textContent = worktreeHelp[state.settings.worktreeMode];
     const { defaultAgent, defaultAutonomy } = state.settings;
     if (defaultAgent !== previous.defaultAgent) localStorage.removeItem('agora.provider');
     for (const draft of state.newSessions.values()) {

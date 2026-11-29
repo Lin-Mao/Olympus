@@ -26,7 +26,10 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   fs.mkdirSync(repo);
   const git = (...args) => execFileSync('git', args, { cwd: repo });
   git('init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(repo, 'notes.md'), 'Draft 1\n');
+  git('add', 'notes.md');
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-qm', 'Initial');
+  assert.equal(await js(`${sel('[data-k=worktreeMode]')}.value`), 'auto');
   await click('#new-project');
   await fill('#project-name', 'Inference research');
   await fill('#project-folder', projCwd);
@@ -95,7 +98,8 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await click('#session-options');
   assert.equal(await js(`${sel('#c-folder')}.value`), projCwd);
   await fill('#c-folder', repo);
-  await click('#c-worktree');
+  assert.equal(await js(`${sel('#c-worktree')}.selectedOptions[0].textContent`), 'Use setting · Auto');
+  await fill('#c-worktree', 'always', 'change');
   await fill('#c-branch', 'feat/memory');
   await shot('projects-worktree');
   await ok();
@@ -108,6 +112,15 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await waitFor(`${sel('#chat-timeline .ev.text')}?.textContent.includes('Profile memory use') && document.querySelectorAll('.project-block .session-row').length === 2`);
   const worktree = await js(`window.agora.tasks.list().then(tasks => tasks.find(t => t.title === 'Profile memory use').cwd)`);
   assert.equal(execFileSync('git', ['branch', '--show-current'], { cwd: worktree, encoding: 'utf8' }).trim(), 'feat/memory');
+  await waitFor(`!${sel('#c-stop')}`);
+  fs.writeFileSync(path.join(worktree, 'notes.md'), 'Draft 2\n');
+  fs.writeFileSync(path.join(worktree, 'results.csv'), 'example,123\n');
+  await click('#review-worktree');
+  await waitFor(`${sel('.worktree-review .added')}?.parentElement.textContent.includes('+Draft 2')`);
+  assert.equal(await js(`${sel('.worktree-review [data-merge]')}.disabled`), false);
+  await shot('projects-review');
+  await ok();
+  await waitFor(`!${sel('.modal')}`);
   await click('[data-view=terminals]');
   await click('[data-new-term=codex]');
   await waitFor(`document.querySelectorAll('.project-block .session-row').length === 3`);
@@ -150,4 +163,39 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await click('#term-tabs .x');
   await ok();
   await waitFor(`!${sel('#term-tabs .tab')}`);
+
+  // Two new sessions choose the same folder. Cancelling must preserve the
+  // second draft, and isolating it must use the committed version.
+  const first = await js(`window.agora.tasks.create({cwd: ${JSON.stringify(repo)}, prompt: 'hold for steer', agent: 'codex'})`);
+  fs.writeFileSync(path.join(repo, 'notes.md'), 'Pending edits\n');
+  await click('#new-session');
+  await click('#session-options');
+  await fill('#c-folder', repo);
+  assert.equal(await js(`${sel('#branch-fields')}.offsetHeight`), 0);
+  await ok();
+  await waitFor(`!${sel('.modal')}`);
+  await pickAgent('codex');
+  const original = dialog.showMessageBox;
+  const prompts = [];
+  dialog.showMessageBox = async (_, options) => {
+    prompts.push(options);
+    return { response: prompts.length === 1 ? options.cancelId : 0 };
+  };
+  try {
+    await type('#composer [data-input]', 'Independent analysis');
+    await waitFor(`${sel('#composer [data-input]:enabled')}`);
+    assert.equal(await js(`${sel('#composer [data-input]')}.value`), 'Independent analysis');
+    await click('#composer [data-send]');
+    await waitFor(`${sel('#review-worktree')} && ${sel('#chat-timeline .ev.text')} && !${sel('#c-stop')}`);
+    assert.equal(prompts.length, 2);
+    assert.equal(prompts[0].buttons[prompts[0].defaultId], 'Queue in original');
+    const isolated = await js(`${sel('#c-cwd')}.title`);
+    assert.ok(!await js(`${sel('#chat-timeline')}.textContent.includes('notes.md')`));
+    assert.equal(fs.readFileSync(path.join(isolated, 'notes.md'), 'utf8'), 'Draft 1\n');
+    assert.equal(fs.readFileSync(path.join(repo, 'notes.md'), 'utf8'), 'Pending edits\n');
+    await shot('projects-auto');
+  } finally {
+    dialog.showMessageBox = original;
+    await js(`window.agora.tasks.stop(${JSON.stringify(first.id)})`);
+  }
 };

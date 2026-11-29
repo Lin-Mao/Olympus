@@ -12,7 +12,9 @@ const fs = require('fs');
 const path = require('path');
 const { getEnv, resolveAgents } = require('./env');
 const { createSession } = require('./sessions');
-const { Projects, projectContext, createWorktree } = require('./projects');
+const { Projects, projectContext } = require('./projects');
+const { worktreeMode } = require('./settings');
+const { sourceInfo, status, addWorktree, reviewWorktree, changeWorktree } = require('./worktrees');
 const { normalizeLevel } = require('./sessions/policy');
 const { ArtifactStore, isDocument, relInside, changedSince, kindOf } = require('./artifacts');
 const { saveUploads, withAttachmentNote, safeName, PREFIX: UPLOADS } = require('./attachments');
@@ -38,6 +40,13 @@ const BUSY = new Set(['queued', 'running', 'waiting', 'stopping']);
 
 const ACTIVE = new Set(['running', 'waiting', 'stopping']);
 
+function canonical(dir) {
+  try { return fs.realpathSync(dir); } catch { return path.resolve(dir); }
+}
+function overlaps(a, b) {
+  return a === b || a.startsWith(b + path.sep) || b.startsWith(a + path.sep);
+}
+
 function sessionFolders(cwd, dirs = []) {
   const folders = [...new Set(dirs.filter((d) => d && d !== cwd))];
   for (const dir of folders) {
@@ -56,6 +65,12 @@ function sessionTitle(opts) {
   return opts.title?.trim() || opts.prompt?.trim().split('\n')[0].slice(0, 80) || '';
 }
 
+// Git just wrote every file in a new worktree. Keep the normal one-second
+// timestamp tolerance without counting that checkout as agent output.
+function fileCutoff(task, at = task.createdAt) {
+  return task.worktree ? Math.max(task.createdAt + 1, at - 1000) : at - 1000;
+}
+
 class TaskManager extends EventEmitter {
   // trashItem(path): move a folder to the Trash (Electron's shell.trashItem); without it, uploads are deleted.
   constructor(dataDir, settings, { sessionFactory, suggestTitle, trashItem } = {}) {
@@ -72,6 +87,7 @@ class TaskManager extends EventEmitter {
     this.tasks = new Map();     // id -> record
     this.live = new Map();      // id -> { session, idleTimer }
     this.queue = [];            // task ids waiting for a free slot
+    this.worktreeOps = new Map(); // session -> paths reserved during merge or cleanup
     fs.mkdirSync(this.dir, { recursive: true });
     this.load();
   }
@@ -171,18 +187,54 @@ class TaskManager extends EventEmitter {
 
   // ---------- create and send ----------
 
-  async start(opts) {
+  async start(opts, chooseDirty) {
     const root = selectedFolder(opts, this.projects.get(opts.projectId));
-    if (!opts.worktree) {
-      if (root || opts.sessionId) return this.create(opts);
+    if (!opts.prompt?.trim() && !opts.attachments?.length) throw new Error('Write a message first.');
+    if (opts.sessionId) {
+      if (opts.worktree) throw new Error('Choose a worktree in a new session.');
+      return this.create(opts);
+    }
+    if (!root) {
+      if (opts.worktree || opts.worktreeMode === 'always') throw new Error('Choose a local Git repository first.');
       const label = await folderKeywords(sessionTitle(opts), this.suggestTitle);
       return this.create(opts, label);
     }
-    if (opts.sessionId || (!opts.prompt?.trim() && !opts.attachments?.length)) throw new Error('Write a message in a new session first.');
-    sessionFolders(null, opts.addDirs);
-    const branch = opts.branch?.trim();
-    const cwd = await createWorktree(root, branch);
-    return this.create({ ...opts, cwd, worktreeBranch: branch });
+    const s = this.settings.get();
+    const mode = opts.worktree ? 'always' : worktreeMode(opts.worktreeMode || s.worktreeMode);
+    const read = normalizeLevel(opts.autonomy, normalizeLevel(s.defaultAutonomy)) === 'read';
+    const dirs = sessionFolders(root, opts.addDirs).filter((d) => canonical(d) !== canonical(root));
+    const local = (note) => this.create({ ...opts, cwd: root, addDirs: dirs }, undefined, null, note);
+    if (this.reserved([root, ...dirs])) throw new Error('A worktree operation is in progress. Try again shortly.');
+    // The first writer claims the original path synchronously, before another start can inspect it.
+    if (mode === 'queue' || (mode === 'auto' && (read || !this.folderInUse({ cwd: root, addDirs: [] })))) return local();
+    if (mode === 'auto' && dirs.some((cwd) => this.folderInUse({ cwd, addDirs: [] }))) {
+      return local('Another session is editing an additional folder. Waiting to use the original folders.');
+    }
+    let info;
+    let dirty;
+    try {
+      info = await sourceInfo(root);
+      dirty = mode === 'auto' && await status(info.source);
+    } catch (err) {
+      if (mode === 'always') throw err;
+      return local('No usable Git checkout here. Waiting to use the original folder.');
+    }
+    if (dirty) {
+      const choice = chooseDirty ? await chooseDirty(info) : 'queue';
+      if (choice === 'queue') return local('Waiting for the original folder, including its uncommitted changes.');
+      if (choice !== 'isolate') return null;
+    }
+    let workspace;
+    try {
+      const branch = (mode === 'always' && opts.branch?.trim()) ||
+        `agora/${opts.agent === 'codex' ? 'codex' : 'claude'}-${crypto.randomUUID().slice(0, 8)}`;
+      workspace = await addWorktree(info, branch);
+    } catch (err) {
+      if (mode === 'always') throw err;
+      return local('Could not create a worktree. Using the original folder when free. ' + err.message);
+    }
+    return this.create({ ...opts, cwd: workspace.cwd, addDirs: dirs }, undefined, workspace,
+      mode === 'auto' ? `The original folder was busy. Working on ${workspace.branch} from ${info.base.slice(0, 8)}. Uncommitted changes stay in the original folder.` : '');
   }
 
   allocateFolder(root, label) {
@@ -204,7 +256,7 @@ class TaskManager extends EventEmitter {
     throw new Error('Could not allocate a unique session folder.');
   }
 
-  create(opts, label) {
+  create(opts, label, workspace = null, note = '') {
     const s = this.settings.get();
     const prompt = (opts.prompt || '').trim();
     const attachments = opts.attachments || [];
@@ -216,6 +268,7 @@ class TaskManager extends EventEmitter {
     const project = this.projects.get(opts.projectId);
     const folder = selectedFolder(opts, project);
     const addDirs = sessionFolders(folder, opts.addDirs);
+    if (this.reserved([folder, ...addDirs].filter(Boolean))) throw new Error('A worktree operation is in progress. Try again shortly.');
     if (project?.cwd && folder === project.cwd && !fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
       throw new Error('The project folder is unavailable. Choose a different work folder.');
     }
@@ -227,7 +280,7 @@ class TaskManager extends EventEmitter {
     const agent = opts.agent === 'codex' ? 'codex' : 'claude';
     const task = {
       id, title, agent, cwd, ownFolder, uploadsDir: this.uploadsDir(id), projectId: project?.id || null, pinned: false,
-      worktreeBranch: opts.worktreeBranch || null,
+      worktreeBranch: workspace?.branch || null, worktree: workspace,
       model: cleanModel(opts.model) || (agent === 'codex' ? s.codexModel : s.claudeModel) || '',
       autonomy: normalizeLevel(opts.autonomy, normalizeLevel(s.defaultAutonomy)),
       effort: normalizeEffort(agent, opts.effort),
@@ -240,6 +293,7 @@ class TaskManager extends EventEmitter {
     };
     this.tasks.set(id, task);
     this.save(task);
+    if (note) this.appendEvent(task, { kind: 'note', text: note });
     for (const ev of opts.importedEvents || []) this.appendEvent(task, { ...ev, imported: true });
     this.send(id, prompt, attachments);
     return task;
@@ -249,6 +303,7 @@ class TaskManager extends EventEmitter {
   // attachments: [{ name, path }] or [{ name, data (base64) }], copied into the folder right away.
   send(id, text, attachments = []) {
     const task = this.must(id);
+    if (task.worktree?.removed || this.worktreeOps.has(id)) throw new Error('This worktree is unavailable.');
     task.pending.push({ id: crypto.randomUUID(), ...this.message(task, text, attachments), t: Date.now() });
     this.save(task);
     if (!BUSY.has(task.status)) this.kick(id);
@@ -316,18 +371,47 @@ class TaskManager extends EventEmitter {
 
   // Include additional writable folders and real paths (e.g. /tmp and /private/tmp).
   folderInUse(task) {
-    const canonical = (dir) => {
-      try { return fs.realpathSync(dir); } catch { return path.resolve(dir); }
-    };
     const folders = new Set([task.cwd, ...task.addDirs].map(canonical));
     return [...this.tasks.values()].some((other) => other.id !== task.id && other.autonomy !== 'read'
       && ACTIVE.has(other.status) && [other.cwd, ...other.addDirs].some((dir) => folders.has(canonical(dir))));
   }
 
+  reserved(dirs) {
+    return [...this.worktreeOps.values()].some((roots) => dirs.some((d) => roots.some((r) => overlaps(canonical(d), r))));
+  }
+
+  async worktreeAction(id, action, token, terminals = []) {
+    const task = this.must(id);
+    const w = task.worktree;
+    if (!w || w.removed) throw new Error('No managed worktree for this session.');
+    if (action === 'review') return reviewWorktree(w);
+    if (!['merge', 'commit-merge', 'discard'].includes(action)) throw new Error('Unknown worktree action.');
+    if (BUSY.has(task.status) || task.pending.length) throw new Error('Finish the session and its queued messages first.');
+    const roots = action === 'discard' ? [w.root] : [w.source, w.root];
+    const uses = (dir) => dir && roots.some((r) => overlaps(canonical(dir), r));
+    const occupied = [...this.tasks.values()].some((other) => other.id !== id && !other.worktree?.removed &&
+      (action === 'discard' || BUSY.has(other.status)) && [other.cwd, ...other.addDirs].some(uses));
+    if (this.reserved(roots) || occupied || terminals.some((t) => !t.exited && uses(t.cwd))) {
+      throw new Error('Another session or terminal is using this folder.');
+    }
+    this.worktreeOps.set(id, roots);
+    try {
+      this.closeSession(id);
+      const message = await changeWorktree(w, action, token, this.trashItem);
+      this.appendEvent(task, { kind: 'note', text: message });
+      return message;
+    } finally {
+      this.worktreeOps.delete(id);
+      this.save(task);
+      this.pumpQueue();
+    }
+  }
+
   kick(id) {
     const task = this.tasks.get(id);
     if (!task || !task.pending.length || (BUSY.has(task.status) && task.status !== 'queued')) return;
-    if (task.autonomy !== 'read' && (this.slotsUsed() >= this.settings.get().maxParallel || this.folderInUse(task))) {
+    if (this.reserved([task.cwd, ...task.addDirs]) ||
+        (task.autonomy !== 'read' && (this.slotsUsed() >= this.settings.get().maxParallel || this.folderInUse(task)))) {
       if (!this.queue.includes(id)) this.queue.push(id);
       task.status = 'queued';
       this.save(task);
@@ -351,7 +435,7 @@ class TaskManager extends EventEmitter {
     task.turns = (task.turns || 0) + 1;
     this.appendEvent(task, msg.files?.length ? { kind: 'user', text: msg.text, files: msg.files } : { kind: 'user', text: msg.text });
     this.save(task);
-    const turn = { start: Date.now() - 1000, writes: new Map(), captured: new Set(), starting: true };
+    const turn = { start: fileCutoff(task, Date.now()), writes: new Map(), captured: new Set(), starting: true };
     this.turnInfo.set(task.id, turn);
     turn.ready = this.startTurn(task, turn, msg);
     await turn.ready;
@@ -429,6 +513,7 @@ class TaskManager extends EventEmitter {
 
   releaseForTerminal(id) {
     const task = this.must(id);
+    if (task.worktree?.removed || this.reserved([task.cwd])) throw new Error('This worktree is unavailable.');
     if (BUSY.has(task.status)) throw new Error('Wait for the current turn to finish before opening a terminal.');
     this.closeSession(id, { keepFolder: true });
     return this.ensureFolder(task);
@@ -671,6 +756,7 @@ class TaskManager extends EventEmitter {
 
   remove(id) {
     const t = this.must(id);
+    if (this.worktreeOps.has(id)) throw new Error('Wait for the worktree operation to finish.');
     if (BUSY.has(t.status) && t.status !== 'queued') throw new Error('Stop it before deleting.');
     this.closeSession(id);
     this.queue = this.queue.filter((q) => q !== id);
@@ -722,7 +808,7 @@ class TaskManager extends EventEmitter {
   files(id) {
     const task = this.tasks.get(id);
     if (!task) return [];
-    if (task.cwd === this.chatDir) return this.uploads(id);
+    if (task.cwd === this.chatDir || task.worktree?.removed) return this.uploads(id);
     const out = [];
     const walk = (dir, depth) => {
       let entries = [];
@@ -735,7 +821,7 @@ class TaskManager extends EventEmitter {
           try {
             const st = fs.statSync(full);
             const rel = path.relative(task.cwd, full).split(path.sep).join('/');
-            out.push({ path: full, rel, kind: kindOf(rel), size: st.size, mtimeMs: st.mtimeMs, newer: st.mtimeMs >= task.createdAt - 1000 });
+            out.push({ path: full, rel, kind: kindOf(rel), size: st.size, mtimeMs: st.mtimeMs, newer: st.mtimeMs >= fileCutoff(task) });
           } catch { /* vanished */ }
         }
         if (out.length > 500) return;

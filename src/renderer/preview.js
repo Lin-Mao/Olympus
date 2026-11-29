@@ -401,7 +401,8 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
     if (busy) filesTimer = setTimeout(() => { if (id === forId && st().tab === 'files') renderFiles(); }, 3000);
 
     // Leave the list alone when nothing changed, so it keeps its scroll, focus and filter.
-    const now = JSON.stringify([id, todo, files.map((f) => [f.rel, f.size, f.mtimeMs])]);
+    const canOpen = t && !t.worktree?.removed;
+    const now = JSON.stringify([id, canOpen, todo, files.map((f) => [f.rel, f.size, f.mtimeMs])]);
     if (now === filesShown && box.innerHTML) return;
     const typing = document.activeElement?.matches?.('.pv-filter input');
     const top = box.scrollTop;
@@ -412,12 +413,12 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
         <div class="pv-meter"><i style="width:${(done / todo.length) * 100}%"></i></div>
         <ul>${todo.map((i) => `<li class="${i.done ? 'done' : i.active ? 'active' : ''}"><span class="mark">${i.done ? uiIcon('check') : ''}</span>${esc(i.text)}</li>`).join('')}</ul></section>` : ''}
       ${files.length ? `<section>
-        <h3>Files <span>${files.length}</span>${t ? `<button class="pv-link" data-folder>Open folder</button>` : ''}</h3>
+        <h3>Files <span>${files.length}</span>${canOpen ? `<button class="pv-link" data-folder>Open folder</button>` : ''}</h3>
         ${files.length > 8 ? `<label class="pv-filter">${uiIcon('search')}<input type="search" placeholder="Filter files" aria-label="Filter files" value="${esc(s.filter)}"></label>` : ''}
         <div class="pv-list"></div></section>`
         : `<div class="pv-empty"><span class="pv-empty-ico">${uiIcon('markdown')}${uiIcon('image')}${uiIcon('html')}</span>
-          <b>Nothing here yet</b><p>Web pages, documents, diagrams and tables the agent makes will open here on their own.</p>
-          ${t ? '<button class="btn small" data-folder>Open folder</button>' : ''}</div>`}`;
+          ${t?.worktree?.removed ? '<b>Worktree removed</b>' : '<b>Nothing here yet</b><p>Web pages, documents, diagrams and tables the agent makes will open here on their own.</p>'}
+          ${canOpen ? '<button class="btn small" data-folder>Open folder</button>' : ''}</div>`}`;
     $$('[data-folder]').forEach((b) => { b.onclick = () => api.openPath(t.cwd); });
     const list = $('.pv-list');
     if (!list) return;

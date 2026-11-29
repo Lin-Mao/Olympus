@@ -70,6 +70,15 @@
 .branch { font: 11.5px var(--mono); color: var(--ok); }
 .modal { max-height: 92vh; overflow-y: auto; }
 .modal.project-editor { width: 550px; }
+.chat-facts button.branch:hover { text-decoration: underline; }
+.worktree-archived { text-align: center; padding: 12px; }
+.modal.worktree-review { width: 730px; display: flex; flex-direction: column; }
+.worktree-review .mbody { overflow: auto; overflow-wrap: anywhere; }
+.worktree-review h4 { margin: 16px 0 6px; font-size: 12px; }
+.worktree-review pre { margin: 0; padding: 12px; overflow-x: auto; background: var(--bg-code); border-radius: 6px; font: 12px/1.6 var(--mono); }
+.worktree-review .added { color: var(--ok); }
+.worktree-review .deleted { color: var(--err); }
+.worktree-review [data-discard] { margin-right: auto; }
 .project-editor div.field { color: var(--text-2); font-size: 12px; margin-bottom: 14px; }
 .project-editor div.field > label { display: block; margin-bottom: 5px; }
 .project-editor .hint { color: var(--text-2); }
