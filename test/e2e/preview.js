@@ -236,6 +236,43 @@ async function drive(win) {
   await waitFor(`document.querySelector('#composer .att-chip')`);
   r.pastedChip = await js(`document.querySelector('#composer .att-chip .nm').textContent`);
   await shot('9-paste');
+  await js(`document.querySelector('#composer .att-chip .x').click()`);
+
+  // A long text paste becomes an attachment too; a short one is left to the message box.
+  const pasteText = (text) => js(`(() => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', ${JSON.stringify(text)});
+    const e = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+    document.querySelector('#composer [data-input]').dispatchEvent(e);
+    return e.defaultPrevented;
+  })()`);
+  const chips = () => js(`[...document.querySelectorAll('#composer .att-chip')].map((c) => [c.querySelector('.nm').textContent, c.querySelector('.muted').textContent])`);
+  const box = () => js(`document.querySelector('#composer [data-input]').value`);
+  const log = Array.from({ length: 60 }, (_, i) => `第 ${i + 1} 行 <b>log</b>`).join('\n') + '\n';
+  r.shortPaste = await pasteText('x'.repeat(2000));
+  r.fortyLines = await pasteText(Array(40).fill('a').join('\n'));
+  r.noChips = await chips();
+  await js(`(() => { const t = document.querySelector('#composer [data-input]'); t.value = 'Look: '; t.dispatchEvent(new Event('input')); })()`);
+  r.longPaste = await pasteText(log);
+  await waitFor(`document.querySelectorAll('#composer .att-chip').length === 1`);
+  await pasteText('y'.repeat(2001));
+  await waitFor(`document.querySelectorAll('#composer .att-chip').length === 2`);
+  r.textChips = await chips();
+  r.boxKept = await box();
+  await shot('9b-paste-text');
+  await js(`document.querySelector('#composer .as-text').click()`);
+  r.textBack = (await box()) === 'Look: ' + log;
+  r.chipsAfter = await chips();
+  // Sent without a message, then opened from the conversation with its text intact.
+  await js(`(() => { const t = document.querySelector('#composer [data-input]'); t.value = ''; t.dispatchEvent(new Event('input')); })()`);
+  await pasteText(log);
+  await waitFor(`document.querySelectorAll('#composer .att-chip').length === 2`);
+  await js(`document.querySelector('#composer [data-send]').click()`);
+  await waitFor(`[...document.querySelectorAll('#chat-timeline .ev.user')].pop().querySelectorAll('.file-chip').length === 2`);
+  await idle();
+  r.sentFiles = await js(`[...[...document.querySelectorAll('#chat-timeline .ev.user')].pop().querySelectorAll('.file-chip')].map((c) => c.dataset.file)`);
+  const uploads = await js(`window.olympus.tasks.list().then((l) => l.find((t) => t.id === document.querySelector('.session-row.selected').dataset.session).uploadsDir)`);
+  r.savedText = fs.readFileSync(path.join(uploads, 'Pasted text (2).txt'), 'utf8') === log;
 
   // 9. Effort and context: the ring appears after a reply, opens a breakdown, effort changes apply.
   await waitFor(`!document.querySelector('#composer [data-context]').hidden`);
@@ -258,6 +295,12 @@ async function drive(win) {
   r.conversations = await js(`document.querySelectorAll('#session-list .session-row').length`);
   r.errors = errors;
   const assert = require('node:assert/strict');
+  assert.deepEqual([r.shortPaste, r.fortyLines, r.noChips], [false, false, []]);
+  assert.deepEqual(r.textChips, [['Pasted text', '60 lines'], ['Pasted text', '2,001 characters']]);
+  assert.deepEqual([r.longPaste, r.boxKept, r.textBack], [true, 'Look: ', true]);
+  assert.deepEqual(r.chipsAfter, [['Pasted text', '2,001 characters']]);
+  assert.deepEqual(r.sentFiles, ['__uploads/Pasted text.txt', '__uploads/Pasted text (2).txt']);
+  assert.equal(r.savedText, true);
   assert.equal(r.levelShown, true);
   assert.equal(r.conversations, 2);
   assert.equal(r.isolation, 'blocked, blocked, own 200');

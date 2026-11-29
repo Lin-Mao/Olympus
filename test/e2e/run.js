@@ -1,8 +1,8 @@
 // End-to-end test: launches the real app, drives the UI, and saves screenshots.
 // Claude conversations run on the real Agent SDK against a fake Messages API (fake-anthropic.js);
 // Codex conversations talk to a fake `codex app-server` (bin/codex).
-// Run with:  npx electron test/e2e/run.js --out=/tmp/olympus-e2e
-const { app, BrowserWindow } = require('electron');
+// Run with:  npx electron test/e2e/run.js --out=/tmp/olympus-e2e   (--dark for the dark theme)
+const { app, BrowserWindow, nativeTheme } = require('electron');
 const fs = require('fs');
 const assert = require('node:assert/strict');
 const os = require('os');
@@ -54,6 +54,7 @@ async function setup() {
 }
 
 app.on('browser-window-created', (_e, win) => {
+  if (process.argv.includes('--dark')) nativeTheme.themeSource = 'dark';
   win.webContents.on('console-message', (e) => {
     const level = e.level ?? e.params?.level;
     if (level === 'error' || level === 3) errors.push(e.message || e.params?.message);

@@ -732,7 +732,12 @@ function mountComposer(t) {
   fileInput.onchange = () => { addFiles(key, [...fileInput.files]); fileInput.value = ''; };
   input.onpaste = (e) => {
     const files = [...(e.clipboardData?.files || [])];
+    const text = files.length ? '' : e.clipboardData?.getData('text/plain') || '';
     if (files.length) { e.preventDefault(); addFiles(key, files); }
+    else if (text.length > PASTE_CHARS || lineCount(text) > PASTE_LINES) {
+      e.preventDefault();
+      addFiles(key, [new File([text], 'Pasted text.txt', { type: 'text/plain' })], text);
+    }
   };
 
   const sendBtn = $('[data-send]', root);
@@ -825,11 +830,17 @@ function refreshComposer(key) {
 
 // ---------- attachments ----------
 
-async function addFiles(key, files) {
+// A longer paste becomes an attachment, so it does not bury the message.
+const PASTE_CHARS = 2000;
+const PASTE_LINES = 40;
+const lineCount = (text) => text.trimEnd().split('\n').length;
+
+// pasted: the text of a long paste, kept so it can go back into the message.
+async function addFiles(key, files, pasted) {
   const list = state.attach.get(key) || [];
   for (const f of files) {
     const p = api.pathForFile(f);
-    const item = { name: f.name || `pasted-${Date.now()}.png`, size: f.size, type: f.type };
+    const item = { name: f.name || `pasted-${Date.now()}.png`, size: f.size, type: f.type, text: pasted };
     if (p) item.path = p;
     else {
       if (f.size > 25 * 1024 * 1024) { toast(`${item.name} is too large to paste. Drop it from Finder instead.`, true); continue; }
@@ -852,7 +863,13 @@ function renderAttachChips(key) {
   if (!box || composerKey() !== key) return;
   paintSteer(key);
   const list = state.attach.get(key) || [];
-  box.innerHTML = list.map((a, i) => `
+  const pastedSize = (text) => (lineCount(text) > 1 ? `${lineCount(text).toLocaleString()} lines` : `${text.length.toLocaleString()} characters`);
+  box.innerHTML = list.map((a, i) => a.text ? `
+    <span class="att-chip pasted" title="${esc(a.text.trim().split('\n').slice(0, 8).join('\n').slice(0, 500))}">
+      <span class="ficon">${kindIcon(kindOf(a.name))}</span><span class="nm">Pasted text</span><span class="muted">${pastedSize(a.text)}</span>
+      <button class="as-text" data-text="${i}" title="Put it in the message instead">Insert as text</button>
+      <button class="x" data-i="${i}" title="Remove">×</button>
+    </span>` : `
     <span class="att-chip" title="${esc(a.path || a.name)}">
       ${a.thumb ? `<img src="${a.thumb}" alt="">` : `<span class="ficon">${kindIcon(kindOf(a.name))}</span>`}
       <span class="nm">${esc(a.name)}</span><span class="muted">${bytes(a.size || 0)}</span>
@@ -863,6 +880,17 @@ function renderAttachChips(key) {
       const [gone] = list.splice(+b.dataset.i, 1);
       if (gone?.thumb) URL.revokeObjectURL(gone.thumb);
       renderAttachChips(key);
+    };
+  });
+  $$('.as-text', box).forEach((b) => {
+    b.onclick = () => {
+      if (sending.has(key)) return;
+      const input = $('#composer [data-input]');
+      const [item] = list.splice(+b.dataset.text, 1);
+      input.setRangeText(item.text, input.selectionEnd, input.selectionEnd, 'end');
+      input.dispatchEvent(new Event('input'));   // saves the draft and fits the height
+      renderAttachChips(key);
+      input.focus();
     };
   });
 }
