@@ -1,5 +1,24 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+if (process.argv.includes('--olympus-dev')) {
+  window.addEventListener('DOMContentLoaded', () => {
+    document.title = 'Olympus Dev';
+    const badge = document.createElement('span');
+    badge.className = 'badge codex';
+    badge.textContent = 'DEV';
+    document.querySelector('.app-title')?.append(badge);
+  });
+
+  // Keep the current view, inputs and scroll position while editing styles.
+  ipcRenderer.on('dev:styles', () => {
+    for (const link of document.querySelectorAll('link[rel="stylesheet"]')) {
+      const url = new URL(link.href);
+      url.searchParams.set('dev', Date.now());
+      link.href = url.href;
+    }
+  });
+}
+
 async function call(channel, ...args) {
   const r = await ipcRenderer.invoke(channel, ...args);
   if (!r.ok) throw new Error(r.error);

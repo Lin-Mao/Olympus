@@ -404,9 +404,10 @@ class TaskManager extends EventEmitter {
   }
 
   // Include additional writable folders and real paths (e.g. /tmp and /private/tmp).
+  // The session writing in one of this task's folders, if any.
   folderInUse(task) {
     const folders = new Set([task.cwd, ...task.addDirs].map(canonical));
-    return [...this.tasks.values()].some((other) => other.id !== task.id && other.autonomy !== 'read'
+    return [...this.tasks.values()].find((other) => other.id !== task.id && other.autonomy !== 'read'
       && ACTIVE.has(other.status) && [other.cwd, ...other.addDirs].some((dir) => folders.has(canonical(dir))));
   }
 
@@ -450,22 +451,33 @@ class TaskManager extends EventEmitter {
   kick(id) {
     const task = this.tasks.get(id);
     if (!task || !task.pending.length || (BUSY.has(task.status) && task.status !== 'queued')) return;
-    if (this.reserved([task.cwd, ...task.addDirs]) ||
-        (task.autonomy !== 'read' && (this.slotsUsed() >= this.settings.get().maxParallel || this.folderInUse(task)))) {
+    const wait = this.waitReason(task);
+    if (wait) {
       if (!this.queue.includes(id)) this.queue.push(id);
+      const changed = task.status !== 'queued' || JSON.stringify(task.queuedFor) !== JSON.stringify(wait);
+      const at = task.status === 'queued' ? task.updatedAt : Date.now();
       task.status = 'queued';
-      this.save(task);
+      task.queuedFor = wait;
+      if (changed) this.save(task, at);
       return;
     }
     this.queue = this.queue.filter((q) => q !== id);
+    delete task.queuedFor;
     this.runTurn(task).catch((err) => this.failTurn(task, err.message || String(err)));
   }
 
+  // Why a task can't start yet, for the person to see: { kind: 'folder', id }, 'worktree' or 'slots'.
+  waitReason(task) {
+    if (this.reserved([task.cwd, ...task.addDirs])) return { kind: 'worktree' };
+    if (task.autonomy === 'read') return null;
+    const other = this.folderInUse(task);
+    if (other) return { kind: 'folder', id: other.id };
+    return this.slotsUsed() >= this.settings.get().maxParallel ? { kind: 'slots' } : null;
+  }
+
+  // Visit every waiting task even when no slot is left, so each one's reason stays current.
   pumpQueue() {
-    for (const id of [...this.queue]) {
-      if (this.slotsUsed() >= this.settings.get().maxParallel) break;
-      this.kick(id);
-    }
+    for (const id of [...this.queue]) this.kick(id);
   }
 
   async runTurn(task) {

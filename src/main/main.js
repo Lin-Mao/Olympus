@@ -13,7 +13,12 @@ const { LiveMonitor } = require('./live');
 const { SessionCards } = require('./session-cards');
 const preview = require('./preview');
 
-app.setName('Olympus');
+const dev = !app.isPackaged && process.argv.includes('--olympus-dev') ? require('../../scripts/dev.cjs') : null;
+app.setName(dev ? 'Olympus Dev' : 'Olympus');
+if (dev && !dev.init(app)) {
+  app.quit();
+  return;
+}
 const appIcon = path.join(__dirname, '..', '..', 'assets', 'olympus.png');
 preview.registerScheme();
 
@@ -31,28 +36,33 @@ nativeTheme.on('updated', () => {
   if (win && !win.isDestroyed()) win.setBackgroundColor(windowBg());
 });
 
-// OLYMPUS_BACKGROUND=1 (the end-to-end tests): show the window without activating Olympus, so a test
-// run never takes the keyboard from whatever you are working in. No Dock icon either.
+// Runs from source open behind the other windows without activating, so starting or restarting a
+// development copy never takes the keyboard from whatever you are working in. Click its Dock icon to
+// see it. OLYMPUS_BACKGROUND=1 (the end-to-end tests) also hides the Dock icon.
 const background = process.env.OLYMPUS_BACKGROUND === '1';
 if (background && process.platform === 'darwin' && app.dock) app.dock.hide();
 
-function createWindow() {
+function createWindow({ front = app.isPackaged && !background } = {}) {
   win = new BrowserWindow({
-    show: !background,
+    show: front,
     width: 1400, height: 900, minWidth: 900, minHeight: 560,
-    title: 'Olympus',
+    title: app.getName(),
     icon: appIcon,
     backgroundColor: windowBg(),
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),
+      additionalArguments: dev ? ['--olympus-dev'] : [],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
       plugins: true, // Chromium's PDF viewer, for PDF previews
     },
   });
-  if (background) win.once('ready-to-show', () => win.showInactive());
+  if (!front) win.once('ready-to-show', () => {
+    win.showInactive();
+    if (process.platform === 'darwin') win.blur(); // sends it to the back; ignored while hidden
+  });
   preview.guardFrames(win.webContents, (url) => shell.openExternal(url));
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   // Links in agent output open in the default browser, never inside the app.
@@ -73,7 +83,7 @@ function handle(channel, fn) {
 app.whenReady().then(async () => {
   if (!app.isPackaged && !background) app.dock?.setIcon(appIcon);
   const dataDir = app.getPath('userData');
-  settings = new Settings(dataDir);
+  settings = new Settings(dataDir, dev?.defaults);
   tasks = new TaskManager(dataDir, settings, { trashItem: (p) => shell.trashItem(p) });
   preview.register({ tasks, artifacts: tasks.artifacts });
   terms = new TerminalManager(settings);
@@ -193,17 +203,28 @@ app.whenReady().then(async () => {
   fs.mkdirSync(settings.get().taskRoot, { recursive: true });
 
   createWindow();
+  if (dev) {
+    updateBadge();
+    dev.watch(app, () => win);
+    app.on('second-instance', () => {
+      if (win.isDestroyed()) createWindow();
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    });
+  }
   usage.start();
   live.start();
   win.on('focus', () => usage.autoRefresh());   // still limited to one check per interval
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow({ front: true }); });
 });
 
 function updateBadge() {
   if (!tasks) return;
   const n = tasks.waitingCount();
-  if (process.platform === 'darwin' && app.dock) app.dock.setBadge(n ? String(n) : '');
-  else app.setBadgeCount?.(n);
+  if (process.platform === 'darwin' && app.dock) {
+    app.dock.setBadge([dev && 'Dev', n].filter(Boolean).join(' · '));
+  } else app.setBadgeCount?.(n);
 }
 
 // Tell the person when a conversation needs them or finishes, unless they are looking at Olympus.

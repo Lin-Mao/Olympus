@@ -56,7 +56,7 @@
 .card-refresh:hover:not(:disabled) { color: var(--text); text-decoration: underline; }
 .card-refresh:disabled { cursor: default; color: var(--text-3); }
 .state-waiting { color: var(--live-needs); }
-.state-queued { color: var(--warn); }
+.state-queued { color: var(--text-3); }
 .state-running { color: var(--ok); }
 .state-failed { color: var(--err); }
 .session-row:not(:hover, :has(:focus-visible)) .library-action { opacity: 0; }

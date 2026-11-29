@@ -151,8 +151,30 @@ test('agents in the same folder queue across projects, including symlink aliases
   const third = tm.create({ prompt: 'three' });
   assert.equal(first.status, 'running');
   assert.equal(second.status, 'queued');
+  assert.deepEqual(second.queuedFor, { kind: 'folder', id: first.id });
   assert.equal(third.status, 'running');
   await Promise.all([done(first), done(second), done(third)]);
+  assert.equal(second.queuedFor, undefined);
+});
+
+test('a queued session says what it waits for, and the reason follows the sessions ahead of it', async (t) => {
+  const { tm, dir, cwd } = setup(t);
+  const base = tm.settings.get();
+  tm.settings = { get: () => ({ ...base, maxParallel: 1 }) };
+  const other = path.join(dir, 'other');
+  fs.mkdirSync(other);
+  const first = tm.create({ prompt: 'slow one', cwd });
+  const second = tm.create({ prompt: 'slow two', cwd: other });
+  const third = tm.create({ prompt: 'three', cwd });
+  const fourth = tm.create({ prompt: 'four', cwd: other });
+  assert.deepEqual([second, third, fourth].map((x) => x.queuedFor), [{ kind: 'slots' }, { kind: 'folder', id: first.id }, { kind: 'slots' }]);
+  const queuedAt = third.updatedAt;
+  await done(first);
+  assert.equal(second.status, 'running');
+  assert.deepEqual(third.queuedFor, { kind: 'slots' });
+  assert.deepEqual(fourth.queuedFor, { kind: 'folder', id: second.id });
+  assert.equal(third.updatedAt, queuedAt, 'a new reason does not reorder the session list');
+  await Promise.all([done(second), done(third), done(fourth)]);
 });
 
 test('optional worktree starts on a new branch at HEAD and keeps uncommitted work isolated', async (t) => {

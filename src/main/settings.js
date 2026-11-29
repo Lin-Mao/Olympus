@@ -24,9 +24,9 @@ const DEFAULTS = {
 };
 
 class Settings {
-  constructor(dir) {
+  constructor(dir, defaults = {}) {
     this.file = path.join(dir, 'settings.json');
-    this.data = { ...DEFAULTS };
+    this.data = { ...DEFAULTS, ...defaults };
     try {
       Object.assign(this.data, JSON.parse(fs.readFileSync(this.file, 'utf8')));
     } catch { /* first run */ }

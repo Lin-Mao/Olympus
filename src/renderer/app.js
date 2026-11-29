@@ -799,6 +799,7 @@ function refreshComposer(key) {
   const who = agentLabel(t ? t.agent : state.newConv.agent);
   const busy = isBusy(t);
   input.placeholder = t?.status === 'waiting' ? `${who} is waiting for your answer above. Messages you send now are queued.`
+    : t?.status === 'queued' ? 'This session is queued. Messages you send now go out in order.'
     : busy ? `${who} is working. Your message goes out when this turn ends.`
     : `Message ${who}…`;
   $('[data-send]', root).textContent = busy ? 'Queue' : 'Send';
@@ -1119,9 +1120,19 @@ function updateWorking(th) {
   let w = $('.working', el);
   if (running && !w) { w = div('working', ''); el.appendChild(w); }
   if (!running && w) w.remove();
-  if (w) w.innerHTML = t.status === 'waiting'
-    ? '<span class="dot waiting"></span>Waiting for you'
-    : `<span class="dot running"></span>${t.status === 'queued' ? 'Waiting for the folder or a free slot…' : t.status === 'stopping' ? 'Stopping…' : `${agentLabel(t.agent)} is working…`}`;
+  if (w) w.innerHTML = t.status === 'waiting' ? '<span class="dot waiting"></span>Waiting for you'
+    : t.status === 'queued' ? `<span class="dot queued"></span>${esc(queuedText(t))}`
+    : `<span class="dot running"></span>${t.status === 'stopping' ? 'Stopping…' : `${agentLabel(t.agent)} is working…`}`;
+}
+
+// What a queued session is waiting for.
+function queuedText(t) {
+  const { kind, id } = t.queuedFor || {};
+  const other = kind === 'folder' && state.tasks.get(id);
+  if (other) return `Queued · starts when “${other.title}” finishes in this folder`;
+  if (kind === 'slots') return 'Queued · starts when another session finishes (limit in Settings)';
+  if (kind === 'worktree') return 'Queued · starts when the worktree operation finishes';
+  return 'Queued';
 }
 
 api.tasks.onUpdate((t) => {
