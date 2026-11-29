@@ -101,7 +101,6 @@ app.whenReady().then(async () => {
   models = new ModelCatalog({ dataDir, getEnv, resolveAgents, settings });
   cards = new SessionCards({ tasks, settings, getEnv, resolveAgents, models });
   usage = new UsageService({ settings, tasks, getEnv, resolveAgents, fetchImpl: (url, opts) => net.fetch(url, opts), stateFile: path.join(dataDir, 'usage-checks.json') });
-  usage.isPaused = () => !win || win.isDestroyed() || !win.isVisible();
 
   tasks.on('task', (t) => { send('task:update', t); updateBadge(); });
   tasks.on('event', (id, ev) => send('task:event', id, ev));
@@ -113,7 +112,7 @@ app.whenReady().then(async () => {
 
   live = new LiveMonitor({ tasks, terms, getEnv });
   live.isPaused = () => !win || win.isDestroyed() || !win.isVisible();
-  live.on('update', (rows) => send('live:update', rows));
+  live.on('update', (rows) => { send('live:update', rows); usage.follow(rows); });
   handle('live:watch', (on) => live.watch(on));
 
   // App
@@ -190,6 +189,7 @@ app.whenReady().then(async () => {
   // Usage
   handle('usage:get', () => usage.get());
   handle('usage:refresh', () => usage.refresh());
+  handle('usage:opened', () => usage.opened());
   handle('tasks:stop', (id) => tasks.stop(id));
   handle('tasks:remove', (id, keep = []) => {
     retainTabs(tasks, id, keep);
@@ -237,9 +237,7 @@ app.whenReady().then(async () => {
       win.focus();
     });
   }
-  usage.start();
   live.start();
-  win.on('focus', () => usage.autoRefresh());   // still limited to one check per interval
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow({ front: true }); });
 });
 

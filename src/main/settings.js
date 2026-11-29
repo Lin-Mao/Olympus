@@ -18,7 +18,7 @@ const DEFAULTS = {
   documentPreview: 'beside', // beside | tab | off
   sessionCards: true,        // a small model sums up the last request and reply when a turn ends
   claudeUsagePolling: true,  // read Claude plan usage with Claude Code's sign-in
-  usageCheckMinutes: 60,     // ask the accounts for usage at most this often (0 = only on Refresh)
+  usageCheckMinutes: 10,     // while sessions work, ask the accounts for usage at most this often (0 = only on Refresh)
   claudeUseInstalled: false, // run chats on your installed `claude` instead of the SDK's bundled runtime
   claudeModel: '',
   codexModel: '',
@@ -42,7 +42,7 @@ class Settings {
     this.data.maxParallel = Math.max(1, Math.min(16, parseInt(this.data.maxParallel, 10) || 3));
     this.data.idleMinutes = Math.max(1, Math.min(1440, parseInt(this.data.idleMinutes, 10) || 60));
     const um = parseInt(this.data.usageCheckMinutes, 10);
-    this.data.usageCheckMinutes = um === 0 ? 0 : Math.max(30, Math.min(1440, um || 60));
+    this.data.usageCheckMinutes = um === 0 ? 0 : Math.max(5, Math.min(1440, um || 10));
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     fs.writeFileSync(this.file, JSON.stringify(this.data, null, 2));
     return this.get();

@@ -7,11 +7,12 @@
 // Codex:  `account/rateLimits/read` and `account/rateLimits/updated` from `codex app-server`
 //         (a live chat's server, or a short-lived one), using Codex's own sign-in.
 //
-// Readings from live conversations cost nothing and are always used. Asking the accounts directly
-// is kept rare so the services do not see Olympus as a scraper: automatic checks happen at most once
-// per `usageCheckMinutes` (default 60, persisted across restarts) and only when no fresher reading
-// exists; a manual Refresh is allowed once a minute; failures back off exponentially up to 6 hours,
-// honouring Retry-After.
+// Readings from live conversations cost nothing and are always used. They can leave windows out, so
+// Olympus also asks the accounts, but only while someone is using them: at most once per
+// `usageCheckMinutes` (default 10) while a session of that provider is working, every 5 minutes when
+// a limit is nearly used up, and when the usage panel opens on a reading older than 5 minutes.
+// Nothing is asked while every session is idle. Refresh is allowed once a minute. After "too many
+// requests" Olympus waits as told, and checks at most once an hour for the next day.
 const { EventEmitter } = require('events');
 const { execFile } = require('child_process');
 const fs = require('fs');
@@ -20,11 +21,16 @@ const { claudeHome } = require('./env');
 const { CodexRpc } = require('./sessions/codex-rpc');
 
 const OAUTH_USAGE_URL = process.env.OLYMPUS_CLAUDE_USAGE_URL || 'https://api.anthropic.com/api/oauth/usage'; // override for tests
-const TICK_MS = 5 * 60 * 1000;          // how often to consider an automatic check (cheap, no request)
-const MANUAL_GAP_MS = 60 * 1000;        // Refresh button: at most once a minute per provider
-const MIN_BACKOFF_MS = 15 * 60 * 1000;
-const RATE_LIMIT_BACKOFF_MS = 30 * 60 * 1000;
-const MAX_BACKOFF_MS = 6 * 60 * 60 * 1000;
+const MIN = 60 * 1000;
+const MANUAL_GAP_MS = MIN;              // Refresh button: at most once a minute per provider
+const PANEL_GAP_MS = 5 * MIN;           // opening the usage panel
+const NEAR_LIMIT = 80;                  // percent used from which checks come closer together
+const NEAR_GAP_MS = 5 * MIN;
+const FAILED = { first: 5 * MIN, max: 60 * MIN };          // offline, timeouts, server errors
+const LIMITED = { first: 15 * MIN, max: 120 * MIN };       // "too many requests" without a Retry-After
+const MIN_RETRY_AFTER_MS = 5 * MIN;
+const SLOW_FOR_MS = 24 * 60 * MIN;      // after "too many requests", automatic checks slow down
+const SLOW_GAP_MS = 60 * MIN;
 
 function toMs(v) {
   if (v == null || v === '') return null;
@@ -41,8 +47,11 @@ function mapClaudeOAuth(data) {
   const windows = [];
   for (const key of ['five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet']) {
     const w = data && data[key];
-    const used = pct(w && (typeof w.utilization === 'number' ? w.utilization : w.used_percentage));
-    if (used != null) windows.push({ id: key, label: CLAUDE_LABELS[key], usedPercent: used, resetsAt: toMs(w.resets_at) });
+    const whole = pct(w && (typeof w.utilization === 'number' ? w.utilization : w.used_percentage));
+    if (whole == null) continue;
+    // The precise figure has one decimal, but can read just under 100 when the limit is reached.
+    const used = whole >= 100 ? whole : pct(w.utilization_precise) ?? whole;
+    windows.push({ id: key, label: CLAUDE_LABELS[key], usedPercent: used, resetsAt: toMs(w.resets_at) });
   }
   for (const l of (data && Array.isArray(data.limits) ? data.limits : [])) {
     const name = l?.scope?.model?.display_name;
@@ -121,18 +130,26 @@ class UsageService extends EventEmitter {
       claude: { windows: [], updatedAt: null, source: null, error: null, blocked: false, credits: null, plan: null },
       codex: { windows: [], updatedAt: null, source: null, error: null, blocked: false, credits: null, plan: null },
     };
-    this.timer = null;
     this.inflight = {};
-    // When each account was last asked, and when it may be asked again after a failure.
+    this.working = new Set();   // providers with a session at work
+    // When each account was last asked, when it may be asked again after a failure, and when it
+    // last answered "too many requests". Kept on disk with the latest readings.
     this.stateFile = stateFile || null;
     this.checks = { claude: { lastAt: 0, retryAt: 0, backoff: 0 }, codex: { lastAt: 0, retryAt: 0, backoff: 0 } };
-    try { if (stateFile) Object.assign(this.checks, JSON.parse(fs.readFileSync(stateFile, 'utf8'))); } catch { /* first run */ }
+    try {
+      const saved = stateFile ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : {};
+      for (const p of Object.keys(this.checks)) {
+        Object.assign(this.checks[p], saved[p]);
+        Object.assign(this.state[p], saved.readings?.[p]);
+      }
+    } catch { /* first run */ }
     if (tasks) tasks.on('rateLimit', (provider, data) => this.fromSession(provider, data));
   }
 
   nextRefreshAt(provider) {
     const c = this.checks[provider];
-    return Math.max(c.lastAt ? c.lastAt + MANUAL_GAP_MS : 0, c.retryAt || 0);
+    // After an ordinary failure you can try again; "too many requests" has to be waited out.
+    return Math.max(c.lastAt ? c.lastAt + MANUAL_GAP_MS : 0, c.limited ? c.retryAt : 0);
   }
 
   get() {
@@ -151,10 +168,12 @@ class UsageService extends EventEmitter {
     this.emit('update', this.get());
   }
 
-  // Merge windows by id so a partial reading (one window) does not drop the others.
+  // Merge windows by id so a partial reading (one window) does not drop the others. Each window
+  // keeps the time it was read (`at`).
   merge(provider, windows) {
-    const byId = new Map(this.state[provider].windows.map((w) => [w.id, { ...w, earlier: true }]));
-    for (const w of windows) byId.set(w.id, w);
+    const at = Date.now();
+    const byId = new Map(this.state[provider].windows.map((w) => [w.id, w]));
+    for (const w of windows) byId.set(w.id, { ...w, at });
     const order = ['five_hour', 'primary', 'seven_day', 'secondary'];
     return [...byId.values()].sort((a, b) => {
       const ia = order.indexOf(a.id); const ib = order.indexOf(b.id);
@@ -179,12 +198,14 @@ class UsageService extends EventEmitter {
 
   saveChecks() {
     if (!this.stateFile) return;
-    try { fs.writeFileSync(this.stateFile, JSON.stringify(this.checks)); } catch { /* not fatal */ }
+    const readings = {};
+    for (const [p, { windows, updatedAt, source, credits, plan }] of Object.entries(this.state)) readings[p] = { windows, updatedAt, source, credits, plan };
+    try { fs.writeFileSync(this.stateFile, JSON.stringify({ ...this.checks, readings })); } catch { /* not fatal */ }
   }
 
   autoMinutes() {
-    const m = Number(this.settings?.get().usageCheckMinutes ?? 60);
-    return m <= 0 ? 0 : Math.max(30, m || 60);
+    const m = Number(this.settings?.get().usageCheckMinutes ?? 10);
+    return m <= 0 ? 0 : Math.max(5, m || 10);
   }
 
   // Refresh button: asks the accounts, but not more than once a minute and not during a back-off.
@@ -196,17 +217,30 @@ class UsageService extends EventEmitter {
     return this.get();
   }
 
-  // Automatic check: only when the reading is old, the last request was long ago, and Olympus is visible.
-  autoRefresh() {
-    const mins = this.autoMinutes();
-    if (!mins || (this.isPaused && this.isPaused())) return;
-    const gap = mins * 60000;
+  // Time between automatic checks while a session is working.
+  gap(provider, now = Date.now()) {
+    const gap = this.autoMinutes() * MIN;
+    const c = this.checks[provider];
+    if (c.limitedAt && now - c.limitedAt < SLOW_FOR_MS) return Math.max(gap, SLOW_GAP_MS);
+    const near = this.state[provider].windows.some((w) => w.usedPercent >= NEAR_LIMIT && !(w.resetsAt <= now && w.resetsAt));
+    return near ? Math.min(gap, NEAR_GAP_MS) : gap;
+  }
+
+  // Called with every Live update (rows of { agent, state }), so sessions in other terminals count
+  // too. Checks the accounts in use, and once more as their last session stops if it is due.
+  follow(rows) {
+    const working = new Set(rows.filter((r) => r.state === 'tool' || r.state === 'model').map((r) => r.agent));
+    for (const p of new Set([...working, ...this.working])) if (this.checks[p]) this.autoCheck(p, this.gap(p));
+    this.working = working;
+  }
+
+  // The usage panel was opened.
+  opened() { for (const p of Object.keys(this.checks)) this.autoCheck(p, PANEL_GAP_MS); }
+
+  autoCheck(provider, gap) {
+    const c = this.checks[provider];
     const now = Date.now();
-    for (const p of ['claude', 'codex']) {
-      const c = this.checks[p];
-      if (now - (this.state[p].updatedAt || 0) < gap || now - c.lastAt < gap || now < c.retryAt) continue;
-      this.refreshOne(p).catch(() => {});
-    }
+    if (this.autoMinutes() && now - c.lastAt >= gap && now >= c.retryAt) this.refreshOne(provider);
   }
 
   refreshOne(provider) {
@@ -217,11 +251,15 @@ class UsageService extends EventEmitter {
       this.saveChecks();
       const run = provider === 'claude' ? this.refreshClaude() : this.refreshCodex();
       this.inflight[provider] = run
-        .then(() => { c.backoff = 0; c.retryAt = 0; })
+        .then(() => { c.backoff = 0; c.retryAt = 0; c.limited = false; })
         .catch((err) => {
-          // Back off: double each time, longer when the server said "too many requests".
-          const floor = err.status === 429 ? RATE_LIMIT_BACKOFF_MS : MIN_BACKOFF_MS;
-          c.backoff = Math.min(MAX_BACKOFF_MS, Math.max(floor, (c.backoff || 0) * 2, (err.retryAfter || 0) * 1000));
+          // Wait as long as the server asked; otherwise longer after each failure in a row.
+          const limited = err.status === 429;
+          const { first, max } = limited ? LIMITED : FAILED;
+          const doubled = limited === !!c.limited ? c.backoff * 2 : 0;
+          c.backoff = limited && err.retryAfter ? Math.max(MIN_RETRY_AFTER_MS, err.retryAfter) : Math.min(max, Math.max(first, doubled));
+          c.limited = limited;
+          if (limited) c.limitedAt = Date.now();
           c.retryAt = Date.now() + c.backoff;
           const when = new Date(c.retryAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
           this.update(provider, { error: `${err.message || String(err)} Next check after ${when}.` });
@@ -250,7 +288,8 @@ class UsageService extends EventEmitter {
       const err = new Error(res.status === 401 ? 'Claude Code sign-in expired. Run claude once to refresh it.'
         : res.status === 429 ? 'Anthropic asked Olympus to check less often.' : `Claude usage request failed (${res.status}).`);
       err.status = res.status;
-      err.retryAfter = Number(res.headers?.get?.('retry-after')) || 0;
+      const after = res.headers?.get?.('retry-after');   // seconds or a date
+      err.retryAfter = Math.max(0, Number(after) * 1000 || Date.parse(after) - Date.now() || 0);
       throw err;
     }
     const m = mapClaudeOAuth(await res.json());
@@ -283,13 +322,7 @@ class UsageService extends EventEmitter {
     this.update('codex', { windows: this.merge('codex', m.windows), credits: m.credits, plan: m.plan, blocked: m.blocked, source: 'account', error: null });
   }
 
-  start() {
-    setTimeout(() => this.autoRefresh(), 5000);
-    this.timer = setInterval(() => this.autoRefresh(), TICK_MS);
-    if (this.timer.unref) this.timer.unref();
-  }
-
-  stop() { clearInterval(this.timer); }
+  stop() { this.saveChecks(); }
 }
 
 module.exports = { UsageService, mapClaudeOAuth, mapClaudeEvent, mapCodex };

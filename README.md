@@ -110,9 +110,11 @@ When a turn ends, the same small model rewrites the session's card: Haiku for Cl
 
 ## Usage readings
 
-Open the usage bar and click **Refresh** to check both accounts before sending a message. Each provider allows one manual check per minute in Olympus. The button shows a countdown when neither can refresh, or names the available provider when only one can. Errors and empty replies leave the last reading and its timestamp intact. **Earlier reading** marks a window omitted from the latest update.
+Open the usage bar and click **Refresh** to check both accounts before sending a message. Each provider allows one manual check per minute in Olympus. The button shows a countdown when neither can refresh, or names the available provider when only one can. Errors and empty replies leave the last reading and its timestamp intact. A limit missing from the latest update shows when it was last read.
 
-By default, Olympus automatically checks each account at most once an hour when conversation readings are stale. Set the interval to 0 for manual checks only. Failed requests can delay the next check.
+Conversations report usage as they go, though not always every limit, so Olympus also checks the accounts that are in use: at most every 10 minutes while a session works (in Olympus or any terminal Live can see), every 5 minutes once a limit is 80% used, and when you open the usage panel and the last check is over 5 minutes old. Nothing is checked while all sessions are idle or the window is closed. Change the interval in Settings, or set it to 0 for manual checks only.
+
+After "too many requests" Olympus waits as long as the service asks (5 minutes at the least), or 15 minutes doubling up to 2 hours, then checks at most once an hour for a day. Other failures wait 5 minutes, doubling up to an hour, and **Refresh** can retry sooner.
 
 - Claude reports limits during conversations. Direct checks use `GET api.anthropic.com/api/oauth/usage` with Claude Code's saved sign-in (macOS Keychain item `Claude Code-credentials`, else `~/.claude/.credentials.json`). This endpoint is undocumented and may change. Disabling Claude account checks in Settings also disables manual checks for Claude.
 - Codex supplies `account/rateLimits/read` and `account/rateLimits/updated` through `codex app-server`.

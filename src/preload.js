@@ -89,6 +89,7 @@ contextBridge.exposeInMainWorld('olympus', {
   usage: {
     get: () => call('usage:get'),
     refresh: () => call('usage:refresh'),
+    opened: () => call('usage:opened'),
     onUpdate: (fn) => on('usage:update', fn),
   },
   live: {

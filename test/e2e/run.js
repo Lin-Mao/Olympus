@@ -283,6 +283,21 @@ async function drive(win) {
   await sleep(300);
   await shot('i-usage');
   report.usagePopover = await js(`document.querySelector('#usage-pop')?.textContent.replace(/\\s+/g, ' ').trim().slice(0, 400)`);
+  // A limit the latest reading left out says when it was read; one that has started over shows no percentage.
+  const now = Date.now();
+  const usageNow = await js(`window.olympus.usage.get()`);
+  win.webContents.send('usage:update', { ...usageNow, claude: { ...usageNow.claude, blocked: true, updatedAt: now, windows: [
+    { id: 'five_hour', label: '5h', usedPercent: 100, resetsAt: now - 1000, at: now - 3600e3 },
+    { id: 'seven_day', label: 'Week', usedPercent: 13.4, resetsAt: now + 4e8, at: now },
+    { id: 'weekly_fable', label: 'Week · Fable', usedPercent: 7, resetsAt: now + 4e8, at: now - 42 * 60000 },
+  ] } });
+  await waitFor(`document.querySelectorAll('#usage-pop .u-sec:first-child .u-row').length === 3`);
+  const rows = await js(`[...document.querySelectorAll('#usage-pop .u-sec:first-child .u-row')].map((r) => r.textContent.replace(/\\s+/g, ' ').trim())`);
+  assert.match(rows[0], /^5h *– *Reset since the last reading$/);
+  assert.match(rows[1], /13\.4% used · 86\.6% left *resets in/);
+  assert.match(rows[2], /7% used · 93% left *Read 42m ago · resets in/);
+  assert.ok(!await js(`document.querySelector('#usage-pop').textContent.includes('limit reached')`));
+  await shot('i2-usage-ages');
   await js(`document.body.click()`);
 
   // --- History: continue a Codex CLI session as a task, with its transcript shown first.

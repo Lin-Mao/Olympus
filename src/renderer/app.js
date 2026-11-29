@@ -1554,7 +1554,7 @@ async function renderSettings() {
       <select class="input" data-k="documentPreview">${[['beside', 'Beside chat'], ['tab', 'In a new tab'], ['off', 'Never']].map(([v,label]) => `<option value="${v}" ${s.documentPreview === v ? 'selected' : ''}>${label}</option>`).join('')}</select>
       <span class="hint">Background sessions never switch your tabs.</span></label>
     <h2>Usage</h2>
-    <label class="field"><span>Ask the accounts for usage at most every (minutes)</span><input class="input" type="number" min="0" max="1440" data-k="usageCheckMinutes" value="${s.usageCheckMinutes ?? 60}" style="width:100px"><div class="hint">Readings that arrive during your conversations are free and always shown. Asking the accounts directly is kept rare (30 minutes at the least) so it does not look like scraping; 0 means only when you press Refresh. After an error or a "too many requests" answer Olympus waits longer each time, up to 6 hours.</div></label>
+    <label class="field"><span>While sessions work, ask the accounts for usage at most every (minutes)</span><input class="input" type="number" min="0" max="1440" data-k="usageCheckMinutes" value="${s.usageCheckMinutes ?? 10}" style="width:100px"><div class="hint">Readings that arrive during your conversations are free and always shown. Olympus also asks when you open the usage panel and the last check is over 5 minutes old, and every 5 minutes once a limit is 80% used. It never asks while all sessions are idle. 0 means only when you press Refresh; 5 is the shortest. After a "too many requests" answer it waits, then checks at most once an hour for a day.</div></label>
     <label class="field check"><input type="checkbox" data-k="claudeUsagePolling" ${s.claudeUsagePolling ? 'checked' : ''}> <span>Ask Anthropic for Claude plan usage with Claude Code's sign-in</span></label>
     <p class="hint">Reads the sign-in Claude Code saved (macOS may ask once to allow access to the Keychain item "Claude Code-credentials") and asks Anthropic's usage endpoint, the same one Claude Code and Orca use. It is not a documented API and may change. When off, Olympus still shows the limits Claude reports during your conversations. Codex usage comes from <code>codex app-server</code> with Codex's own sign-in.</p>
     <h2>Session history sources</h2>
@@ -1595,6 +1595,11 @@ function untilText(ms) {
   if (h < 48) return `${h}h ${m % 60}m`;
   return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
+// "57" or "57.3", as precise as the reading.
+const percentText = (n) => String(Math.round(n * 10) / 10);
+// The limit started over after this reading, so its percentage no longer holds.
+const wasReset = (w) => !!w.resetsAt && w.resetsAt <= Date.now();
+const limitReached = (p) => p.blocked && !p.windows.some((w) => w.usedPercent >= 100 && wasReset(w));
 function level(p) { return p >= 100 ? 'full' : p >= 80 ? 'high' : ''; }
 
 function renderUsage() {
@@ -1606,8 +1611,8 @@ function renderUsage() {
     const label = `${agentIcon(key)}<b>${name}</b>`;
     if (!p || (!p.windows.length && !p.error)) return `<button class="u-chip" data-p="${key}">${label} <span class="muted">…</span></button>`;
     if (!p.windows.length) return `<button class="u-chip" data-p="${key}" title="${esc(p.error)}">${label} <span class="muted">unavailable</span></button>`;
-    const ws = p.windows.slice(0, 2).map((w) => `<span class="u-win ${level(w.usedPercent)}" title="${esc(w.label)}: ${Math.round(w.usedPercent)}% used${w.resetsAt ? ', resets in ' + untilText(w.resetsAt) : ''}">${esc(w.label)} <i class="u-bar"><i style="width:${Math.min(100, w.usedPercent)}%"></i></i> ${Math.round(w.usedPercent)}%</span>`).join('');
-    return `<button class="u-chip ${p.blocked ? 'blocked' : ''}" data-p="${key}">${label}${ws}</button>`;
+    const ws = p.windows.slice(0, 2).map((w) => wasReset(w) ? `<span class="u-win" title="${esc(w.label)}: reset since the last reading">${esc(w.label)} <i class="u-bar"></i> –</span>` : `<span class="u-win ${level(w.usedPercent)}" title="${esc(w.label)}: ${Math.round(w.usedPercent)}% used${w.resetsAt ? ', resets in ' + untilText(w.resetsAt) : ''}">${esc(w.label)} <i class="u-bar"><i style="width:${Math.min(100, w.usedPercent)}%"></i></i> ${Math.round(w.usedPercent)}%</span>`).join('');
+    return `<button class="u-chip ${limitReached(p) ? 'blocked' : ''}" data-p="${key}">${label}${ws}</button>`;
   };
   bar.innerHTML = chip('claude', 'Claude') + chip('codex', 'Codex');
   $$('.u-chip', bar).forEach((b) => { b.onclick = (e) => { e.stopPropagation(); toggleUsagePopover(); }; });
@@ -1622,8 +1627,11 @@ function toggleUsagePopover() {
   document.body.appendChild(pop);
   pop.onclick = (e) => e.stopPropagation();
   fillUsagePopover();
+  attempt(() => api.usage.opened());   // checks the accounts if the last check is old
   setTimeout(() => document.addEventListener('click', () => pop.remove(), { once: true }), 0);
 }
+// Reset times pass while nothing is being read. An open panel keeps its own time.
+setInterval(() => { if (!$('#usage-pop')) renderUsage(); }, 60000);
 
 // Keep the countdown local. Replacing the button on each tick would lose clicks and focus.
 let usageTimer;
@@ -1654,18 +1662,24 @@ function fillUsagePopover() {
   const u = state.usage || {};
   const section = (key, name) => {
     const p = u[key] || { windows: [] };
-    const rows = p.windows.map((w) => `
+    // A window the latest reading left out says how old it is.
+    const age = (w) => (p.updatedAt - w.at >= 60000 ? `Read <span data-usage-time="${w.at}"></span> · ` : '');
+    const rows = p.windows.map((w) => wasReset(w) ? `
+      <div class="u-row">
+        <span class="u-label">${esc(w.label)}</span><i class="u-bar wide"></i><span class="u-pct">–</span>
+        <span class="u-reset">Reset since the last reading</span>
+      </div>` : `
       <div class="u-row">
         <span class="u-label">${esc(w.label)}</span>
         <i class="u-bar wide ${level(w.usedPercent)}"><i style="width:${Math.min(100, w.usedPercent)}%"></i></i>
-        <span class="u-pct">${Math.round(w.usedPercent)}% used · ${Math.max(0, 100 - Math.round(w.usedPercent))}% left</span>
-        <span class="u-reset">${w.earlier ? 'Earlier reading' : ''}${w.earlier && w.resetsAt ? ' · ' : ''}${w.resetsAt ? `resets in ${untilText(w.resetsAt)} <span class="muted">(${new Date(w.resetsAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })})</span>` : ''}</span>
+        <span class="u-pct">${percentText(w.usedPercent)}% used · ${percentText(100 - w.usedPercent)}% left</span>
+        <span class="u-reset">${age(w)}${w.resetsAt ? `resets in ${untilText(w.resetsAt)} <span class="muted">(${new Date(w.resetsAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })})</span>` : ''}</span>
       </div>`).join('');
     const credits = p.credits ? `<div class="u-note">${p.credits.balance != null ? `Credits: ${esc(String(p.credits.balance))}` : `Extra usage: ${esc(String(p.credits.used ?? '?'))} of ${esc(String(p.credits.limit ?? '?'))}`}</div>` : '';
     const disabled = key === 'claude' && state.settings?.claudeUsagePolling === false;
     const last = p.updatedAt ? `Updated <span data-usage-time="${p.updatedAt}"></span> · from ${p.source === 'chat' ? 'a live conversation' : 'your account'}` : 'No reading yet';
     return `<div class="u-sec">
-      <div class="u-title"><b>${name}</b>${p.plan ? ` <span class="badge">${esc(p.plan)}</span>` : ''}${p.blocked ? ' <span class="badge err">limit reached</span>' : ''}</div>
+      <div class="u-title"><b>${name}</b>${p.plan ? ` <span class="badge">${esc(p.plan)}</span>` : ''}${limitReached(p) ? ' <span class="badge err">limit reached</span>' : ''}</div>
       ${rows}
       ${disabled ? '<div class="u-note">Claude account checks are off in Settings. Only conversations update this reading.</div>'
         : p.error && !p.refreshing ? `<div class="u-note">${esc(p.error)}</div>` : ''}
