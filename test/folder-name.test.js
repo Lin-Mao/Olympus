@@ -100,6 +100,21 @@ test('attachment-only inputs preserve the displayed filename without using it in
   assert.ok(fs.existsSync(path.join(task.uploadsDir, task.title)), 'kept with the session, not in the work folder');
 });
 
+test('a file saved during idle folder cleanup survives the empty-directory check', async (t) => {
+  const { tm } = setup(t);
+  const task = await tm.start({ prompt: 'Late draft' });
+  await finished(tm, task);
+  const draft = path.join(task.cwd, 'draft.md');
+  const list = fs.readdirSync;
+  t.mock.method(fs, 'readdirSync', (dir, ...args) => {
+    const names = list(dir, ...args);
+    if (dir === task.cwd && !names.length) fs.writeFileSync(draft, 'keep me');
+    return names;
+  });
+  tm.closeSession(task.id);
+  assert.equal(fs.readFileSync(draft, 'utf8'), 'keep me');
+});
+
 test('an existing legacy directory stays in place on load', async (t) => {
   const { tm, dir, load } = setup(t);
   const task = tm.create({ prompt: 'test' });

@@ -99,6 +99,30 @@ test('An ignored .local/worktrees keeps checkouts in the repo without making the
   assert.equal(fs.existsSync(cwd + '-worktrees'), false);
 });
 
+test('An idle parent session allows nested checkout cleanup, but users of the checkout stay protected', async (t) => {
+  const { cwd, tm } = setup(t);
+  fs.mkdirSync(path.join(cwd, '.local', 'worktrees'), { recursive: true });
+  fs.appendFileSync(path.join(cwd, '.git', 'info', 'exclude'), '\n/.local/\n');
+  const original = await tm.start({ cwd, prompt: 'approve first' });
+  await wait(original, 'waiting');
+  const isolated = await tm.start({ cwd, prompt: 'another task' });
+  await wait(isolated);
+  assert.equal(path.dirname(isolated.cwd), path.join(cwd, '.local', 'worktrees'));
+  const { token } = await tm.worktreeAction(isolated.id, 'review');
+  const discard = () => tm.worktreeAction(isolated.id, 'discard', token);
+  await assert.rejects(discard(), /Another session/);
+  await tm.stop(original.id);
+  await wait(original, 'stopped');
+  const dependent = await tm.start({ cwd: path.join(isolated.cwd, 'docs'), prompt: 'another session' });
+  await wait(dependent);
+  await assert.rejects(discard(), /Another session/);
+  tm.remove(dependent.id);
+  await discard();
+  assert.equal(fs.existsSync(isolated.cwd), false);
+  assert.equal(read(cwd), 'original\n');
+  assert.equal(tm.get(original.id).cwd, cwd);
+});
+
 test('A visible or symlinked .local/worktrees never receives checkouts', async (t) => {
   const { cwd, tm, dir } = setup(t);
   const parent = path.join(cwd, '.local', 'worktrees');

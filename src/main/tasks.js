@@ -25,8 +25,13 @@ const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 // Olympus-made folders that ended up empty (a plain chat) are removed so ~/Olympus stays tidy.
 function removeIfEmpty(dir) {
   try {
-    if (fs.readdirSync(dir).every((n) => n === '.DS_Store')) fs.rmSync(dir, { recursive: true, force: true });
-  } catch { /* already gone */ }
+    if (!fs.lstatSync(dir).isDirectory()) return;
+    const names = fs.readdirSync(dir);
+    if (names.length === 1 && names[0] === '.DS_Store') fs.unlinkSync(path.join(dir, '.DS_Store'));
+    else if (names.length) return;
+    // Let the filesystem reject removal if a file arrived after readdir.
+    fs.rmdirSync(dir);
+  } catch { /* already gone, no longer empty, or in use */ }
 }
 
 // Reasoning effort ('' = the model's default). The levels come from each model's catalog entry
@@ -43,8 +48,11 @@ const ACTIVE = new Set(['running', 'waiting', 'stopping']);
 function canonical(dir) {
   try { return fs.realpathSync(dir); } catch { return path.resolve(dir); }
 }
+function atOrBelow(dir, root) {
+  return dir === root || dir.startsWith(root + path.sep);
+}
 function overlaps(a, b) {
-  return a === b || a.startsWith(b + path.sep) || b.startsWith(a + path.sep);
+  return atOrBelow(a, b) || atOrBelow(b, a);
 }
 
 function sessionFolders(cwd, dirs = []) {
@@ -389,8 +397,14 @@ class TaskManager extends EventEmitter {
     if (BUSY.has(task.status) || task.pending.length) throw new Error('Finish the session and its queued messages first.');
     const roots = action === 'discard' ? [w.root] : [w.source, w.root];
     const uses = (dir) => dir && roots.some((r) => overlaps(canonical(dir), r));
-    const occupied = [...this.tasks.values()].some((other) => other.id !== id && !other.worktree?.removed &&
-      (action === 'discard' || BUSY.has(other.status)) && [other.cwd, ...other.addDirs].some(uses));
+    const occupied = [...this.tasks.values()].some((other) => {
+      if (other.id === id || other.worktree?.removed) return false;
+      const dirs = [other.cwd, ...other.addDirs];
+      if (BUSY.has(other.status)) return dirs.some(uses);
+      // Only idle sessions inside the discarded checkout would lose a folder.
+      // An idle session in the parent repo can keep using its own directory.
+      return action === 'discard' && dirs.some((dir) => dir && atOrBelow(canonical(dir), w.root));
+    });
     if (this.reserved(roots) || occupied || terminals.some((t) => !t.exited && uses(t.cwd))) {
       throw new Error('Another session or terminal is using this folder.');
     }

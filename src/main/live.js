@@ -376,11 +376,19 @@ class LiveMonitor extends EventEmitter {
   async discover(env, now) {
     if (now - this.found.at < 3000) return;
     const procs = await processes();
-    const root = fs.realpathSync.native(codexHome(env)) + path.sep;
+    const codex = new Map();
+    let root;
+    try {
+      root = fs.realpathSync.native(codexHome(env)) + path.sep;
+    } catch (err) {
+      // A missing or inaccessible Codex home must not hide Claude or local sessions.
+      if (!['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(err.code)) throw err;
+      this.found = { at: now, procs, codex };
+      return;
+    }
     // The ChatGPT app runs its own codex, which keeps old threads open; those are not CLI sessions.
     const pids = [...procs].filter(([, p]) => path.basename(p.comm) === 'codex' && !p.comm.includes('/ChatGPT.app/')).map(([pid]) => pid);
     const open = pids.length ? parseLsof(await run('lsof', ['-p', pids.join(','), '-Fpn'])) : new Map();
-    const codex = new Map();
     for (const [pid, files] of open) for (const f of files) if (f.startsWith(root)) codex.set(f, pid);
     this.found = { at: now, procs, codex };
   }

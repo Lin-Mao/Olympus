@@ -89,6 +89,17 @@ test('lsof and traffic readings', () => {
   assert.equal(tr.receiving(2, 'claude', 0, 3000), null);
 });
 
+test('Live keeps Claude visible when the Codex home has never been created', async () => {
+  const env = { CLAUDE_CONFIG_DIR: path.join(tmp, 'claude-only'), CODEX_HOME: path.join(tmp, 'no-codex') };
+  const tasks = new EventEmitter();
+  const task = { id: 'active', agent: 'claude', title: 'Draft', status: 'running', live: true };
+  tasks.list = () => [task];
+  const monitor = new LiveMonitor({ tasks, terms: { terms: new Map() }, getEnv: async () => env });
+  tasks.emit('task', task);
+  assert.deepEqual((await monitor.snapshot()).map((row) => row.title), ['Draft']);
+  assert.equal(fs.existsSync(env.CODEX_HOME), false);
+});
+
 test('monitor lists running CLI sessions and Olympus conversations once', async () => {
   const env = { CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), CODEX_HOME: path.join(tmp, 'codex') };
   for (const d of ['claude/sessions', 'claude/projects/p', 'codex']) fs.mkdirSync(path.join(tmp, d), { recursive: true });
