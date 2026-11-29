@@ -80,6 +80,15 @@ function fileCutoff(task, at = task.createdAt) {
   return task.worktree ? Math.max(task.createdAt + 1, at - 1000) : at - 1000;
 }
 
+// Claude reports a running total for the session, not the cost of one turn. A lower total than
+// last time means its count restarted; a zero comes with crashes and says nothing.
+function addCost(t, total) {
+  if (!(total > 0)) return;
+  const last = t.costReported || 0;
+  t.costUsd = (t.costUsd || 0) + (total >= last ? total - last : total);
+  t.costReported = total;
+}
+
 class TaskManager extends EventEmitter {
   // trashItem(path): move a folder to the Trash (Electron's shell.trashItem); without it, uploads are deleted.
   constructor(dataDir, settings, { sessionFactory, suggestTitle, trashItem } = {}) {
@@ -122,6 +131,10 @@ class TaskManager extends EventEmitter {
           const first = events.find((e) => e.kind === 'user')?.text;
           t.autoTitle = fromMessage(t.title, first) ? 'message' : null;
           if (t.autoTitle) t.title = shortTitle(first) || t.title;
+        }
+        if (t.costUsd && t.costReported === undefined) {   // running totals used to be added up
+          t.costUsd = 0;
+          for (const e of events) if (e.kind === 'usage') addCost(t, e.costUsd);
         }
         if (t.ownFolder) removeIfEmpty(t.cwd);
         this.tasks.set(t.id, t);
@@ -581,7 +594,7 @@ class TaskManager extends EventEmitter {
     session.on('event', (ev) => {
       const t = task(); if (!t) return;
       if (ev.kind === 'usage') {
-        if (typeof ev.costUsd === 'number') t.costUsd = (t.costUsd || 0) + ev.costUsd;
+        addCost(t, ev.costUsd);
         t.inputTokens = (t.inputTokens || 0) + (ev.inputTokens || 0);
         t.outputTokens = (t.outputTokens || 0) + (ev.outputTokens || 0);
       }

@@ -20,6 +20,7 @@ class FakeSession extends EventEmitter {
     this.closed = false;
     this.pending = new Map();
     this.sent = [];
+    this.cost = 0;   // like Claude, usage events carry the running total
     this.autonomy = task.autonomy;
     created.push(this);
   }
@@ -36,7 +37,7 @@ class FakeSession extends EventEmitter {
     const reply = async () => {
       if (turn.stopped) return;
       this.emit('event', { kind: 'text', text: turn.replyText || `Reply to: ${text}` });
-      this.emit('event', { kind: 'usage', inputTokens: 100, outputTokens: 10, costUsd: 0.01 });
+      this.emit('event', { kind: 'usage', inputTokens: 100, outputTokens: 10, costUsd: this.cost += 0.01 });
       this.emit('event', { kind: 'result', text: turn.replyText || `Reply to: ${text}`, isError: false });
       this.emit('rateLimit', { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.42, resetsAt: 1900000000 }, seven_day: { utilization: 0.18, resetsAt: 1900500000 } } });
       this.emit('turnEnd', { isError: false, text });

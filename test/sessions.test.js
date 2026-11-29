@@ -400,3 +400,23 @@ test('usage: expired sign-in is reported, not fetched', async () => {
   assert.strictEqual(fetched, false);
   assert.match(usage.get().claude.error, /expired/);
 });
+
+test('cost follows the running total Claude reports, and totals saved by older versions are corrected', async () => {
+  const tm = manager();
+  const t = tm.create({ autonomy: 'read', prompt: 'hello' });
+  await until(() => tm.get(t.id).status === 'done');
+  const session = fake.created.at(-1);
+  const cost = (m) => m.get(t.id).costUsd.toFixed(2);
+  for (const [total, shown] of [[0.31, '0.31'], [0, '0.31'], [0.73, '0.73'], [0.05, '0.78'], [0.06, '0.79']]) {
+    session.emit('event', { kind: 'usage', costUsd: total });
+    assert.strictEqual(cost(tm), shown);
+  }
+  tm.save(tm.get(t.id));
+  const reopen = () => new TaskManager(path.dirname(tm.dir), tm.settings, { sessionFactory: fake.createSession });
+  assert.strictEqual(cost(reopen()), '0.79');
+  // As saved by a version that added the totals up.
+  const file = path.join(tm.dir, t.id, 'task.json');
+  const { costReported, ...old } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...old, costUsd: 1.16 }));
+  assert.strictEqual(cost(reopen()), '0.79');
+});

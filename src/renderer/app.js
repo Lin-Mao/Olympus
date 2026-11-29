@@ -496,8 +496,9 @@ function renderConvMain() {
       ${t.worktree && !t.worktree.removed ? `<button class="branch" id="review-worktree" title="Review changes, merge or discard">⑂ ${esc(t.worktreeBranch)} · Review changes</button>`
         : t.worktreeBranch ? `<span class="branch">⑂ ${esc(t.worktreeBranch)}</span>` : ''}
       ${t.worktree?.removed ? '<span>Worktree removed</span>' : `<span class="link" id="c-cwd" title="${esc(t.cwd)}">📁 ${t.ownFolder ? 'Session files' : esc(folderName)}</span>`}
-      ${cost ? `<span>${cost}</span>` : ''}${tokens ? `<span>${tokens}</span>` : ''}
-      <span title="${t.live ? 'The agent process is running' : 'Starts again on your next message'}">${t.live ? '● live' : '○ asleep'}</span>
+      ${cost ? `<span title="Estimated at API prices, not a bill. On a subscription, this use counts toward your plan.">${cost}</span>` : ''}
+      ${tokens ? `<span title="Tokens read and written over the whole session, including cached input. The ring by the message box shows the current context.">${tokens}</span>` : ''}
+      ${t.live || busy || t.worktree?.removed ? '' : '<span title="The agent process stopped to save memory. Your next message continues the conversation.">○ Asleep</span>'}
     </div>
     <div id="chat-card"></div>
     <div class="timeline chat-timeline" id="chat-timeline"></div>
