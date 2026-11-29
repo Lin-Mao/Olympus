@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const { TaskManager } = require('../src/main/tasks');
 const { ArtifactStore, relInside, resolveInside, kindOf, changedSince } = require('../src/main/artifacts');
-const { saveAttachments, withAttachmentNote } = require('../src/main/attachments');
+const { saveUploads, withAttachmentNote } = require('../src/main/attachments');
 const { claudeOptions } = require('../src/main/sessions/policy');
 const fake = require('./fixtures/fake-session');
 
@@ -47,20 +47,45 @@ test('documents made without a tool call are picked up when the turn ends', asyn
   assert.deepStrictEqual(artifacts(tm, t.id).map((a) => a.rel), ['chart.svg']);
 });
 
-test('attachments are copied into the folder and named in the message', async () => {
+test('attachments are read-only copies kept with the session, never in the work folder', async () => {
   const tm = manager();
   const src = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'agora-src-')), 'paper.pdf');
   fs.writeFileSync(src, '%PDF-1.4 fake');
   const t = tm.create({ autonomy: 'read', prompt: 'summarize this', attachments: [{ name: 'paper.pdf', path: src }, { name: 'shot.png', data: Buffer.from('png').toString('base64') }] });
   await until(() => tm.get(t.id).status === 'done');
+  const task = tm.get(t.id);
   const user = tm.events(t.id).find((e) => e.kind === 'user');
-  assert.deepStrictEqual(user.files, ['attachments/paper.pdf', 'attachments/shot.png']);
-  assert.strictEqual(fs.readFileSync(path.join(tm.get(t.id).cwd, 'attachments/shot.png'), 'utf8'), 'png');
-  const sent = fake.created.filter((s) => s.task.id === t.id)[0].sent[0];
-  assert.match(sent, /summarize this[\s\S]*attachments\/paper\.pdf[\s\S]*attachments\/shot\.png/);
+  assert.deepStrictEqual(user.files, ['__uploads/paper.pdf', '__uploads/shot.png']);
+  // Stored with the session, read-only, and nothing written into the work folder.
+  const shot = path.join(task.uploadsDir, 'shot.png');
+  assert.strictEqual(fs.readFileSync(shot, 'utf8'), 'png');
+  assert.strictEqual(fs.statSync(shot).mode & 0o222, 0, 'read-only');
+  assert.ok(!fs.existsSync(path.join(task.cwd, 'attachments')));
+  assert.ok(!fs.existsSync(task.cwd) || fs.readdirSync(task.cwd).length === 0);
+  // The agent gets full paths and read access to the uploads folder.
+  const session = fake.created.filter((s) => s.task.id === t.id)[0];
+  assert.ok(session.sent[0].includes(path.join(task.uploadsDir, 'paper.pdf')));
+  assert.ok(require('../src/main/sessions/policy').claudeOptions(task).additionalDirectories.includes(task.uploadsDir));
+  // Uploads are listed with the session's files.
+  assert.deepStrictEqual(tm.files(t.id).filter((f) => f.upload).map((f) => f.rel).sort(), ['__uploads/paper.pdf', '__uploads/shot.png']);
   // A second file with the same name does not overwrite the first.
-  assert.deepStrictEqual(saveAttachments(tm.get(t.id).cwd, [{ name: 'paper.pdf', path: src }]), ['attachments/paper (2).pdf']);
-  assert.strictEqual(withAttachmentNote('hi', []), 'hi');
+  assert.deepStrictEqual(saveUploads(task.uploadsDir, [{ name: 'paper.pdf', path: src }]), ['__uploads/paper (2).pdf']);
+  assert.strictEqual(withAttachmentNote('hi', [], task), 'hi');
+});
+
+test('deleting a session sends its uploads to the Trash', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-trash-'));
+  const trashed = [];
+  const data = { taskRoot: path.join(dir, 'Agora'), maxParallel: 2, defaultAutonomy: 'read', idleMinutes: 30 };
+  const tm = new TaskManager(dir, { get: () => ({ ...data }) }, { sessionFactory: fake.createSession, trashItem: async (p) => { trashed.push(p); } });
+  const t = tm.create({ autonomy: 'read', prompt: 'look', attachments: [{ name: 'shot.png', data: Buffer.from('png').toString('base64') }] });
+  await until(() => tm.get(t.id).status === 'done');
+  tm.closeSession(t.id);
+  tm.remove(t.id);
+  assert.strictEqual(trashed.length, 1);
+  assert.match(path.basename(trashed[0]), /^Agora uploads - /);
+  assert.strictEqual(fs.readFileSync(path.join(trashed[0], 'shot.png'), 'utf8'), 'png');
+  assert.ok(!fs.existsSync(path.join(dir, 'tasks', t.id)));
 });
 
 test('read-only to Ask me resumes the same session with file tools and restores an empty folder', async () => {

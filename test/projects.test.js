@@ -90,7 +90,8 @@ test('project knowledge works with or without the default folder. Edits and move
   assert.equal(task.cwd, cwd);
   const liveTask = (item) => tm.live.get(item.id).session.task;
   assert.equal(codexPolicy(liveTask(chat)).sandbox, 'read-only');
-  assert.deepEqual(claudeOptions(liveTask(chat)).additionalDirectories, []);
+  // Only the session's own uploads folder; no project or other folders.
+  assert.deepEqual(claudeOptions(liveTask(chat)).additionalDirectories, [liveTask(chat).uploadsDir]);
   for (const item of [chat, task]) {
     const config = liveTask(item);
     for (const prompt of [claudeOptions(config).append, codexPolicy(config).developerInstructions]) {
@@ -253,7 +254,7 @@ test('a session can start without a folder and add one after discussion while pr
   assert.equal(resumed.resumed, true);
   assert.equal(session.sessionId, sessionId);
   assert.equal(session.cwd, original);
-  assert.deepEqual(claudeOptions(resumed.task).additionalDirectories, [cwd]);
+  assert.deepEqual(claudeOptions(resumed.task).additionalDirectories, [cwd, resumed.task.uploadsDir]);
   assert.deepEqual(codexPolicy(resumed.task).sandboxPolicy.writableRoots, [cwd]);
   assert.ok(codexPolicy(resumed.task).developerInstructions.includes(cwd));
   tm.update(id, { addDirs: [] });

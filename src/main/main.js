@@ -71,7 +71,7 @@ function handle(channel, fn) {
 app.whenReady().then(async () => {
   const dataDir = app.getPath('userData');
   settings = new Settings(dataDir);
-  tasks = new TaskManager(dataDir, settings);
+  tasks = new TaskManager(dataDir, settings, { trashItem: (p) => shell.trashItem(p) });
   preview.register({ tasks, artifacts: tasks.artifacts });
   terms = new TerminalManager(settings);
 

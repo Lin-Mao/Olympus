@@ -1,9 +1,12 @@
-// Files the user attaches to a message are copied into the conversation's folder
-// (attachments/), so the agent reads them with its normal tools.
+// Files the user attaches (dropped, picked or pasted) are kept with the session in Agora's data
+// folder, tasks/<id>/uploads/, as read-only copies. Nothing is written into the work folder, which
+// holds only what the agent makes; the same split as Claude's desktop app (uploads/ vs your folder).
+// Messages refer to an upload as "__uploads/<name>"; the agent is told its full path.
 const fs = require('fs');
 const path = require('path');
 
 const MAX_BYTES = 200 * 1024 * 1024;
+const PREFIX = '__uploads/';
 
 function safeName(name) {
   const cleaned = String(name || 'file').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim();
@@ -19,17 +22,16 @@ function uniquePath(dir, name) {
 }
 
 // items: [{ name, path }] for files on disk, or [{ name, data }] (base64) for pasted images.
-// Returns relative paths like "attachments/paper.pdf".
-function saveAttachments(cwd, items) {
+// Returns references like "__uploads/paper.pdf".
+function saveUploads(dir, items) {
   if (!Array.isArray(items) || !items.length) return [];
-  const dir = path.join(cwd, 'attachments');
   fs.mkdirSync(dir, { recursive: true });
   const out = [];
   for (const it of items.slice(0, 20)) {
     let buf = null;
     if (it.path) {
       const st = fs.statSync(it.path);
-      if (!st.isFile()) throw new Error(`${path.basename(it.path)} is a folder. Attach files, or choose the folder as the work folder.`);
+      if (!st.isFile()) throw new Error(`${path.basename(it.path)} is a folder. Attach files, or add the folder to the session.`);
       if (st.size > MAX_BYTES) throw new Error(`${path.basename(it.path)} is larger than 200 MB.`);
     } else if (typeof it.data === 'string') {
       buf = Buffer.from(it.data, 'base64');
@@ -37,16 +39,26 @@ function saveAttachments(cwd, items) {
     } else continue;
     const dest = uniquePath(dir, safeName(it.name || (it.path && path.basename(it.path))));
     if (buf) fs.writeFileSync(dest, buf); else fs.copyFileSync(it.path, dest);
-    out.push(path.relative(cwd, dest).split(path.sep).join('/'));
+    fs.chmodSync(dest, 0o444);   // the agent reads uploads; it writes its own files in the work folder
+    out.push(PREFIX + path.basename(dest));
   }
   return out;
 }
 
-// What the agent sees: the message plus where the attached files are.
-function withAttachmentNote(text, files) {
-  if (!files || !files.length) return text;
-  const list = files.map((f) => `- ${f}`).join('\n');
-  return `${text}\n\n[Attached files, saved in the current folder:\n${list}\nRead them with your tools.]`;
+// Full path of a file a message refers to: an upload, or (older sessions) a path in the work folder.
+function uploadPath(ref, { uploadsDir, cwd }) {
+  if (ref.startsWith(PREFIX)) {
+    const name = ref.slice(PREFIX.length);
+    return name && !name.includes('/') && name !== '..' ? path.join(uploadsDir, name) : null;
+  }
+  return cwd ? path.join(cwd, ref) : null;
 }
 
-module.exports = { saveAttachments, withAttachmentNote, safeName };
+// What the agent sees: the message plus where the attached files are.
+function withAttachmentNote(text, files, where) {
+  if (!files || !files.length) return text;
+  const list = files.map((f) => `- ${uploadPath(f, where) || f}`).join('\n');
+  return `${text}\n\n[Attached files (read-only copies):\n${list}\nRead them with your tools. Save anything you make in the working folder.]`;
+}
+
+module.exports = { saveUploads, uploadPath, withAttachmentNote, safeName, PREFIX };

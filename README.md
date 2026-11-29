@@ -4,7 +4,7 @@ A local desktop workspace for Claude Code and Codex, built around long-running c
 
 - **Sessions** let you talk to Claude or Codex and ask for changes in the same conversation. Choose a provider, type a message, and send. Projects and working folders are optional. The permission selector starts at **Ask me** unless you change the default in Settings.
 - **Preview pane**: what the agent makes opens next to the conversation, like Claude's artifacts: HTML pages (scripts run), Markdown with LaTeX math and Mermaid diagrams, PDF, SVG, images, CSV tables and highlighted code. Every change is kept as a version you can step back through. Select text in a preview and choose *Ask about this* to quote it into your next message; export any preview as PDF. HTML, SVG and Mermaid blocks in a chat reply open there too.
-- **Attachments**: drop files on the conversation, paste screenshots, or use ＋. They are copied into the conversation's `attachments/` folder and the agent reads them with its own tools.
+- **Attachments**: drop files on the conversation, paste screenshots, or use ＋. They are kept with the session as read-only copies (`tasks/<id>/uploads/` in Agora's data folder), never written into the work folder, so a project or repository only ever gets the agent's own changes. The agent is given their full paths and read access. Deleting a session moves its uploads to the Trash.
 - **Terminals**: interactive Claude Code, Codex, or shell sessions side by side.
 - **Live**: every open Claude Code and Codex session on this computer, in Agora or any terminal: which need you, which are running a tool or waiting on the model, and the last 10 minutes as colored blocks.
 - **Session cards**: each session keeps a short note of its goal, its progress and what is next for you, shown in the sidebar, in Live and at the top of the conversation.
@@ -77,7 +77,7 @@ When a turn ends, a small model rewrites the session's card: Haiku for Claude se
 
 - Each conversation works in its own folder in `~/Agora/` (configurable), or in the folder selected for the session. Agora removes an automatically created folder if it is still empty when the session goes to sleep.
 - New automatic folders use a UTC date, two to five English keywords and four characters from the session ID, for example `2026-12-14-paper-analysis-a3f2`. The session title stays in its original language. Short English topics are processed locally. When needed, Macs with Swift and an available on-device Apple language model can translate or summarize the title or first line. Naming makes no extra Claude or Codex request. If no suitable label is available, Agora uses `session`. Renaming or resuming a session keeps its original path.
-- File versions for the preview: `tasks/<id>/versions/` inside Electron `userData`
+- File versions for the preview: `tasks/<id>/versions/`, and attached files: `tasks/<id>/uploads/` (read-only), both inside Electron `userData`
 - Conversation records and event logs: Electron `userData` (`~/Library/Application Support/Agora` on macOS)
 
 ## Test

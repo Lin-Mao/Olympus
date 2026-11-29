@@ -4,7 +4,7 @@ import { cardHtml } from './session-card.js';
 import { agentIcon, decorateIcons } from './icons.js';
 import { createModelPicker } from './model-picker.js';
 import { esc, renderMarkdown } from './md.js';
-import { createSide, previewBlocks, kindOf, kindIcon, kindLabel, uiIcon } from './preview.js';
+import { createSide, previewBlocks, kindOf, kindIcon, kindLabel, uiIcon, fileOnDisk } from './preview.js';
 
 const api = window.agora;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -855,7 +855,7 @@ function fileChip(th, f) {
 function openFileChip(th, btn) {
   const t = state.tasks.get(th.id);
   if (btn.dataset.kind) side.open({ rel: btn.dataset.file, kind: btn.dataset.kind, title: btn.dataset.file.split('/').pop() });
-  else if (t) api.openPath(`${t.cwd}/${btn.dataset.file}`);
+  else if (t) api.openPath(fileOnDisk(t, btn.dataset.file));
 }
 
 // Cards under a reply for HTML / SVG / Mermaid blocks it contains.

@@ -4,7 +4,7 @@ const READ_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'AskUserQue
 const SESSION_PROMPT = [
   'You are in a conversation in Agora. Follow the user’s request on each turn.',
   'Answer questions, translate and discuss plans directly in the conversation. Use Markdown and LaTeX when helpful.',
-  'Search the web when a question needs current information. User attachments are in attachments/ under the working folder.',
+  'Search the web when a question needs current information. Files the user attaches are read-only copies; the message lists their full paths.',
   'Run commands or change files only when needed for the work the user requests. Ask when a decision is needed.',
   'When asked to create a file or implement a change, work in the selected folders and summarize what changed.',
   'Agora previews HTML, Markdown, SVG, PDF, images, CSV and code files. Inline visuals can use fenced html, svg or mermaid blocks.',
@@ -29,7 +29,8 @@ function claudeOptions(task) {
     permissionMode: { read: 'default', ask: 'default', edits: 'acceptEdits', auto: 'auto', full: 'bypassPermissions' }[level],
     tools: level === 'read' ? READ_TOOLS : undefined,
     append: instructions(task),
-    additionalDirectories: task.addDirs || [],
+    // The session's uploads folder sits outside the work folder; reading it must not need approval.
+    additionalDirectories: [...(task.addDirs || []), ...(task.uploadsDir ? [task.uploadsDir] : [])],
   };
 }
 

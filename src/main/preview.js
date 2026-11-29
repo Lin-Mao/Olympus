@@ -96,7 +96,7 @@ function viewerPage(id, rel, kind, file, v) {
   const name = rel.split('/').pop();
   const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/') + 1) : '';
   // Relative links in Markdown (images, other files) resolve against the file's folder.
-  const base = rel.startsWith('__inline/') ? `${SCHEME}://${id}/` : `${SCHEME}://${id}/${dir.split('/').map(encodeURIComponent).join('/')}`;
+  const base = rel.startsWith('__inline/') ? `${SCHEME}://${id}/` : rel.startsWith('__uploads/') ? `${SCHEME}://${id}/__uploads/` : `${SCHEME}://${id}/${dir.split('/').map(encodeURIComponent).join('/')}`;
   const src = { kind, name, url: `${SCHEME}://${id}/${rel.split('/').map(encodeURIComponent).join('/')}${v ? `?v=${v}` : ''}` };
   if (!['image', 'pdf'].includes(kind)) {
     const st = fs.statSync(file);
@@ -152,6 +152,7 @@ function register({ tasks, artifacts }) {
     const v = u.searchParams.get('v');
     let file = null;
     if (rel.startsWith('__inline/')) file = artifacts.inlinePath(id, rel.slice(9));
+    else if (rel.startsWith('__uploads/')) file = task.uploadsDir ? resolveInside(task.uploadsDir, rel.slice(10)) : null;
     else if (v) file = artifacts.versionPath(id, rel, v) || resolveInside(task.cwd, rel);
     else file = resolveInside(task.cwd, rel);
     if (!file) return notFound(`${rel} is not in this conversation's folder.`);
@@ -192,7 +193,8 @@ async function exportPdf(win, { tasks, artifacts }, id, rel, v) {
   const r = await dialog.showSaveDialog(win, { defaultPath: path.join(task.cwd, `${base}.pdf`), filters: [{ name: 'PDF', extensions: ['pdf'] }] });
   if (r.canceled || !r.filePath) return null;
   if (kind === 'pdf') {
-    const src = rel.startsWith('__inline/') ? null : (v ? artifacts.versionPath(id, rel, v) : resolveInside(task.cwd, rel));
+    const src = rel.startsWith('__inline/') ? null : rel.startsWith('__uploads/') ? resolveInside(task.uploadsDir, rel.slice(10))
+      : (v ? artifacts.versionPath(id, rel, v) : resolveInside(task.cwd, rel));
     if (!src) throw new Error('File not found.');
     fs.copyFileSync(src, r.filePath);
     return r.filePath;

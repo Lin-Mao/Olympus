@@ -51,7 +51,7 @@ test('steering can follow immediately, promote a queued file exactly once, and k
   await tm.steer(t.id, { turn: 1, pendingId: pending.id });
   assert.deepStrictEqual(s.sent, ['slow first']);
   assert.equal(s.steered[0], 'only read');
-  assert.ok(s.steered[1].includes(pending.files[0]));
+  assert.ok(s.steered[1].includes(path.join(t.uploadsDir, 'data.txt')), 'the agent gets the upload\'s full path');
   assert.equal(t.turns, 1);
   assert.deepStrictEqual(t.pending.map((p) => p.text), ['afterwards']);
   assert.equal(tm.events(t.id).filter((e) => e.steered).length, 2);

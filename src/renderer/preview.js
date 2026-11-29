@@ -9,6 +9,12 @@ const KIND_BY_EXT = {
   txt: 'text', log: 'text',
 };
 const CODE_EXT = /\.(json|jsonl|ya?ml|toml|xml|py|m?js|cjs|tsx?|jsx|css|scss|sh|bash|zsh|sql|c|h|cc|cpp|hpp|cuh?|java|kt|go|rs|rb|php|swift|r|jl|lua|pl|scala|tex|bib|sty|cls|ipynb|ini|cfg|rst)$/i;
+// Where a previewed file is on disk: an upload (kept with the session) or a file in the work folder.
+export function fileOnDisk(t, rel) {
+  return rel.startsWith('__uploads/') ? `${t.uploadsDir}/${rel.slice(10)}` : `${t.cwd}/${rel}`;
+}
+const isUpload = (rel) => rel.startsWith('__uploads/');
+
 export function kindOf(name) {
   const ext = (name.split('.').pop() || '').toLowerCase();
   return KIND_BY_EXT[ext] || (CODE_EXT.test(name) ? 'code' : null);
@@ -129,7 +135,7 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
 
   async function loadVersions() {
     const it = current();
-    if (!it || isInline(it)) return;
+    if (!it || isInline(it) || isUpload(it.rel)) return;   // uploads never change, so they have no versions
     const forId = id;
     const versions = await api.preview.versions(forId, it.rel).catch(() => []);
     if (id === forId && st().cur === it.rel) { st().versions = versions; renderBar(); }
@@ -233,7 +239,7 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
     box.innerHTML = s.items.map((i) => {
       const on = s.tab === 'preview' && i.rel === s.cur;
       const name = i.title || i.rel.split('/').pop();
-      return `<div class="pv-tab ${on ? 'active' : ''}" data-rel="${esc(i.rel)}" title="${esc(isInline(i) ? name : i.rel)}">
+      return `<div class="pv-tab ${on ? 'active' : ''}" data-rel="${esc(i.rel)}" title="${esc(isInline(i) ? name : isUpload(i.rel) ? `Attached: ${i.rel.slice(10)}` : i.rel)}">
         <button class="pv-tab-main" role="tab" aria-selected="${on}">${kindIcon(i.kind)}<span>${esc(name)}</span></button>
         <button class="pv-tab-x" aria-label="Close ${esc(name)}">${uiIcon('close')}</button></div>`;
     }).join('');
@@ -300,8 +306,8 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
       if (p) toast(`Saved ${p.split('/').pop()}`);
     };
     if (onDisk) {
-      $('[data-ext]').onclick = () => api.openPath(`${t.cwd}/${it.rel}`);
-      $('[data-reveal]').onclick = () => { closeMenus(); api.reveal(`${t.cwd}/${it.rel}`); };
+      $('[data-ext]').onclick = () => api.openPath(fileOnDisk(t, it.rel));
+      $('[data-reveal]').onclick = () => { closeMenus(); api.reveal(fileOnDisk(t, it.rel)); };
     }
     const note = $('.pv-note');
     note.hidden = !s.v;
@@ -418,11 +424,15 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
     const fill = () => {
       const q = s.filter.trim().toLowerCase();
       const match = files.filter((f) => f.rel.toLowerCase().includes(q));
-      const mine = match.filter((f) => f.newer);
-      const rest = match.filter((f) => !f.newer);
+      const inFolder = match.filter((f) => !f.upload);
+      const attached = match.filter((f) => f.upload);
+      const mine = inFolder.filter((f) => f.newer);
+      const rest = inFolder.filter((f) => !f.newer);
       // Say which files are new only when there are others to tell them from.
-      const group = (name, fs) => (fs.length ? `${mine.length && rest.length ? `<h4>${name}</h4>` : ''}${fs.slice(0, 300).map(fileRow).join('')}` : '');
-      list.innerHTML = match.length ? group('Made or changed here', mine) + group('Already in the folder', rest) : '<p class="pv-none">No files match.</p>';
+      const group = (name, fs, always = false) => (fs.length ? `${always || (mine.length && rest.length) ? `<h4>${name}</h4>` : ''}${fs.slice(0, 300).map(fileRow).join('')}` : '');
+      list.innerHTML = match.length
+        ? group('Made or changed here', mine) + group('Already in the folder', rest) + group('Attached (read-only copies)', attached, inFolder.length > 0)
+        : '<p class="pv-none">No files match.</p>';
       for (const f of list.querySelectorAll('.pv-file')) {
         f.onclick = (e) => {
           if (e.target.closest('.reveal')) { api.reveal(f.dataset.path); return; }
@@ -439,10 +449,12 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
   }
 
   function fileRow(f) {
-    const cut = f.rel.lastIndexOf('/') + 1;
+    // Uploads show by name only; their group heading says where they are.
+    const cut = f.upload ? 0 : f.rel.lastIndexOf('/') + 1;
+    const shown = f.upload ? f.rel.slice(10) : f.rel;
     return `<div class="file pv-file" data-rel="${esc(f.rel)}" data-kind="${f.kind || ''}" data-path="${esc(f.path)}">
-      <button class="pv-file-main" title="${esc(f.rel)}${f.kind ? '' : ' (opens in its default app)'}"><span class="tile">${kindIcon(f.kind)}</span>
-        <span class="two"><span class="name">${cut ? `<span class="dir">${esc(f.rel.slice(0, cut))}</span>` : ''}${esc(f.rel.slice(cut))}</span>
+      <button class="pv-file-main" title="${esc(f.upload ? f.path : f.rel)}${f.kind ? '' : ' (opens in its default app)'}"><span class="tile">${kindIcon(f.kind)}</span>
+        <span class="two"><span class="name">${cut ? `<span class="dir">${esc(f.rel.slice(0, cut))}</span>` : ''}${esc(shown.slice(cut))}</span>
         <span class="sub">${kindLabel(f.kind)} · ${bytesText(f.size)} · ${agoText(f.mtimeMs)}</span></span></button>
       <button class="icon-btn reveal" title="${FINDER}" aria-label="${FINDER}">${uiIcon('folder')}</button></div>`;
   }
@@ -478,7 +490,7 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
       const rel = decodeURIComponent(u.pathname.replace(/^\/(__view\/)?/, ''));
       const kind = kindOf(rel);
       if (kind) open({ rel, kind, title: rel.split('/').pop() });
-      else { const t = getTask(id); if (t) api.openPath(`${t.cwd}/${rel}`); }
+      else { const t = getTask(id); if (t) api.openPath(fileOnDisk(t, rel)); }
     }
   });
   document.addEventListener('mousedown', (e) => { if (askBtn && !askBtn.contains(e.target)) hideAsk(); });

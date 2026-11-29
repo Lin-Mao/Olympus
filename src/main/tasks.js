@@ -15,7 +15,7 @@ const { createSession } = require('./sessions');
 const { Projects, projectContext, createWorktree } = require('./projects');
 const { normalizeLevel } = require('./sessions/policy');
 const { ArtifactStore, isDocument, relInside, changedSince, kindOf } = require('./artifacts');
-const { saveAttachments, withAttachmentNote } = require('./attachments');
+const { saveUploads, withAttachmentNote, safeName, PREFIX: UPLOADS } = require('./attachments');
 const { folderKeywords, englishKeywords, slugify } = require('./folder-name');
 
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
@@ -57,7 +57,8 @@ function sessionTitle(opts) {
 }
 
 class TaskManager extends EventEmitter {
-  constructor(dataDir, settings, { sessionFactory, suggestTitle } = {}) {
+  // trashItem(path): move a folder to the Trash (Electron's shell.trashItem); without it, uploads are deleted.
+  constructor(dataDir, settings, { sessionFactory, suggestTitle, trashItem } = {}) {
     super();
     this.dir = path.join(dataDir, 'tasks');
     this.chatDir = path.join(dataDir, 'chat');   // shared folder of chats made before each had its own
@@ -67,6 +68,7 @@ class TaskManager extends EventEmitter {
     this.projects = new Projects(dataDir);
     this.createSession = sessionFactory || createSession;
     this.suggestTitle = suggestTitle;
+    this.trashItem = trashItem || null;
     this.tasks = new Map();     // id -> record
     this.live = new Map();      // id -> { session, idleTimer }
     this.queue = [];            // task ids waiting for a free slot
@@ -88,6 +90,7 @@ class TaskManager extends EventEmitter {
         t.autonomy = t.mode === 'chat' || t.autonomy === 'chat' ? 'read' : normalizeLevel(t.autonomy);
         delete t.mode;
         t.addDirs ||= [];
+        t.uploadsDir = this.uploadsDir(t.id);
         t.seq = this.events(t.id).reduce((m, e) => Math.max(m, e.seq || 0), 0);
         if (t.ownFolder) removeIfEmpty(t.cwd);
         this.tasks.set(t.id, t);
@@ -223,7 +226,7 @@ class TaskManager extends EventEmitter {
     if (!ownFolder) fs.mkdirSync(cwd, { recursive: true });
     const agent = opts.agent === 'codex' ? 'codex' : 'claude';
     const task = {
-      id, title, agent, cwd, ownFolder, projectId: project?.id || null, pinned: false,
+      id, title, agent, cwd, ownFolder, uploadsDir: this.uploadsDir(id), projectId: project?.id || null, pinned: false,
       worktreeBranch: opts.worktreeBranch || null,
       model: cleanModel(opts.model) || (agent === 'codex' ? s.codexModel : s.claudeModel) || '',
       autonomy: normalizeLevel(opts.autonomy, normalizeLevel(s.defaultAutonomy)),
@@ -255,8 +258,7 @@ class TaskManager extends EventEmitter {
   message(task, text, attachments) {
     text = (text || '').trim();
     if (!text && !(attachments || []).length) throw new Error('Write a message first.');
-    if ((attachments || []).length && task.cwd === this.chatDir) throw new Error('This older chat has no folder for attachments. Start a new conversation.');
-    return { text, files: saveAttachments(task.cwd, attachments) };
+    return { text, files: saveUploads(this.uploadsDir(task.id), attachments) };
   }
 
   // Address the exact turn the user saw. Never redirect a late steer to a later turn.
@@ -273,7 +275,7 @@ class TaskManager extends EventEmitter {
     if (!msg) throw new Error('This message has already left the queue.');
     turn.pendingId = pendingId;
     try {
-      const prompt = withAttachmentNote(msg.text || 'Please look at the attached files.', msg.files);
+      const prompt = withAttachmentNote(msg.text || 'Please look at the attached files.', msg.files, task);
       turn.delivery = Promise.resolve().then(() => session.steer(prompt));
       await turn.delivery;
       if (pendingId) task.pending = task.pending.filter((p) => p !== msg);
@@ -360,7 +362,7 @@ class TaskManager extends EventEmitter {
     if (this.turnInfo.get(task.id) !== turn) return; // stopped while the agent was starting
     turn.starting = false;
     this.clearIdle(task.id);
-    await session.send(withAttachmentNote(msg.text || 'Please look at the attached files.', msg.files));
+    await session.send(withAttachmentNote(msg.text || 'Please look at the attached files.', msg.files, task));
   }
 
   // ---------- artifacts ----------
@@ -414,7 +416,12 @@ class TaskManager extends EventEmitter {
 
   // ---------- sessions ----------
 
+  // Where a session's attached files are kept (read-only copies, never in the work folder).
+  uploadsDir(id) { return path.join(this.dir, id, 'uploads'); }
+
   ensureFolder(task) {
+    // The agent is given read access to the uploads folder when it starts, so make it exist first.
+    fs.mkdirSync(this.uploadsDir(task.id), { recursive: true });
     if (task.ownFolder || task.cwd === this.chatDir) fs.mkdirSync(task.cwd, { recursive: true });
     else if (!fs.statSync(task.cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('The session folder is no longer available.');
     return task.cwd;
@@ -669,7 +676,10 @@ class TaskManager extends EventEmitter {
     this.queue = this.queue.filter((q) => q !== id);
     this.tasks.delete(id);
     this.turnInfo.delete(id);
+    // Uploads go to the Trash rather than away for good: a pasted screenshot may exist nowhere else.
+    const staged = this.stageUploads(t);
     fs.rmSync(path.join(this.dir, id), { recursive: true, force: true });
+    if (staged) this.trashItem(staged).catch(() => fs.rmSync(staged, { recursive: true, force: true }));
     if (t.ownFolder) removeIfEmpty(t.cwd);
     this.emit('removed', id);
   }
@@ -681,9 +691,38 @@ class TaskManager extends EventEmitter {
   }
 
   // Files in the task folder, newest first, skipping hidden and dependency folders.
+  // Move a session's uploads out of its record so they can go to the Trash under a readable name.
+  stageUploads(t) {
+    if (!this.trashItem) return null;
+    const dir = this.uploadsDir(t.id);
+    try { if (!fs.readdirSync(dir).length) return null; } catch { return null; }
+    const staging = path.join(path.dirname(this.dir), 'trash-staging');
+    fs.mkdirSync(staging, { recursive: true });
+    let dest = path.join(staging, safeName(`Agora uploads - ${t.title}`.slice(0, 80)));
+    for (let i = 2; fs.existsSync(dest); i++) dest = path.join(staging, safeName(`Agora uploads - ${t.title}`.slice(0, 80)) + ` ${i}`);
+    try { fs.renameSync(dir, dest); return dest; } catch { return null; }
+  }
+
+  // Files the user attached to this session (read-only copies in its uploads folder).
+  uploads(id) {
+    const task = this.tasks.get(id);
+    if (!task) return [];
+    const dir = this.uploadsDir(id);
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch { return []; }
+    return names.filter((n) => !n.startsWith('.')).map((n) => {
+      try {
+        const full = path.join(dir, n);
+        const st = fs.statSync(full);
+        return st.isFile() ? { path: full, rel: UPLOADS + n, kind: kindOf(n), size: st.size, mtimeMs: st.mtimeMs, upload: true } : null;
+      } catch { return null; }
+    }).filter(Boolean).sort((a, b) => b.mtimeMs - a.mtimeMs);
+  }
+
   files(id) {
     const task = this.tasks.get(id);
-    if (!task || task.cwd === this.chatDir) return [];
+    if (!task) return [];
+    if (task.cwd === this.chatDir) return this.uploads(id);
     const out = [];
     const walk = (dir, depth) => {
       let entries = [];
@@ -703,7 +742,7 @@ class TaskManager extends EventEmitter {
       }
     };
     walk(task.cwd, 0);
-    return out.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    return [...out.sort((a, b) => b.mtimeMs - a.mtimeMs), ...this.uploads(id)];
   }
 
   waitingCount() { let n = 0; for (const t of this.tasks.values()) if (t.status === 'waiting') n++; return n; }

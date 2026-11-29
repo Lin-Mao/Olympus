@@ -92,7 +92,7 @@ test('attachment-only inputs preserve the displayed filename without using it in
   await finished(tm, task);
   assert.equal(task.title, '客户名单.txt');
   assert.match(path.basename(task.cwd), /-session-[a-f0-9]{4}$/);
-  assert.ok(fs.existsSync(path.join(task.cwd, 'attachments', task.title)));
+  assert.ok(fs.existsSync(path.join(task.uploadsDir, task.title)), 'kept with the session, not in the work folder');
 });
 
 test('an existing legacy directory stays in place on load', async (t) => {
