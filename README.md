@@ -103,7 +103,7 @@ npx electron test/e2e/run.js --out=/tmp/x   # drives the whole app, saves screen
 npx electron test/e2e/preview.js --out=/tmp/y  # conversations, preview pane, versions, attachments, isolation
 ```
 
-The end-to-end tests set `OLYMPUS_BACKGROUND=1`: the window is shown without activating Olympus (no Dock icon, no notifications), so a test run never takes the keyboard from the app you are working in. New e2e entry points should set it too.
+Any run from source, including `npm start`, opens its window behind the others without activating, so it never takes the keyboard from the app you are working in. Click the Dock icon to bring it forward. The end-to-end tests also set `OLYMPUS_BACKGROUND=1`, which hides the Dock icon. New e2e entry points should set it too.
 
 ## Preview security
 
