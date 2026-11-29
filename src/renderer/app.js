@@ -629,13 +629,17 @@ function createChatPane(main, pane) {
         <textarea rows="1" data-input></textarea>
         <div class="tools">
           <button class="icon-btn" data-attach title="Attach files. You can also drop or paste them.">＋</button>
-          <button class="model-btn" data-model aria-haspopup="listbox" title="Model, effort and speed"></button>
           <span class="folder-btn" data-folder></span>
-          <select class="level-select" data-level aria-label="Permissions">${permissionOptions()}</select>
           <span class="spacer"></span>
           <button class="steer-btn" data-steer hidden></button>
-          <button class="ctx-ring" data-context hidden></button>
           <button class="btn primary" data-send>Send</button>
+        </div>
+        <div class="composer-settings">
+          <button class="model-btn" data-model aria-haspopup="listbox" title="Model, effort and speed"></button>
+          <span class="spacer"></span>
+          <span class="level-pick"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5.5c0 4.4 3 7.6 7 9.5 4-1.9 7-5.1 7-9.5V6Z"/></svg>
+            <select class="level-select" data-level aria-label="Permissions">${permissionOptions()}</select></span>
+          <button class="ctx-ring" data-context hidden></button>
         </div>
         <input type="file" multiple hidden data-file>
       </div>`;
@@ -727,12 +731,12 @@ function createChatPane(main, pane) {
     const paintFolders = () => {
       const fb = $('[data-folder]', root);
       const cwd = t ? '' : nc.cwd;
-      const name = cwd ? ((nc.worktreeMode || state.settings.worktreeMode) === 'always' ? '⑂ ' + (nc.branch || 'New worktree') : cwd.split('/').filter(Boolean).pop() || cwd) : 'Add folder';
+      const name = cwd ? ((nc.worktreeMode || state.settings.worktreeMode) === 'always' ? '⑂ ' + (nc.branch || 'New worktree') : cwd.split('/').filter(Boolean).pop() || cwd) : '';
       const hint = t ? 'Add a folder to this session. The original working folder and attachments stay in place.'
         : cwd || 'Choose a working folder or leave it empty to use a separate session folder.';
-      fb.innerHTML = `<button class="btn small ghost" data-pick title="${esc(hint)}" ${busy ? 'disabled' : ''}>
+      fb.innerHTML = `<button class="${name ? 'btn small ghost' : 'icon-btn'}" data-pick title="${esc(hint)}" ${name ? '' : 'aria-label="Add folder"'} ${busy ? 'disabled' : ''}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h6l3 3h7a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Zm0 3h18"/></svg>
-        <span>${esc(name)}</span></button>${cwd ? '<button class="x" data-clear title="Use a separate session folder">×</button>' : ''}`;
+        ${name ? `<span>${esc(name)}</span>` : ''}</button>${cwd ? '<button class="x" data-clear title="Use a separate session folder">×</button>' : ''}`;
       $('[data-pick]', fb).onclick = async () => {
         const p = await attempt(() => api.pickFolder(cwd || undefined));
         if (!p || !root.isConnected) return;
@@ -843,10 +847,7 @@ function createChatPane(main, pane) {
     const t = state.tasks.get(key);
     const who = agentLabel(t ? t.agent : state.newConv.agent);
     const busy = isBusy(t);
-    input.placeholder = t?.status === 'waiting' ? `${who} is waiting for your answer above. Messages you send now are queued.`
-      : t?.status === 'queued' ? 'This session is queued. Messages you send now go out in order.'
-      : busy ? `${who} is working. Your message goes out when this turn ends.`
-      : `Message ${who}…`;
+    input.placeholder = busy ? 'Queue a message…' : `Message ${who}…`;
     $('[data-send]', root).textContent = busy ? 'Queue' : 'Send';
     input.disabled = $('[data-send]', root).disabled = $('[data-attach]', root).disabled = sending.has(key);
     paintSteer(key);

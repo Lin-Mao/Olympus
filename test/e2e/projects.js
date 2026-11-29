@@ -66,7 +66,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await fill('#composer [data-level]', 'read', 'change');
   await click('[data-sg]');
   assert.equal(await js(`${sel('#composer [data-level]')}.value`), 'read');
-  assert.ok(await js(`${sel('#composer [data-pick]')}.textContent.includes('Add folder')`));
+  assert.ok(await js(`${sel('#composer [data-pick]')}.ariaLabel === 'Add folder'`));
   await type('#chat-main [data-input]', 'Compare decode performance');
   await waitFor(`${sel('.project-block .session-row.selected')} && !${sel('#chat-timeline .working')} && ${sel('#chat-timeline .ev.text')}`);
   const entry = await js("window.olympus.tasks.list().then(tasks => tasks.find(t => t.title === 'Compare decode performance'))");

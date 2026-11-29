@@ -69,11 +69,10 @@ body.resizing iframe {pointer-events:none}
   .chat-head h1 {flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .ws-group .chat-head,.ws-group .chat-facts,.ws-group .chat-timeline,.session-start {padding-inline:12px}
   .composer2 {margin-inline:9px}
-  .composer2 .tools {gap:4px}
   .ws-head {padding-inline:5px;gap:2px}
   .ws-head .icon-btn {width:22px}
   .session-welcome h2 {font-size:22px}
-  .session-welcome .composer2 {padding-inline:8px}
+  .session-welcome .composer2 {--pad-x:10px}
   .ws-group .chat-facts {flex-wrap:wrap}
 }
 @media (max-width:1220px){
@@ -84,23 +83,12 @@ body.resizing iframe {pointer-events:none}
 #view-chat.overlay-files #explorer {position:absolute;inset:0 0 0 auto;z-index:9;box-shadow:-6px 0 16px #0002}
 #view-chat.overlay-files #tree-resize {display:none}
 
-@container group (max-width:550px) {
-  .composer2 .folder-btn .btn span {display:none}
-  .composer2 .folder-btn .btn {padding:5px 6px}
-  .composer2 .model-btn {max-width:115px;min-width:0}
-  .composer2 .mb-effort {display:none}
-  .composer2 [data-send] {margin-left:auto}
-  .composer2 .level-select {max-width:105px}
-  .composer2 .ctx-ring {margin-left:0}
+@container group (max-width:470px) {
+  .steer-btn kbd {display:none}
+  .folder-btn {max-width:150px}
 }
-@container group (max-width:390px) {
-  .composer2 .tools .model-btn {max-width:50px;padding-inline:5px}
-  .composer2 .mb-name {display:none}
-  .composer2 .tools [data-send] {padding-inline:8px}
-  .composer2 .tools [data-attach] {width:24px}
-  .composer2 .tools {gap:3px}
-  .composer2 .level-select {max-width:84px}
+@container group (max-width:420px) {
+  .composer-settings .mb-effort, .composer-settings .mb-speed {display:none}
   .chat-facts .session-project {max-width:122px}
   .composer2 .att-chip {max-width:100%}
-  .composer2 .tools {row-gap:8px}
 }

@@ -113,6 +113,7 @@ async function drive(win) {
   await waitFor(`document.querySelector('#chat-timeline .working')`);
   await type('#chat-main [data-input]', 'And how many experts are active per token?');
   await waitFor(`document.querySelector('#chat-main .pending-item')`);
+  assert.equal(await js(`document.querySelector('#composer [data-input]').placeholder`), 'Queue a message…');
   await shot('a-chat-queued');
   report.queuedShown = await js(`document.querySelector('#chat-main .pending-item .ptext').textContent`);
   report.firstBubbleWhileThinking = await js(`document.querySelector('#chat-timeline .ev.user')?.textContent`);
@@ -235,6 +236,29 @@ async function drive(win) {
   await waitFor(`document.querySelector('#chat-timeline .ev.req.open')`);
   await sleep(300);
   await shot('d-task-approval');
+  // The message box keeps its two rows, with nothing cut off or overlapping, down to the narrowest split.
+  await js(`(() => {
+    document.querySelector('#composer [data-model] .mb-name').outerHTML = '<span class="mb-name">GPT-6.3-Astra</span><span class="mb-effort">Extra high</span><span class="mb-flag fast">⚡<span class="mb-speed"> Ultrafast</span></span>';
+    document.querySelector('#composer [data-level]').value = 'edits';
+  })()`);
+  for (const width of [860, 540, 400, 324]) {
+    await js(`(() => { const g = document.querySelector('#composer').closest('.ws-group'); g.style.flex = 'none'; g.style.width = '${width}px'; })()`);
+    await sleep(150);
+    const bad = await js(`(() => {
+      const out = [];
+      for (const row of document.querySelectorAll('#composer .tools, #composer .composer-settings')) {
+        const box = row.getBoundingClientRect();
+        const items = [...row.children].filter((e) => e.offsetWidth && !e.classList.contains('spacer')).map((e) => [e.className, e.getBoundingClientRect()]);
+        if (box.height > 40 || row.scrollWidth > row.clientWidth + 1) out.push([row.className, box.height, row.scrollWidth, row.clientWidth]);
+        items.forEach(([name, r], i) => { if (r.right > box.right + 1 || (i && r.left < items[i - 1][1].right - 1)) out.push([name, r.left, r.right]); });
+      }
+      return out;
+    })()`);
+    assert.deepEqual(bad, [], `message box at ${width}px`);
+    await shot(`d2-composer-${width}`);
+  }
+  await js(`document.querySelector('#composer').closest('.ws-group').removeAttribute('style')`);
+  await js(`document.querySelector('#composer [data-level]').value = 'ask'`);
   report.approval = await js(`document.querySelector('#chat-timeline .ev.req.open .req-sum')?.textContent`);
   report.statusWhileWaiting = await js(`document.querySelector('.status-pill.waiting')?.textContent`);
   report.waiting = await js("document.querySelector('#sb-waiting').textContent");

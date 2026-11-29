@@ -15,7 +15,7 @@ module.exports = async function testLive({ js, waitFor, shot, projCwd }) {
     rows.push({ ...base, type: 'assistant', timestamp: at(s), message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: `t${i}`, name: 'Bash', input: { command: `bench --run ${i}` } }] } });
     rows.push({ ...base, type: 'user', timestamp: at(s - 30), message: { content: [{ type: 'tool_result', tool_use_id: `t${i}` }] } });
   }
-  rows.push({ ...base, type: 'assistant', timestamp: at(12), message: { model: 'claude-opus-5-5', usage: { input_tokens: 10, cache_read_input_tokens: 120000, output_tokens: 50 }, stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'z', name: 'Bash', input: { command: 'bench --final' } }] } });
+  rows.push({ ...base, type: 'assistant', timestamp: at(40), message: { model: 'claude-opus-5-5', usage: { input_tokens: 10, cache_read_input_tokens: 120000, output_tokens: 50 }, stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'z', name: 'Bash', input: { command: 'bench --final' } }] } });
   fs.writeFileSync(log, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
   fs.mkdirSync(path.join(home, 'sessions'), { recursive: true });
   // Any live process that is not part of Olympus will do.

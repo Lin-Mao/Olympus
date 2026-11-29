@@ -75,7 +75,7 @@ export function createModelPicker({ api, rememberedModel, getPlan }) {
     const speed = m?.speeds.find((s) => s.tier === speedId(v))?.label || speedId(v);
     return `${agentIcon(v.agent)}<span class="mb-name">${esc(name)}</span>${effort ? `<span class="mb-effort">${esc(effort)}</span>` : ''}`
       + `${v.ultracode ? '<span class="mb-flag" title="Ultracode on">✦</span>' : ''}`
-      + `${v.fast ? `<span class="mb-flag fast ${warn ? 'warn' : ''}" title="${esc(warn || speed)}">⚡ ${esc(speed)}</span>` : ''}<span class="mb-caret">⌄</span>`;
+      + `${v.fast ? `<span class="mb-flag fast ${warn ? 'warn' : ''}" title="${esc(warn || speed)}">⚡<span class="mb-speed"> ${esc(speed)}</span></span>` : ''}<span class="mb-caret">⌄</span>`;
   }
 
   let pop = null;
