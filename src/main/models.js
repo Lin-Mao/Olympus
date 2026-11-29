@@ -34,6 +34,10 @@ function claudeNames(m) {
   return { name, short: name, description: m.description || '' };
 }
 
+// Claude Code still lists Fast for Opus 4.8, but Anthropic removed it on 2026-11-30 and rejects
+// those requests. The model itself still runs at standard speed.
+const fastRemoved = (id) => /^claude-opus-4-8\b/.test(id || '');
+
 function mapClaude(list) {
   const out = [];
   for (const m of list || []) {
@@ -48,7 +52,7 @@ function mapClaude(list) {
       resolved: m.resolvedModel || '',
       efforts: m.supportsEffort ? (m.supportedEffortLevels || []) : [],
       defaultEffort: null,
-      speeds: m.supportsFastMode ? [{ tier: 'fast', label: 'Fast', note: 'Uses extra usage credits even when your plan has usage left.' }] : [],
+      speeds: m.supportsFastMode && !fastRemoved(m.resolvedModel || m.value) ? [{ tier: 'fast', label: 'Fast', note: 'Uses extra usage credits even when your plan has usage left.' }] : [],
       ultracode: !!m.supportsEffort,
       more: !!m.overflow,
       isDefault,
@@ -96,6 +100,7 @@ class ModelCatalog {
     // Older catalogs retained only the first speed. Refresh on first use, keeping an offline fallback.
     for (const catalog of Object.values(this.cache)) {
       for (const model of catalog.models || []) {
+        if (fastRemoved(model.resolved || model.id)) model.speeds = [];
         if (model.speeds) continue;
         model.speeds = model.fast ? [model.fast] : [];
         catalog.at = 0;

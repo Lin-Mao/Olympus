@@ -218,6 +218,16 @@ test('a recent Fast-only catalog is refreshed immediately and still works offlin
   assert.equal(fresh.models[0].speeds[1].tier, 'ultrafast');
 });
 
+test('Opus 4.8 stays available without the Fast speed Anthropic removed', () => {
+  const { ModelCatalog, mapClaude } = require('../src/main/models');
+  const listed = mapClaude([{ value: 'claude-opus-4-8', supportsFastMode: true }, { value: 'claude-opus-5', supportsFastMode: true }]);
+  assert.deepStrictEqual(listed.map((m) => [m.id, m.speeds.length]), [['claude-opus-4-8', 0], ['claude-opus-5', 1]]);
+  // A list saved before this change is corrected as it loads.
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-models-'));
+  fs.writeFileSync(path.join(dataDir, 'model-catalog.json'), JSON.stringify({ claude: { at: 1, models: [{ id: 'claude-opus-4-8', speeds: [{ tier: 'fast' }] }] } }));
+  assert.deepStrictEqual(new ModelCatalog({ dataDir }).cache.claude.models[0].speeds, []);
+});
+
 test('Codex preserves all model speed tiers, steers the same turn and resets speed', async () => {
   const { mapCodex: catalog, mapClaude } = require('../src/main/models');
   const [model] = catalog([{ model: 'test', serviceTiers: [{ id: 'default' }, { id: 'priority', name: 'Fast' }, { id: 'ultrafast', name: 'Ultrafast' }] }]);
