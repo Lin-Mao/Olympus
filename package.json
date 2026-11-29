@@ -7,6 +7,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
+    "dist:mac": "bash scripts/dist-mac.sh",
     "test": "node --test test/*.test.js",
     "postinstall": "node -e \"for(const a of ['arm64','x64'])try{require('fs').chmodSync(require('path').join('node_modules/node-pty/prebuilds/darwin-'+a,'spawn-helper'),0o755)}catch{}\"",
     "test:sdk": "node test/e2e/claude-sdk-smoke.js",

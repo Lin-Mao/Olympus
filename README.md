@@ -39,7 +39,13 @@ npm install
 npm start
 ```
 
-Requires Node 20+. Claude conversations run on the Claude Agent SDK and the Claude Code runtime bundled with it; sign in once with `claude` in a terminal. Codex conversations need the `codex` CLI on your PATH (or set its path in Settings) and a `codex login`.
+Development requires Node 22.12 or newer. Claude conversations run on the Claude Agent SDK and its bundled Claude Code runtime. Sign in once with `claude` in a terminal. Codex conversations need the `codex` CLI on your PATH (or set its path in Settings) and a `codex login`.
+
+## Build for Apple Silicon
+
+On an Apple Silicon Mac with arm64 Node.js and the Xcode Command Line Tools, run `npm ci` and then `npm run dist:mac`. Open `dist/Olympus-<version>-arm64.dmg` and drag Olympus to Applications. The app is ad hoc signed for local use and has no Apple notarization.
+
+The sidebar uses `assets/olympus.svg`. To regenerate the Dock icon after changing the SVG, run `sips -s format png -z 1024 1024 assets/olympus.svg --out assets/olympus.png`. The build creates the multi-resolution macOS icon from this PNG.
 
 ## How it talks to the agents
 
