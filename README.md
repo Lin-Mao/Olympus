@@ -96,8 +96,12 @@ When a turn ends, the same small model rewrites the session's card: Haiku for Cl
 
 ## Usage readings
 
-- Claude: limits reported during your conversations, plus `GET api.anthropic.com/api/oauth/usage` every 15 minutes using Claude Code's saved sign-in (macOS Keychain item `Claude Code-credentials`, else `~/.claude/.credentials.json`). This endpoint is undocumented and may change; turn polling off in Settings.
-- Codex: `account/rateLimits/read` and `account/rateLimits/updated` from `codex app-server`.
+Open the usage bar and click **Refresh** to check both accounts before sending a message. Each provider allows one manual check per minute in Olympus. The button shows a countdown when neither can refresh, or names the available provider when only one can. Errors and empty replies leave the last reading and its timestamp intact. **Earlier reading** marks a window omitted from the latest update.
+
+By default, Olympus automatically checks each account at most once an hour when conversation readings are stale. Set the interval to 0 for manual checks only. Failed requests can delay the next check.
+
+- Claude reports limits during conversations. Direct checks use `GET api.anthropic.com/api/oauth/usage` with Claude Code's saved sign-in (macOS Keychain item `Claude Code-credentials`, else `~/.claude/.credentials.json`). This endpoint is undocumented and may change. Disabling Claude account checks in Settings also disables manual checks for Claude.
+- Codex supplies `account/rateLimits/read` and `account/rateLimits/updated` through `codex app-server`.
 
 ## Data
 

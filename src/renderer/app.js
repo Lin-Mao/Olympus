@@ -1561,6 +1561,30 @@ function toggleUsagePopover() {
   setTimeout(() => document.addEventListener('click', () => pop.remove(), { once: true }), 0);
 }
 
+// Keep the countdown local. Replacing the button on each tick would lose clicks and focus.
+let usageTimer;
+function updateRefreshButton() {
+  clearTimeout(usageTimer);
+  const button = $('#u-refresh');
+  if (!button) return;
+  const providers = state.settings?.claudeUsagePolling === false ? ['codex'] : ['claude', 'codex'];
+  const now = Date.now();
+  const wait = (p) => Math.max(0, (state.usage?.[p]?.nextRefreshAt || 0) - now);
+  const checking = providers.some((p) => state.usage?.[p]?.refreshing);
+  const ready = providers.filter((p) => !wait(p));
+  const delay = Math.min(...providers.map(wait));
+  const duration = (ms) => ms > 60000 ? `${Math.ceil(ms / 60000)}m` : `${Math.ceil(ms / 1000)}s`;
+  button.disabled = checking || !ready.length;
+  button.textContent = checking ? 'Refreshing…' : delay ? `Refresh in ${duration(delay)}`
+    : ready.length === 1 ? `Refresh ${agentLabel(ready[0])}` : 'Refresh';
+  for (const p of providers) {
+    const ms = wait(p);
+    $(`[data-usage-wait="${p}"]`).textContent = !checking && ms > delay + 1000 ? ` · Retry in ${duration(ms)}` : '';
+  }
+  for (const el of $$('#usage-pop [data-usage-time]')) el.textContent = ago(Number(el.dataset.usageTime));
+  if (!checking) usageTimer = setTimeout(updateRefreshButton, providers.some(wait) ? 1000 : 30000);
+}
+
 function fillUsagePopover() {
   const pop = $('#usage-pop');
   const u = state.usage || {};
@@ -1571,24 +1595,30 @@ function fillUsagePopover() {
         <span class="u-label">${esc(w.label)}</span>
         <i class="u-bar wide ${level(w.usedPercent)}"><i style="width:${Math.min(100, w.usedPercent)}%"></i></i>
         <span class="u-pct">${Math.round(w.usedPercent)}% used · ${Math.max(0, 100 - Math.round(w.usedPercent))}% left</span>
-        <span class="u-reset">${w.resetsAt ? `resets in ${untilText(w.resetsAt)} <span class="muted">(${new Date(w.resetsAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })})</span>` : ''}</span>
+        <span class="u-reset">${w.earlier ? 'Earlier reading' : ''}${w.earlier && w.resetsAt ? ' · ' : ''}${w.resetsAt ? `resets in ${untilText(w.resetsAt)} <span class="muted">(${new Date(w.resetsAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })})</span>` : ''}</span>
       </div>`).join('');
     const credits = p.credits ? `<div class="u-note">${p.credits.balance != null ? `Credits: ${esc(String(p.credits.balance))}` : `Extra usage: ${esc(String(p.credits.used ?? '?'))} of ${esc(String(p.credits.limit ?? '?'))}`}</div>` : '';
+    const disabled = key === 'claude' && state.settings?.claudeUsagePolling === false;
+    const last = p.updatedAt ? `Updated <span data-usage-time="${p.updatedAt}"></span> · from ${p.source === 'chat' ? 'a live conversation' : 'your account'}` : 'No reading yet';
     return `<div class="u-sec">
       <div class="u-title"><b>${name}</b>${p.plan ? ` <span class="badge">${esc(p.plan)}</span>` : ''}${p.blocked ? ' <span class="badge err">limit reached</span>' : ''}</div>
-      ${rows || `<div class="u-note">${esc(p.error || 'No reading yet.')}</div>`}
-      ${p.windows.length && p.error ? `<div class="u-note">${esc(p.error)}</div>` : ''}
+      ${rows}
+      ${disabled ? '<div class="u-note">Claude account checks are off in Settings. Only conversations update this reading.</div>'
+        : p.error && !p.refreshing ? `<div class="u-note">${esc(p.error)}</div>` : ''}
       ${credits}
-      <div class="u-note muted">${p.updatedAt ? `Updated ${ago(p.updatedAt)} · from ${p.source === 'chat' ? 'a live conversation' : 'your account'}` : ''}</div>
+      <div class="u-note muted">${p.refreshing ? 'Checking your account…' : last}<span data-usage-wait="${key}"></span></div>
     </div>`;
   };
   pop.innerHTML = `${section('claude', 'Claude')}${section('codex', 'Codex (ChatGPT plan)')}
     <div class="u-foot"><span class="muted">Shared by every session and terminal on this account.</span><button class="btn small" id="u-refresh">Refresh</button></div>`;
-  $('#u-refresh').onclick = async () => {
-    $('#u-refresh').disabled = true;
+  updateRefreshButton();
+  $('#u-refresh').onclick = async (e) => {
+    clearTimeout(usageTimer);
+    e.currentTarget.disabled = true;
+    e.currentTarget.textContent = 'Refreshing…';
     const r = await attempt(() => api.usage.refresh());
-    if (r) { state.usage = r; renderUsage(); }
-    if ($('#u-refresh')) $('#u-refresh').disabled = false;
+    if (r) state.usage = r;
+    renderUsage();
   };
 }
 
