@@ -160,17 +160,15 @@ async function drive(win) {
 
   // Speed choices follow the model. Changing an existing session rebuilds the composer.
   await js(`document.querySelector('#composer [data-model]').click()`);
-  await waitFor("document.querySelector('[data-speed] option[value=ultrafast]')");
+  await waitFor("document.querySelector('[data-speed=ultrafast]')");
   await js(`(() => {
     localStorage.setItem('olympus.speedAck.codex.ultrafast', '1');
-    const speed = document.querySelector('[data-speed]');
-    speed.value = 'ultrafast';
-    speed.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector('[data-speed=ultrafast]').click();
   })()`);
   await waitFor("document.querySelector('#composer [data-model]').textContent.includes('Ultrafast')");
   await shot('c-speed');
   await js("document.querySelector('[data-id=gpt-fake-mini]').click()");
-  await waitFor("document.querySelector('[data-speed]').disabled && !document.querySelector('#composer .mb-flag.fast')");
+  await waitFor("!document.querySelector('[data-speed]') && !document.querySelector('#composer .mb-flag.fast')");
   await js("document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))");
   await type('#composer [data-input]', 'hold for steer');
   await waitFor("document.querySelector('#composer [data-steer]:not([hidden]) kbd')");
