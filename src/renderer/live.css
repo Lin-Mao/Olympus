@@ -1,6 +1,6 @@
 /* Live view. State colors are checked for color-blind separation on both themes.
    --live-needs marks "needs you" across the app; --needs-text is its readable shade for words. */
-:root { --live-needs: #d95926; --live-tool: #3987e5; --live-model: #199e70; --live-idle: #3a404b; --needs-text: #f0885c; }
+:root { --live-needs: #d95926; --live-tool: #3987e5; --live-model: #199e70; --live-queued: #708DA6; --live-idle: #3a404b; --needs-text: #f0885c; }
 @media (prefers-color-scheme: light) {
   :root { --live-needs: #eb6834; --live-tool: #2a78d6; --live-model: #1baf7a; --live-idle: #d3d7de; --needs-text: #b5461a; }
 }
@@ -15,6 +15,8 @@
 .live-cell.needs { background: var(--live-needs); }
 .live-cell.tool { background: var(--live-tool); }
 .live-cell.model { background: var(--live-model); }
+.live-cell.queued { background: var(--live-queued); }
+.live-legend .queued, .live-state .queued { background: transparent; border: 2px solid var(--live-queued); }
 .live-cell.idle { background: var(--live-idle); }
 .live-legend .live-cell, .live-state .live-cell { width: 10px; height: 10px; flex: none; }
 .live-body { flex: 1; overflow-y: auto; padding: 10px 14px 28px; }
@@ -44,7 +46,7 @@
 .live-what .name .agent-mark { flex: none; display: inline-flex; }
 .live-what .name .agent-mark .agent-ico { width: 16px; height: 16px; margin: 0; vertical-align: 0; }
 .live-what .hide { flex: none; visibility: hidden; color: var(--text-3); font-size: 15px; line-height: 1; padding: 0 4px; border-radius: 4px; }
-.live-row:hover .hide { visibility: visible; }
+.live-row[data-state=idle]:hover .hide { visibility: visible; }
 .live-what .hide:hover { color: var(--text); background: var(--bg-4); }
 .live-body h2.fold { cursor: pointer; user-select: none; }
 .live-body h2.fold:hover { color: var(--text); }
@@ -55,6 +57,7 @@
 .live-strip .live-cell { margin-right: 1px; border-radius: 1px; }
 /* Too narrow for gaps: one continuous band. */
 @container (max-width: 420px) { .live-strip .live-cell { margin-right: 0; border-radius: 0; } }
+.live-strip .live-cell.queued { height: 13px; align-self: end; }
 .live-strip .live-cell.idle { height: 6px; align-self: end; }
 .live-empty { padding: 40px 10px; text-align: center; }
 .live-tip { position: fixed; z-index: 60; max-width: 420px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg-2); box-shadow: 0 6px 20px rgba(0,0,0,.25); font-size: 12px; pointer-events: none; overflow-wrap: anywhere; }

@@ -3,7 +3,7 @@
 //   Sessions started elsewhere: read-only, from what the CLIs leave on disk.
 //     Claude Code: <claude home>/sessions/<pid>.json (busy / idle / waiting) plus the transcript
 //     Codex:       rollout files a running codex process holds open (found with lsof)
-// States: needs (waiting for you), tool, model, idle.
+// States: needs (waiting for you), tool, model, queued (Olympus only), idle.
 // Codex does not log approval prompts, so an outside Codex session that is waiting for one shows
 // as `tool`. On macOS, nettop tells whether data is arriving from the model while in `model`.
 const { EventEmitter } = require('events');
@@ -78,11 +78,24 @@ class Activity {
 
   turn(t) { this.open.clear(); this.inTurn = true; this.settle(t); }
   end(t, label = '') { this.open.clear(); this.inTurn = false; this.t = t; this.timeline.push('idle', t, label); }
+  queue(t, label) {
+    // The reason can change during one wait. Keep the original elapsed time
+    // while recording each reason at the correct place on the timeline.
+    if (this.timeline.last?.state === 'queued' && this.timeline.last.label === label) return;
+    if (this.timeline.last?.state !== 'queued') this.queuedSince = t;
+    this.open.clear();
+    this.inTurn = false;
+    this.t = t;
+    this.timeline.push('queued', t, label);
+  }
   start(id, call, t) { this.inTurn = true; this.open.set(id, call); this.settle(t); }
   finish(id, t) { this.open.delete(id); this.inTurn = true; this.settle(t); }
 
   current() {
-    if (!this.inTurn) return { state: 'idle', label: this.timeline.last?.state === 'idle' ? this.timeline.last.label : '' };
+    if (!this.inTurn) {
+      const last = this.timeline.last;
+      return { state: last?.state === 'queued' ? 'queued' : 'idle', label: last?.label || '' };
+    }
     const calls = [...this.open.values()];
     const ask = calls.find((c) => c.needs);
     if (ask) return { state: 'needs', label: ask.label };
@@ -367,8 +380,23 @@ class LiveMonitor extends EventEmitter {
   ownStatus(t) {
     if (!this.own.has(t.id) && !BUSY.has(t.status)) return;
     const a = this.ownActivity(t.id);
-    if (t.status === 'queued') a.end(Date.now(), 'Queued');
-    else if (!BUSY.has(t.status) && a.inTurn !== false) a.end(Date.now(), { failed: 'Stopped with an error', stopped: 'Stopped' }[t.status] || '');
+    if (t.status === 'queued') a.queue(Date.now(), this.queueLabel(t));
+    else if (!BUSY.has(t.status) && a.timeline.last?.state !== 'idle') {
+      a.end(Date.now(), { failed: 'Stopped with an error', stopped: 'Stopped' }[t.status] || '');
+    }
+  }
+
+  queueLabel(task) {
+    const reason = task.queuedFor;
+    if (reason?.kind === 'folder') {
+      const other = this.tasks.get(reason.id);
+      return other ? `Waiting for “${oneLine(other.title)}” to release the folder` : 'Waiting for the folder';
+    }
+    if (reason?.kind === 'worktree') return 'Waiting for the worktree operation to finish';
+    if (reason?.kind === 'slots') {
+      return `Waiting for a free slot (${this.tasks.slotsUsed()}/${this.tasks.settings.get().maxParallel})`;
+    }
+    return 'Queued';
   }
 
   // ---- everything else
@@ -442,7 +470,8 @@ class LiveMonitor extends EventEmitter {
       const on = base.pid ? this.traffic.receiving(base.pid, base.agent, cur.t, now) : null;
       label = on === null ? '' : on ? 'Receiving output' : 'No data from the model yet';
     }
-    return { ...base, state: cur.state, label, since: cur.t, cells: a.timeline.cells(now) };
+    const since = cur.state === 'queued' ? a.queuedSince : cur.t;
+    return { ...base, state: cur.state, label, since, cells: a.timeline.cells(now) };
   }
 
   async snapshot(now = Date.now()) {
@@ -452,6 +481,8 @@ class LiveMonitor extends EventEmitter {
     for (const t of this.tasks.list()) {
       const a = this.own.get(t.id);
       if (!a || !(t.live || BUSY.has(t.status))) continue;
+      // A blocker can be renamed without an update to the waiting task itself.
+      if (t.status === 'queued') a.queue(now, this.queueLabel(t));
       if (t.sessionId) ownSessions.add(t.sessionId);
       rows.push(this.row({
         key: `olympus:${t.id}`, source: 'olympus', agent: t.agent, openId: t.id, title: t.title, cwd: t.cwd, projectId: t.projectId || null,
@@ -488,7 +519,7 @@ class LiveMonitor extends EventEmitter {
       add('codex', sid, pid, file, names.get(sid));
     }
     for (const f of this.followers.keys()) if (!used.has(f)) this.followers.delete(f);
-    const rank = { needs: 0, tool: 1, model: 1, idle: 2 };
+    const rank = { needs: 0, tool: 1, model: 1, queued: 2, idle: 3 };
     // Working rows keep a steady order; idle ones are most recent first.
     return rows.sort((x, y) => rank[x.state] - rank[y.state] || (x.state === 'idle' ? y.since - x.since : x.key.localeCompare(y.key)));
   }

@@ -7,6 +7,7 @@ const STATES = {
   needs: { name: 'Needs you', group: 'Needs you' },
   tool: { name: 'Running a tool', group: 'Working' },
   model: { name: 'Model working', group: 'Working' },
+  queued: { name: 'Queued', group: 'Queued' },
   idle: { name: 'Idle', group: 'Idle' },
 };
 const CELL_MS = 30000;          // matches main/live.js: 120 blocks of 30 s = 1 hour
@@ -43,7 +44,7 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, p
         <div class="seg" data-agent-filter>${[['all', 'All'], ['claude', 'Claude'], ['codex', 'Codex']].map(([v, l]) => `<button data-v="${v}">${l}</button>`).join('')}</div>
         <div class="seg" data-group-by><button data-v="state">By state</button><button data-v="project">By project</button></div>
       </div>
-      <div class="live-legend">${['needs', 'tool', 'model', 'idle'].map((s) => `<span><i class="live-cell ${s}"></i>${STATES[s].name}</span>`).join('')}</div>
+      <div class="live-legend">${Object.keys(STATES).map((s) => `<span><i class="live-cell ${s}"></i>${STATES[s].name}</span>`).join('')}</div>
     </header>
     <div class="live-body">
       <div class="live-axis"><span class="live-scale"><span>${WINDOW_MIN / 60} h ago</span><span>now</span></span></div>
@@ -138,7 +139,7 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, p
       if (strip.children[i].className !== cls) strip.children[i].className = cls;
     });
     const min = (st) => Math.round(r.cells.filter((c) => c?.state === st).length * CELL_MS / 60000);
-    strip.setAttribute('aria-label', `Last ${WINDOW_MIN} minutes: tools ${min('tool')} min, model ${min('model')} min, needed you ${min('needs')} min, idle ${min('idle')} min`);
+    strip.setAttribute('aria-label', `Last ${WINDOW_MIN} minutes: tools ${min('tool')} min, model ${min('model')} min, needed you ${min('needs')} min, queued ${min('queued')} min, idle ${min('idle')} min`);
   }
 
   function render() {
@@ -175,7 +176,7 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, p
       }
       groups.push(...[...byProject.values()].sort((a, b) => b.project - a.project || (a.id === 'none') - (b.id === 'none') || a.title.localeCompare(b.title)));
     } else {
-      for (const g of ['Needs you', 'Working', 'Idle']) groups.push({ id: `s:${g}`, title: g, rows: active.filter((r) => STATES[r.state].group === g) });
+      for (const g of ['Needs you', 'Working', 'Queued', 'Idle']) groups.push({ id: `s:${g}`, title: g, rows: active.filter((r) => STATES[r.state].group === g) });
     }
     const long = shown.filter(longIdle);
     groups.push({ id: 'long', title: 'Idle for over an hour', rows: long, fold: true });
@@ -209,7 +210,9 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, p
     for (const [key, node] of nodes) if (!shown.some((r) => r.key === key)) { node.remove(); if (!rows.some((r) => r.key === key)) nodes.delete(key); }
 
     const working = rows.filter((r) => r.state === 'tool' || r.state === 'model').length;
-    text(el.querySelector('.live-sum'), rows.length ? `${needs ? `${needs} need${needs === 1 ? 's' : ''} you · ` : ''}${working} working · ${rows.length} open` : '');
+    const queued = rows.filter((r) => r.state === 'queued').length;
+    const counts = [needs && `${needs} need${needs === 1 ? 's' : ''} you`, `${working} working`, queued && `${queued} queued`, `${rows.length} open`];
+    text(el.querySelector('.live-sum'), rows.length ? counts.filter(Boolean).join(' · ') : '');
     const empty = el.querySelector('.live-empty');
     empty.hidden = !!shown.length;
     el.querySelector('.live-axis').hidden = !shown.length;
@@ -226,7 +229,7 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, p
     for (const r of next) {
       const was = before.get(r.key);
       if (r.state !== 'idle') unseen.delete(r.key);
-      else if (was && was !== 'idle') unseen.add(r.key);
+      else if (was && was !== 'idle' && !(was === 'queued' && r.label === 'Stopped')) unseen.add(r.key);
       before.set(r.key, r.state);
     }
     for (const key of before.keys()) if (!next.some((r) => r.key === key)) { before.delete(key); unseen.delete(key); }

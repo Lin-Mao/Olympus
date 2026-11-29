@@ -119,6 +119,7 @@ class TaskManager extends EventEmitter {
       try {
         const t = JSON.parse(fs.readFileSync(path.join(this.dir, id, 'task.json'), 'utf8'));
         if (BUSY.has(t.status)) { t.status = 'stopped'; t.error = 'Olympus was closed while this conversation was working.'; }
+        delete t.queuedFor;
         t.openRequests = [];
         t.pending = t.pending || [];
         t.live = false;
@@ -391,6 +392,7 @@ class TaskManager extends EventEmitter {
     task.pending = task.pending.filter((p) => p.id !== pendingId);
     if (!task.pending.length && task.status === 'queued') {
       this.queue = this.queue.filter((taskId) => taskId !== id);
+      delete task.queuedFor;
       task.status = 'stopped';
     }
     this.save(task);
@@ -787,6 +789,7 @@ class TaskManager extends EventEmitter {
     const t = this.must(id);
     if (t.status === 'queued') {
       this.queue = this.queue.filter((q) => q !== id);
+      delete t.queuedFor;
       t.status = 'stopped';
       this.save(t);
       return;

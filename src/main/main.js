@@ -122,7 +122,12 @@ app.whenReady().then(async () => {
     return { agents: bins, sources: history.sources(env), dataDir, platform: process.platform };
   });
   handle('settings:get', () => settings.get());
-  handle('settings:set', (patch) => settings.set(patch));
+  handle('settings:set', (patch) => {
+    const previous = settings.get().maxParallel;
+    const saved = settings.set(patch);
+    if (saved.maxParallel !== previous) tasks.pumpQueue();
+    return saved;
+  });
   handle('dialog:folder', async (defaultPath) => {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], defaultPath });
     return r.canceled ? null : r.filePaths[0];

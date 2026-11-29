@@ -46,6 +46,8 @@ Choose **Settings → Sessions → Worktree mode** or override it for one new se
 - **Queue** keeps writers in the same folder and runs them in turn. Choose this for successive edits to the same document.
 - **Always Worktree** creates a worktree for a selected Git folder even when it is free. Supply a new branch name or let Olympus generate one.
 
+**Live → Queued** shows sessions waiting for a shared folder, a worktree operation or a free writer slot. The second line names the blocking session or shows occupied slots and the configured limit. A blue-gray outline marks the current wait, and half-height bars show past waits. Changing the parallel session limit rechecks pending work immediately. A follow-up message waiting behind an active turn leaves that session's Live status unchanged.
+
 Worktrees start at the current commit. By default, Olympus places them under `<repo>-worktrees/` beside the repository. To keep them inside a repository, add `/.local/` to its Git ignore rules and create `.local/worktrees/` at the repository root. Olympus uses that directory when both folders are real directories and Git ignores the worktree location.
 
 **Review changes** shows tracked differences and lists untracked files by name. Confirm a local merge only after reviewing the files. **Commit & merge** includes all listed changes. **Discard** moves the checkout to Trash and keeps the conversation for reference. Unmerged branches are retained. Deleting a conversation leaves its worktree on disk.
