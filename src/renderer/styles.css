@@ -489,15 +489,15 @@ body.resizing iframe { pointer-events: none; }
 .mp-check { color: var(--text-2); }
 .mp-sep { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); padding: 10px 10px 4px; }
 .mp-note { color: var(--text-3); font-size: 12.5px; padding: 10px; }
-.mp-note.inline { padding: 0; flex: 1; }
+.mp-note.inline { padding: 0; }
 .mp-foot { padding: 12px; border-top: 1px solid var(--line); overflow-y: auto; flex: none; max-height: 65%; }
-.mp-controls, .mp-speed { display: flex; align-items: center; gap: 10px; }
-.mp-speed { justify-content: space-between; margin-top: 12px; font-weight: 550; }
-.mp-speed select { width: auto; max-width: 80%; padding: 5px 9px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--bg); font: inherit; font-weight: 400; }
-.mp-speed-note { margin-top: 7px; font-size: 12px; line-height: 1.4; color: var(--text-2); }
-.mp-speed-note.warn { color: var(--warn); }
+.mp-controls { display: grid; grid-template-columns: minmax(116px, auto) minmax(0, 1fr) auto; align-items: center; gap: 12px 10px; }
+.mp-speed-label { grid-column: 1; font-weight: 550; white-space: nowrap; }
+.mp-speed-label > span { font-weight: 400; color: var(--text-2); }
+.mp-speed-note { margin-top: 7px; font-size: 12px; line-height: 1.4; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-speed-note.warn { color: var(--warn); white-space: normal; }
 .mp-effort-label { border: 0; background: none; color: var(--text); font: inherit; font-weight: 550; min-width: 64px; text-align: left; padding: 0; cursor: pointer; white-space: nowrap; }
-.mp-slider { position: relative; flex: 1; height: 22px; margin: 0 11px; }
+.mp-slider { position: relative; height: 22px; margin: 0 11px; }
 .mp-slider::before { content: ''; position: absolute; left: -11px; right: -11px; top: 50%; height: 22px; transform: translateY(-50%); background: var(--bg-4); border-radius: 11px; }
 .mp-slider .mp-fill { position: absolute; left: -11px; top: 0; height: 22px; background: var(--text); border-radius: 11px; box-sizing: content-box; padding-right: 11px; }
 .mp-slider button { position: absolute; top: 50%; width: 6px; height: 6px; padding: 0; border: 0; border-radius: 50%; background: var(--text-3); transform: translate(-50%, -50%); cursor: pointer; }

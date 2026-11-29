@@ -1,5 +1,5 @@
 // Model picker: provider column, searchable model list, and a footer with the reasoning-effort
-// slider, Claude workflows and generation speed. The catalogs come from the CLIs (main/models.js).
+// and speed sliders and Claude workflows. The catalogs come from the CLIs (main/models.js).
 import { esc } from './md.js';
 import { agentIcon } from './icons.js';
 
@@ -34,16 +34,22 @@ function speedId(v) {
   return v.fastTier || (v.agent === 'codex' ? 'priority' : 'fast');
 }
 
-function speedOptions(model, v, plan) {
-  const choices = [{ tier: '', label: 'Standard', note: '' }, ...(model?.speeds || [])];
+// Every speed the model can run at, slowest first.
+function speedChoices(model, plan) {
   // Included Pro allowance, not token throughput or purchased credits.
   const proRates = plan === 'pro' && /^gpt-6\.2-(sol|astra)$/.test(model?.id)
     ? { '': 1, priority: 2, ultrafast: 6 } : {};
-  return choices.map(({ tier, label }) => {
-    const rate = proRates[tier];
-    const suffix = rate ? ` · ${rate}× plan usage` : '';
-    return `<option value="${esc(tier)}" ${tier === speedId(v) ? 'selected' : ''}>${esc(label + suffix)}</option>`;
-  }).join('');
+  return [{ tier: '', label: 'Standard', note: '' }, ...(model?.speeds || [])]
+    .map((s) => ({ ...s, rate: proRates[s.tier] ? `${proRates[s.tier]}× plan usage` : '' }));
+}
+
+// A row of stops filled up to the selected one. Each stop: { id, label, title }.
+function sliderHtml(name, attr, stops, idx, muted) {
+  const at = (i) => (i / Math.max(1, stops.length - 1)) * 100;
+  return `<div class="mp-slider ${muted ? 'default' : ''}" role="group" aria-label="${name}">
+    ${idx > 0 ? `<i class="mp-fill" style="width:${at(idx)}%"></i>` : ''}
+    ${stops.map((s, i) => `<button ${attr}="${esc(s.id)}" style="left:${at(i)}%" class="${i <= idx ? 'on' : ''} ${i === idx ? 'knob' : ''}" title="${esc(s.title)}" aria-label="${esc(s.label)}" aria-pressed="${i === idx}"></button>`).join('')}
+  </div>`;
 }
 
 export function createModelPicker({ api, rememberedModel, getPlan }) {
@@ -144,25 +150,38 @@ export function createModelPicker({ api, rememberedModel, getPlan }) {
       const shown = v.effort || m?.defaultEffort || '';
       const idx = levels.indexOf(shown);
       const foot = pop.querySelector('.mp-foot');
-      const selectedSpeed = m?.speeds.find((s) => s.tier === speedId(v));
-      const fastWarn = fastProblem(v) || (v.fast && m && !selectedSpeed ? 'Saved speed unavailable. Choose Standard to reset.' : '');
+      const speeds = speedChoices(m, getPlan(v.agent));
+      const speedIdx = speeds.findIndex((s) => s.tier === speedId(v));
+      const fastWarn = fastProblem(v) || (v.fast && m && speedIdx < 0 ? 'Saved speed unavailable. Choose Standard to reset.' : '');
+      // Standard has a line too, so the sliders stay put when the speed changes.
+      const speedNote = fastWarn || (speeds.length > 1 && speedIdx >= 0
+        ? (speedIdx ? [speeds[speedIdx].rate, speeds[speedIdx].note].filter(Boolean).join(' · ') : 'Normal speed and plan usage.') : '');
       foot.innerHTML = `
         <div class="mp-controls">
         <button class="mp-effort-label" data-effort-reset title="${v.effort ? 'Use the model’s default effort' : 'The model’s default effort'}">${esc(v.effort ? effortLabel(v.effort) : `Default${m?.defaultEffort ? ` (${effortLabel(m.defaultEffort)})` : ''}`)}</button>
-        ${levels.length ? `<div class="mp-slider ${v.effort ? '' : 'default'}" style="--n:${levels.length}">
-          <i class="mp-fill" style="width:${idx < 0 ? 0 : (idx / Math.max(1, levels.length - 1)) * 100}%"></i>
-          ${levels.map((l, i) => `<button data-level="${l}" style="left:${(i / Math.max(1, levels.length - 1)) * 100}%" class="${i <= idx ? 'on' : ''} ${i === idx ? 'knob' : ''}" title="${esc(effortLabel(l))}${m.effortNotes?.[l] ? ' · ' + esc(m.effortNotes[l]) : ''}"></button>`).join('')}
-        </div>` : '<span class="mp-note inline">This model has no effort setting.</span>'}
+        ${levels.length
+          ? sliderHtml('Effort', 'data-level', levels.map((l) => ({ id: l, label: effortLabel(l), title: effortLabel(l) + (m.effortNotes?.[l] ? ` · ${m.effortNotes[l]}` : '') })), idx, !v.effort)
+          : '<span class="mp-note inline">This model has no effort setting.</span>'}
         ${v.agent === 'claude' ? `<button class="mp-toggle ${v.ultracode ? 'on' : ''}" data-ultracode ${m && !m.ultracode ? 'disabled' : ''} title="Claude plans and runs multi-step workflows on its own, with sub-agents. Can use much more of your plan.">Ultracode</button>` : ''}
+        <span class="mp-speed-label"><span>Speed</span> ${esc(speeds[speedIdx]?.label || 'Unavailable')}</span>
+        ${speeds.length > 1 || v.fast
+          ? sliderHtml('Speed', 'data-speed', speeds.map((s) => ({ id: s.tier, label: s.label, title: [s.label, s.rate, s.note].filter(Boolean).join(' · ') })), speedIdx)
+          : '<span class="mp-note inline">No faster option for this model.</span>'}
         </div>
-        <label class="mp-speed">Speed
-          <select data-speed ${!m?.speeds.length && !v.fast ? 'disabled' : ''}>
-            ${v.fast && !selectedSpeed ? '<option selected disabled>Unavailable</option>' : ''}
-            ${speedOptions(m, v, getPlan(v.agent))}
-          </select>
-        </label>
-        ${fastWarn || selectedSpeed?.note ? `<div class="mp-speed-note ${fastWarn ? 'warn' : ''}">${esc(fastWarn || selectedSpeed.note)}</div>` : ''}`;
+        ${speedNote ? `<div class="mp-speed-note ${fastWarn ? 'warn' : ''}" title="${esc(speedNote)}">${esc(speedNote)}</div>` : ''}`;
       place();
+    }
+
+    async function setSpeed(tier) {
+      if (tier === speedId(v)) return;
+      const choice = speedChoices(find(v.agent, v.model), getPlan(v.agent)).find((s) => s.tier === tier);
+      const ack = `olympus.speedAck.${v.agent}.${tier}`;
+      if (tier && !localStorage.getItem(ack)) {
+        const cost = v.agent === 'codex' ? 'Uses more of your plan or credits.' : choice.note;
+        if (!confirm(`${[choice.label, choice.rate].filter(Boolean).join(' · ')}\n${cost}\n\nTurn it on?`)) return;
+        localStorage.setItem(ack, '1');
+      }
+      await apply({ fast: !!tier, fastTier: tier, fastState: null });
     }
 
     pop.addEventListener('click', async (e) => {
@@ -181,21 +200,9 @@ export function createModelPicker({ api, rememberedModel, getPlan }) {
           await apply({ agent, ...rememberedModel(agent), model: b.dataset.id, fastState: null });
         } else await apply({ model: b.dataset.id });
       } else if (b.dataset.level) await apply({ effort: b.dataset.level });
+      else if (b.hasAttribute('data-speed')) await setSpeed(b.dataset.speed);
       else if (b.hasAttribute('data-effort-reset')) { if (v.effort) await apply({ effort: '' }); }
       else if (b.hasAttribute('data-ultracode')) await apply({ ultracode: !v.ultracode });
-    });
-    pop.addEventListener('change', async (e) => {
-      if (!e.target.matches('[data-speed]')) return;
-      const tier = e.target.value;
-      const choice = find(v.agent, v.model)?.speeds.find((s) => s.tier === tier);
-      const ack = `olympus.speedAck.${v.agent}.${tier}`;
-      if (choice && !localStorage.getItem(ack)) {
-        const label = e.target.selectedOptions[0].textContent;
-        const cost = v.agent === 'codex' ? 'Uses more of your plan or credits.' : choice.note;
-        if (!confirm(`${label}\n${cost}\n\nTurn it on?`)) { render(); return; }
-        localStorage.setItem(ack, '1');
-      }
-      await apply({ fast: !!tier, fastTier: tier, fastState: null });
     });
     input.oninput = () => { query = input.value; render(); };
     input.onkeydown = (e) => {
