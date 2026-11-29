@@ -1,7 +1,7 @@
 import { createLibrary } from './library.js';
 import { createLive } from './live.js';
 import { cardHtml } from './session-card.js';
-import { agentIcon, decorateIcons } from './icons.js';
+import { agentIcon, agentMark, decorateIcons } from './icons.js';
 import { createModelPicker } from './model-picker.js';
 import { esc, renderMarkdown } from './md.js';
 import { createSide, previewBlocks, kindOf, kindIcon, kindLabel, uiIcon, fileOnDisk } from './preview.js';
@@ -63,7 +63,7 @@ function bytes(n) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 function agentLabel(a) { return a === 'codex' ? 'Codex' : 'Claude'; }
-const agentBadge = (a, extra = '') => `<span class="badge ${a}">${agentIcon(a)}${agentLabel(a)}${extra}</span>`;
+const agentBadge = (a) => `<span class="badge ${a}">${agentIcon(a)}${agentLabel(a)}</span>`;   // terminal tabs
 const isBusy = (t) => !!t && ['running', 'queued', 'stopping', 'waiting'].includes(t.status);
 const STATUS_LABEL = { running: 'working', waiting: 'needs you', queued: 'queued', stopping: 'stopping', done: 'idle', failed: 'error', stopped: 'stopped' };
 const AUTONOMY = {
@@ -225,7 +225,7 @@ function worktreeOptions(selected, inherit = false) {
 function sessionOptions(nc) {
   const dirs = [...nc.addDirs];
   const m = modal('Session options', `
-    <label class="field"><span>Title</span><input class="input" maxlength="200" id="c-title" value="${esc(nc.title)}" placeholder="Use the first message"></label>
+    <label class="field"><span>Title</span><input class="input" maxlength="200" id="c-title" value="${esc(nc.title)}" placeholder="Written for you"></label>
     <label class="field"><span>Model</span><input class="input" id="c-model" value="${esc(nc.model)}" placeholder="CLI default"></label>
     <label class="field"><span>Working folder <span class="muted">(optional)</span></span>
       <div class="folder-pick"><input class="input" id="c-folder" value="${esc(nc.cwd)}" placeholder="New folder in ${esc(tilde(state.settings.taskRoot))}"><button class="btn" id="c-pick">Choose…</button></div>
@@ -491,7 +491,7 @@ function renderConvMain() {
       <button class="icon-btn side-btn ${side.isOpen() ? 'on' : ''}" id="c-side" title="Preview and files" aria-label="Preview and files">${uiIcon('panel')}</button>
     </div>
     <div class="chat-facts">
-      ${agentBadge(t.agent, t.model ? ' · ' + esc(t.model) : '')}
+      ${agentMark(t.agent, agentLabel(t.agent) + (t.model ? ' · ' + esc(t.model) : ''))}
       <button class="btn small ghost session-project" title="Edit session or move to a project">${esc(library.project(t.projectId)?.name || 'No project')}</button>
       ${t.worktree && !t.worktree.removed ? `<button class="branch" id="review-worktree" title="Review changes, merge or discard">⑂ ${esc(t.worktreeBranch)} · Review changes</button>`
         : t.worktreeBranch ? `<span class="branch">⑂ ${esc(t.worktreeBranch)}</span>` : ''}
@@ -1322,7 +1322,7 @@ function renderHistList() {
     return `<div class="item ${state.hist.selected === s.file ? 'selected' : ''}" data-file="${esc(s.file)}">
       <div class="body">
         <div class="title">${esc(s.title)}</div>
-        <div class="meta">${agentBadge(s.agent)}<span>${ago(s.updatedAt)}</span><span>·</span><span class="path">${esc(tilde(s.cwd || ''))}</span></div>
+        <div class="meta">${agentMark(s.agent)}<span>${ago(s.updatedAt)}</span><span>·</span><span class="path">${esc(tilde(s.cwd || ''))}</span></div>
         ${snip ? `<div class="snippet">${highlight(snip, state.hist.query)}</div>` : ''}
       </div></div>`;
   }).join('');
@@ -1344,7 +1344,7 @@ async function selectSession(file) {
   main.innerHTML = `
     <div class="hist-head">
       <h1>${esc(s.title)}</h1>
-      <div class="facts">${agentBadge(s.agent)}<span>${esc(tilde(s.cwd || 'unknown folder'))}</span>${s.gitBranch ? `<span>⎇ ${esc(s.gitBranch)}</span>` : ''}<span>${new Date(s.updatedAt).toLocaleString()}</span><span>${bytes(s.size)}</span></div>
+      <div class="facts">${agentMark(s.agent)}<span>${esc(tilde(s.cwd || 'unknown folder'))}</span>${s.gitBranch ? `<span>⎇ ${esc(s.gitBranch)}</span>` : ''}<span>${new Date(s.updatedAt).toLocaleString()}</span><span>${bytes(s.size)}</span></div>
       <div class="actions">
         <button class="btn primary small" id="h-resume" ${s.cwd ? '' : 'disabled'}>Resume in terminal</button>
         <button class="btn small" id="h-task" ${s.cwd ? '' : 'disabled'}>Continue in Olympus</button>
@@ -1442,8 +1442,8 @@ async function renderSettings() {
     <h2>Session activity</h2>
     <label class="field"><span>Put an idle agent to sleep after (minutes)</span><input class="input" type="number" min="1" max="1440" data-k="idleMinutes" value="${s.idleMinutes}" style="width:100px"><div class="hint">The agent process stops to save memory; your next message wakes it with the full conversation.</div></label>
     <label class="field check"><input type="checkbox" data-k="notifications" ${s.notifications ? 'checked' : ''}> <span>Notify me when a conversation finishes or needs me (only while Olympus is in the background)</span></label>
-    <label class="field check"><input type="checkbox" data-k="sessionCards" ${s.sessionCards ? 'checked' : ''}> <span>Keep a short card for each session: one line for your last request, one for the result</span></label>
-    <p class="hint">After each turn a small model (Haiku for Claude, a small GPT model for Codex) reads an excerpt of the session and updates the card. This uses a little of that provider's plan. When off, you can still update a card by hand.</p>
+    <label class="field check"><input type="checkbox" data-k="sessionCards" ${s.sessionCards ? 'checked' : ''}> <span>Write a short title and card for each session: one line for your last request, one for the result</span></label>
+    <p class="hint">When a session starts and after each turn, a small model (Haiku for Claude, a small GPT model for Codex) reads an excerpt and updates them. Titles you write yourself are kept. This uses a little of that provider's plan. When off, you can still update a card by hand.</p>
     <label class="field check"><input type="checkbox" data-k="claudeUseInstalled" ${s.claudeUseInstalled ? 'checked' : ''}> <span>Run Claude conversations on my installed <code>claude</code> instead of the runtime bundled with Olympus</span></label>
     <h2>Usage</h2>
     <label class="field"><span>Ask the accounts for usage at most every (minutes)</span><input class="input" type="number" min="0" max="1440" data-k="usageCheckMinutes" value="${s.usageCheckMinutes ?? 60}" style="width:100px"><div class="hint">Readings that arrive during your conversations are free and always shown. Asking the accounts directly is kept rare (30 minutes at the least) so it does not look like scraping; 0 means only when you press Refresh. After an error or a "too many requests" answer Olympus waits longer each time, up to 6 hours.</div></label>

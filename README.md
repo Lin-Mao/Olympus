@@ -80,7 +80,9 @@ Change permissions in the message box. A session's permission applies only to th
 
 ## Session cards
 
-When a turn ends, a small model rewrites the session's card: Haiku for Claude sessions, a small GPT model from Codex's catalog for Codex sessions. It reads an excerpt (the first and latest messages, the last reply, the task list and the names of changed files), which goes only to the provider the session already uses. The call has no tools and is not saved to the CLI's history. It uses a little of your plan; turn it off in **Settings → Session activity** and use **Update** on a card when you want one. After an error Olympus waits 10 minutes before trying that provider again. Sessions started outside Olympus have no card yet.
+A new session gets a short title cut from your first message. A few seconds later a small model replaces it with a topic, and updates it if the topic changes. A title you write yourself is never replaced.
+
+When a turn ends, the same small model rewrites the session's card: Haiku for Claude sessions, a small GPT model from Codex's catalog for Codex sessions. It reads an excerpt (the first and latest messages, the last reply, the task list and the names of changed files), which goes only to the provider the session already uses. The call has no tools and is not saved to the CLI's history. It uses a little of your plan; turn it off in **Settings → Session activity** and use **Update** on a card when you want one. After an error Olympus waits 10 minutes before trying that provider again. Sessions started outside Olympus have no card yet.
 
 ## Usage readings
 
@@ -90,7 +92,7 @@ When a turn ends, a small model rewrites the session's card: Haiku for Claude se
 ## Data
 
 - Each conversation works in its own folder in `~/Olympus/` (configurable), or in the folder selected for the session. Olympus removes an automatically created folder if it is still empty when the session goes to sleep.
-- New automatic folders use a UTC date, two to five English keywords and four characters from the session ID, for example `2026-12-14-paper-analysis-a3f2`. The session title stays in its original language. Short English topics are processed locally. When needed, Macs with Swift and an available on-device Apple language model can translate or summarize the title or first line. Naming makes no extra Claude or Codex request. If no suitable label is available, Olympus uses `session`. Renaming or resuming a session keeps its original path.
+- New automatic folders use a UTC date, two to five English keywords and four characters from the session ID, for example `2026-12-14-paper-analysis-a3f2`. The session title is separate and stays in the language of your message. Short English topics are processed locally. When needed, Macs with Swift and an available on-device Apple language model can translate or summarize the title or first line. Naming makes no extra Claude or Codex request. If no suitable label is available, Olympus uses `session`. Renaming or resuming a session keeps its original path.
 - File versions for the preview: `tasks/<id>/versions/`, and attached files: `tasks/<id>/uploads/` (read-only), both inside Electron `userData`
 - Conversation records and event logs: Electron `userData` (`~/Library/Application Support/Olympus` on macOS)
 

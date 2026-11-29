@@ -19,6 +19,7 @@ const { normalizeLevel } = require('./sessions/policy');
 const { ArtifactStore, isDocument, relInside, changedSince, kindOf } = require('./artifacts');
 const { saveUploads, withAttachmentNote, safeName, PREFIX: UPLOADS } = require('./attachments');
 const { folderKeywords, englishKeywords, slugify } = require('./folder-name');
+const { shortTitle, fromMessage } = require('./titles');
 
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
@@ -115,7 +116,13 @@ class TaskManager extends EventEmitter {
         delete t.mode;
         t.addDirs ||= [];
         t.uploadsDir = this.uploadsDir(t.id);
-        t.seq = this.events(t.id).reduce((m, e) => Math.max(m, e.seq || 0), 0);
+        const events = this.events(t.id);
+        t.seq = events.reduce((m, e) => Math.max(m, e.seq || 0), 0);
+        if (t.autoTitle === undefined) {   // titles used to be the whole first line
+          const first = events.find((e) => e.kind === 'user')?.text;
+          t.autoTitle = fromMessage(t.title, first) ? 'message' : null;
+          if (t.autoTitle) t.title = shortTitle(first) || t.title;
+        }
         if (t.ownFolder) removeIfEmpty(t.cwd);
         this.tasks.set(t.id, t);
       } catch { /* ignore broken entries */ }
@@ -140,10 +147,12 @@ class TaskManager extends EventEmitter {
   }
 
   // The session card is background work: it must not move the session up the list.
-  setCard(id, card) {
+  // With it comes a title, used unless the user wrote their own.
+  setCard(id, card, title) {
     const t = this.must(id);
     const at = t.updatedAt;
-    t.card = card;
+    if (card) t.card = card;
+    if (title && t.autoTitle) Object.assign(t, { title, autoTitle: 'model' });
     this.save(t, at);
     return t;
   }
@@ -177,7 +186,7 @@ class TaskManager extends EventEmitter {
       // Both providers set additional folders when the process starts.
       this.closeSession(id, { keepFolder: true });
     }
-    t.title = title;
+    if (title !== t.title) Object.assign(t, { title, autoTitle: null });
     if (patch.pinned !== undefined) t.pinned = !!patch.pinned;
     this.save(t);
     return t;
@@ -270,7 +279,11 @@ class TaskManager extends EventEmitter {
     const attachments = opts.attachments || [];
     if (!prompt && !attachments.length) throw new Error('Write a message first.');
     const firstFile = attachments[0] && (attachments[0].name || path.basename(attachments[0].path || ''));
-    const title = sessionTitle(opts) || firstFile || 'Attached files';
+    // A session continued from History arrives with its CLI title, often the whole first message.
+    const given = opts.title?.trim();
+    const first = opts.importedEvents?.find((e) => e.kind === 'user')?.text;
+    const source = !given ? prompt : fromMessage(given, first) ? first : '';
+    const title = shortTitle(source) || given || firstFile || 'Attached files';
     // Every conversation gets a folder: the one picked, or a fresh one in the task root that is
     // removed again if nothing is ever saved in it.
     const project = this.projects.get(opts.projectId);
@@ -287,7 +300,7 @@ class TaskManager extends EventEmitter {
     if (!ownFolder) fs.mkdirSync(cwd, { recursive: true });
     const agent = opts.agent === 'codex' ? 'codex' : 'claude';
     const task = {
-      id, title, agent, cwd, ownFolder, uploadsDir: this.uploadsDir(id), projectId: project?.id || null, pinned: false,
+      id, title, autoTitle: given && !source ? null : 'message', agent, cwd, ownFolder, uploadsDir: this.uploadsDir(id), projectId: project?.id || null, pinned: false,
       worktreeBranch: workspace?.branch || null, worktree: workspace,
       model: cleanModel(opts.model) || (agent === 'codex' ? s.codexModel : s.claudeModel) || '',
       autonomy: normalizeLevel(opts.autonomy, normalizeLevel(s.defaultAutonomy)),
