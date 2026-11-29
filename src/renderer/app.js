@@ -560,7 +560,7 @@ async function reviewChanges(t) {
   $('[data-ok]', m).focus();
 }
 
-// The session card: goal, progress and what is next for you, as of the last finished turn.
+// The session card: your last request and its result, as of the last finished turn.
 const cardsLoading = new Set();
 function renderCard(t) {
   const box = $('#chat-card');
@@ -1442,7 +1442,7 @@ async function renderSettings() {
     <h2>Session activity</h2>
     <label class="field"><span>Put an idle agent to sleep after (minutes)</span><input class="input" type="number" min="1" max="1440" data-k="idleMinutes" value="${s.idleMinutes}" style="width:100px"><div class="hint">The agent process stops to save memory; your next message wakes it with the full conversation.</div></label>
     <label class="field check"><input type="checkbox" data-k="notifications" ${s.notifications ? 'checked' : ''}> <span>Notify me when a conversation finishes or needs me (only while Olympus is in the background)</span></label>
-    <label class="field check"><input type="checkbox" data-k="sessionCards" ${s.sessionCards ? 'checked' : ''}> <span>Keep a short card for each session: its goal, progress and what is next for you</span></label>
+    <label class="field check"><input type="checkbox" data-k="sessionCards" ${s.sessionCards ? 'checked' : ''}> <span>Keep a short card for each session: one line for your last request, one for the result</span></label>
     <p class="hint">After each turn a small model (Haiku for Claude, a small GPT model for Codex) reads an excerpt of the session and updates the card. This uses a little of that provider's plan. When off, you can still update a card by hand.</p>
     <label class="field check"><input type="checkbox" data-k="claudeUseInstalled" ${s.claudeUseInstalled ? 'checked' : ''}> <span>Run Claude conversations on my installed <code>claude</code> instead of the runtime bundled with Olympus</span></label>
     <h2>Usage</h2>

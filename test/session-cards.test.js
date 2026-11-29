@@ -14,7 +14,7 @@ async function until(fn, ms = 3000) {
   while (Date.now() < end) { if (fn()) return; await sleep(10); }
   throw new Error('timed out waiting');
 }
-const reply = (goal) => JSON.stringify({ goal, progress: 'Working', next: '' });
+const reply = (goal) => JSON.stringify({ goal, progress: 'Working' });
 function setup(run, extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-cards-'));
   const data = { taskRoot: path.join(dir, 'Olympus'), maxParallel: 3, defaultAutonomy: 'read', idleMinutes: 30, sessionCards: true, ...extra };
@@ -109,8 +109,8 @@ test('the excerpt stays small and keeps what matters in a long session', () => {
 });
 
 test('card replies are checked and trimmed', () => {
-  assert.deepStrictEqual(parseCard('```json\n{"goal":" a\\n b ","progress":"c","next":null}\n```'), { goal: 'a b', progress: 'c', next: '' });
-  assert.strictEqual(parseCard(JSON.stringify({ goal: 'g'.repeat(500), progress: '', next: '' })).goal.length, 160);
+  assert.deepStrictEqual(parseCard('```json\n{"goal":" a\\n b ","progress":"c","extra":1}\n```'), { goal: 'a b', progress: 'c' });
+  assert.strictEqual(parseCard(JSON.stringify({ goal: 'g'.repeat(500), progress: null })).goal.length, 160);
   for (const bad of ['', 'Sorry, no.', '{"goal":""}', '{oops}']) assert.throws(() => parseCard(bad), /did not return/);
 });
 

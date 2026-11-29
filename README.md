@@ -7,7 +7,7 @@ A local desktop workspace for Claude Code and Codex, built around long-running c
 - **Attachments**: drop files on the conversation, paste screenshots, or use ＋. They are kept with the session as read-only copies (`tasks/<id>/uploads/` in Olympus's data folder), never written into the work folder, so a project or repository only ever gets the agent's own changes. The agent is given their full paths and read access. Deleting a session moves its uploads to the Trash.
 - **Terminals**: interactive Claude Code, Codex, or shell sessions side by side.
 - **Live**: every open Claude Code and Codex session on this computer, in Olympus or any terminal: which need you, which are running a tool or waiting on the model, and the last 10 minutes as colored blocks.
-- **Session cards**: each session keeps a short note of its goal, its progress and what is next for you, shown in the sidebar, in Live and at the top of the conversation.
+- **Session cards**: each session keeps a one-line summary of your last request and one of the result, shown in Live, at the top of the conversation and in the sidebar's tooltips.
 - **History**: browse and search sessions the CLIs saved on disk (`~/.claude/projects`, `~/.codex/sessions`), resume one in a terminal, or continue it in Olympus.
 - **Usage**: the status bar shows how much of your Claude and Codex plan limits you have used, and when each window resets.
 

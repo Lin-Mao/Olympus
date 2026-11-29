@@ -9,6 +9,12 @@ export function agentIcon(agent) {
   return body ? `<svg class="agent-ico ${agent}" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>` : '';
 }
 
+// Just the mark, for lists and headers: the name is in the tooltip and for screen readers.
+// `label` must already be safe to use in an attribute.
+export function agentMark(agent, label = agent === 'codex' ? 'Codex' : 'Claude') {
+  return `<span class="agent-mark" role="img" title="${label}" aria-label="${label}">${agentIcon(agent)}</span>`;
+}
+
 // Put the mark in front of static buttons marked data-icon="claude" / "codex".
 export function decorateIcons(root = document) {
   for (const el of root.querySelectorAll('[data-icon]')) {

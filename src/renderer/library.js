@@ -1,12 +1,11 @@
 // One navigator for sessions and live terminals.
 import { esc } from './md.js';
-import { agentIcon } from './icons.js';
-import { cardLine, cardText } from './session-card.js';
+import { agentMark } from './icons.js';
+import { cardText } from './session-card.js';
 
 const api = window.olympus;
 const $ = (sel, root = document) => root.querySelector(sel);
 const icons = {
-  session: '<path d="M21 11.5a9 9 0 0 1-13 8L3 21l1.5-5A9 9 0 1 1 21 11.5Z"/>',
   terminal: '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/>',
   folder: '<path d="M2 7V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Zm0 3h20"/>',
   pin: '<path d="m15 3 6 6-3 1-5 5-1 5-8-8 5-1 5-5Zm-7 13-5 5"/>',
@@ -34,22 +33,23 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     $('.session-row.selected', list)?.scrollIntoView({ block: 'nearest' });
   }
 
+  // One line per session: provider, title, then the time. A colored dot replaces the time while
+  // the session is active or has failed. The card and the full title are in the tooltip.
   function row(t) {
     const terminal = t.terminal;
     const active = state.view === 'terminals' ? state.activeTerm : state.view === 'chat' ? state.conv.selected : null;
-    const agent = { claude: 'Claude', codex: 'Codex', shell: 'Shell' }[t.agent];
-    const status = { waiting: 'Needs you', running: 'Working', queued: 'Queued', failed: 'Error', stopping: 'Stopping', stopped: 'Stopped', exited: 'Exited' }[t.status];
-    // While a turn runs the last card's progress is out of date, but its goal still helps.
-    const note = isBusy(t) ? t.card?.goal : cardLine(t.card);
+    const status = { waiting: 'Needs you', running: 'Working', queued: 'Queued', failed: 'Error', stopping: 'Stopping' }[t.status];
+    const when = ago(t.updatedAt || t.createdAt);
+    const end = status ? `<span class="session-dot state-${t.status}" role="img" title="${status}" aria-label="${status}"></span>`
+      : !terminal ? esc(when.replace('just now', 'now').replace(' ago', ''))
+      : t.status === 'exited' ? 'Exited' : t.agent === 'shell' ? '' : icon('terminal');
+    const tip = [t.title, cardText(t.card), status || (terminal ? 'Terminal' : when)].filter(Boolean).join('\n\n');
     return `<div class="session-row ${active === t.id ? 'selected' : ''}" data-session="${t.id}">
-      <button class="session-open" data-action="open" title="${esc([t.title, cardText(t.card)].filter(Boolean).join('\n\n'))}">
-        ${icon(terminal ? 'terminal' : 'session')}
-        <span class="session-label"><span class="session-title">${esc(t.title)}</span>
-          ${note ? `<span class="session-note">${esc(note)}</span>` : ''}
-          <span class="session-meta"><span class="${t.agent}">${agentIcon(t.agent)}${agent}</span> ·
-          ${status ? `<span class="state-${t.status}">${status}</span>` : terminal ? 'Terminal' : ago(t.updatedAt || t.createdAt)}</span>
-        </span>
+      <button class="session-open" data-action="open" title="${esc(tip)}">
+        ${t.agent === 'shell' ? icon('terminal') : agentMark(t.agent)}
+        <span class="session-title">${esc(t.title)}</span>
         ${t.pinned ? icon('pin') : ''}
+        <span class="session-end">${end}</span>
       </button>
       <button class="library-action" data-action="edit" title="Rename, pin or move session" aria-label="Edit session">•••</button>
     </div>`;
@@ -63,7 +63,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     sessions.sort((a, b) => pinnedFirst(a, b) || (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
     for (const t of sessions) {
       const p = project(t.projectId);
-      if (q && ![t.title, t.agent, t.terminal ? 'terminal' : 'session', t.cwd, ...(t.addDirs || []), p?.name, t.card?.goal, t.card?.progress, t.card?.next].some((v) => v?.toLowerCase().includes(q))) continue;
+      if (q && ![t.title, t.agent, t.terminal ? 'terminal' : 'session', t.cwd, ...(t.addDirs || []), p?.name, t.card?.goal, t.card?.progress].some((v) => v?.toLowerCase().includes(q))) continue;
       const key = p?.id || null;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(t);

@@ -37,29 +37,29 @@
 .project-name, .session-title, .session-project, .source summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .project-children { border-left: 1px solid var(--line); padding-left: 6px; margin: 0 0 4px 12px; }
 .session-row.selected { background: var(--bg-4); }
-#rail .session-open { flex: 1; gap: 9px; padding: 7px 5px 7px 10px; text-align: left; font-size: 13px; }
-#rail .session-open svg { color: var(--text-2); width: 15px; }
-#rail .selected .session-open svg { color: var(--accent-2); }
-.session-label { display: flex; flex: 1; min-width: 0; flex-direction: column; }
-.session-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: var(--text-2); }
-.session-meta { white-space: nowrap; font-size: 11.5px; color: var(--text-2); }
+#rail .session-open { flex: 1; gap: 8px; padding: 6px 4px 6px 8px; text-align: left; font-size: 13px; }
+#rail .session-open svg { color: var(--text-2); width: 14px; height: 14px; }
+.session-row { position: relative; }
+.session-row .agent-mark { flex: none; display: inline-flex; }
+.session-row .session-title { flex: 1; }
+.session-end { flex: none; display: flex; align-items: center; justify-content: flex-end; min-width: 22px; font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.session-dot { width: 8px; height: 8px; margin-right: 3px; border-radius: 50%; background: currentColor; }
+/* The menu takes the place of the time, so the title keeps its width. */
+#rail .session-row .library-action { position: absolute; right: 5px; }
+.session-row:is(:hover, :has(:focus-visible)) .session-end { visibility: hidden; }
 .session-card { display: flex; gap: 16px; align-items: flex-start; padding: 8px 22px; border-bottom: 1px solid var(--line); background: var(--bg-2); font-size: 12.5px; }
 .session-card.empty { padding-block: 4px; background: none; }
-.session-card dl { flex: 1; min-width: 0; margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; }
-.session-card dt { color: var(--text-3); }
-.session-card dd { margin: 0; overflow-wrap: anywhere; }
-.session-card dd.next { font-weight: 600; }
-.session-card.old dd { color: var(--text-2); }
+.card-text { flex: 1; min-width: 0; }
+.card-text p { margin: 0; overflow-wrap: anywhere; }
+.card-ask, .session-card.old .card-reply { color: var(--text-2); }
 .card-side { flex: none; display: flex; gap: 10px; color: var(--text-3); font-size: 11.5px; }
 .card-refresh { border: 0; background: none; padding: 0; font: inherit; font-size: 11.5px; color: var(--text-2); cursor: pointer; }
 .card-refresh:hover:not(:disabled) { color: var(--text); text-decoration: underline; }
 .card-refresh:disabled { cursor: default; color: var(--text-3); }
-.session-meta .claude { color: var(--accent-2); }
-.session-meta .codex { color: var(--codex); }
 .state-waiting, .state-queued { color: var(--warn); }
 .state-running { color: var(--ok); }
 .state-failed { color: var(--err); }
-.session-row:not(:hover, :focus-within, .selected) .library-action { opacity: 0; }
+.session-row:not(:hover, :has(:focus-visible)) .library-action { opacity: 0; }
 .knowledge-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
 .session-project, #ch-project, #term-project { width: auto; max-width: 190px; font-size: 12.5px; color: var(--text-2); background-color: var(--bg-2); }
 .session-project { max-width: 24%; }

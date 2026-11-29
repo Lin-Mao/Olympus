@@ -107,9 +107,12 @@ async function drive(win) {
   report.chatClaude = await js(`[...document.querySelectorAll('#chat-timeline .ev.user, #chat-timeline .ev.text')].map(e => e.textContent.trim().slice(0, 60))`);
 
   // The session card appears after the turn, in the header and the sidebar.
-  await waitFor(`document.querySelector('#chat-card dd.next')?.textContent === 'Pick the next topic'`);
-  assert.equal(await js(`document.querySelector('#chat-card dd').textContent`), 'Learn how <b>mixture of experts</b> works');
-  assert.equal(await js(`document.querySelector('.session-row.selected .session-note').textContent`), 'Next: Pick the next topic');
+  await waitFor(`document.querySelector('#chat-card .card-reply')?.textContent === 'Explained routing and active experts'`);
+  assert.equal(await js(`document.querySelector('#chat-card .card-ask').textContent`), 'Learn how <b>mixture of experts</b> works');
+  // The sidebar keeps one line per session; the card is in the tooltip.
+  assert.ok(await js(`document.querySelector('.session-row.selected .session-open').title.includes('Explained routing and active experts')`));
+  assert.equal(await js(`document.querySelector('.session-row.selected .session-end').textContent`), 'now');
+  assert.ok(await js(`document.querySelector('.session-row.selected').offsetHeight <= 34`));
   await shot('b2-session-card');
   await js(`document.querySelector('[data-card-refresh]').click()`);
   await waitFor(`document.querySelector('[data-card-refresh]:not(:disabled)')`);
@@ -129,7 +132,7 @@ async function drive(win) {
   await type('#chat-main [data-input]', 'Still there?');
   await waitFor(`document.querySelectorAll('#chat-timeline .ev.text').length >= 2`);
   await shot('c-chat-codex');
-  await waitFor(`document.querySelector('#chat-card dd')?.textContent === '分析这篇论文'`);
+  await waitFor(`document.querySelector('#chat-card .card-ask')?.textContent === '分析这篇论文'`);
   report.chatCodex = await js(`[...document.querySelectorAll('#chat-timeline .ev.text')].map(e => e.textContent.trim())`);
 
   // Speed choices follow the model. Changing an existing session rebuilds the composer.
