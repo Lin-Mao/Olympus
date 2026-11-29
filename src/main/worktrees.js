@@ -30,11 +30,28 @@ async function sourceInfo(cwd) {
   return { source: root, target: await currentBranch(root), base, subdir };
 }
 
+async function worktreeParent(source) {
+  // Only use a repository's private checkout directory when it already exists
+  // and Git ignores it. Never follow a symlink to a different location.
+  const local = path.join(source, '.local');
+  const dir = path.join(local, 'worktrees');
+  if (fs.lstatSync(local, { throwIfNoEntry: false })?.isDirectory() &&
+      fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+    try {
+      await git(source, 'check-ignore', '-q', '--', '.local/worktrees/');
+      return dir;
+    } catch (err) {
+      if (err.code !== 1) throw err;
+    }
+  }
+  return path.join(path.dirname(source), path.basename(source) + '-worktrees');
+}
+
 async function addWorktree(info, branch) {
   const { source, target, base, subdir } = info;
   if (!branch || branch.startsWith('-') || branch.startsWith('@{')) throw new Error('Enter a new Git branch name.');
   await git(source, 'check-ref-format', '--branch', branch);
-  const parent = path.join(path.dirname(source), path.basename(source) + '-worktrees');
+  const parent = await worktreeParent(source);
   const root = path.join(parent, branch.replaceAll('/', '-'));
   if (fs.existsSync(root)) throw new Error('The worktree folder already exists. Choose another branch name.');
   if (fs.lstatSync(parent, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('The worktree location is a symbolic link.');

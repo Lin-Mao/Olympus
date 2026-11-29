@@ -79,6 +79,44 @@ test('Auto gives concurrent Claude and Codex writers private branches and keeps 
   assert.equal(resumed.cwd, cwd);
 });
 
+test('An ignored .local/worktrees keeps checkouts in the repo without making the parent dirty', async (t) => {
+  const { cwd, tm } = setup(t);
+  const parent = path.join(cwd, '.local', 'worktrees');
+  fs.mkdirSync(parent, { recursive: true });
+  fs.writeFileSync(path.join(cwd, '.gitignore'), '/.local/\n');
+  git(cwd, 'add', '.gitignore');
+  git(cwd, 'commit', '-qm', 'Ignore private folders');
+  const task = await tm.start({ cwd: path.join(cwd, 'docs'), prompt: 'hello', worktreeMode: 'always' });
+  await wait(task);
+  assert.equal(path.dirname(task.worktree.root), parent);
+  assert.equal(task.cwd, path.join(task.worktree.root, 'docs'));
+  write(task.worktree.root, 'new draft\n');
+  assert.equal(git(cwd, 'status', '--porcelain'), '');
+  const review = await tm.worktreeAction(task.id, 'review');
+  assert.equal(review.blocked, '');
+  await tm.worktreeAction(task.id, 'commit-merge', review.token);
+  assert.equal(read(cwd), 'new draft\n');
+  assert.equal(fs.existsSync(cwd + '-worktrees'), false);
+});
+
+test('A visible or symlinked .local/worktrees never receives checkouts', async (t) => {
+  const { cwd, tm, dir } = setup(t);
+  const parent = path.join(cwd, '.local', 'worktrees');
+  const start = async () => {
+    const task = await tm.start({ cwd, prompt: 'hello', worktreeMode: 'always' });
+    await wait(task);
+    assert.equal(path.dirname(task.cwd), cwd + '-worktrees');
+  };
+  fs.mkdirSync(parent, { recursive: true });
+  await start();
+  fs.appendFileSync(path.join(cwd, '.git', 'info', 'exclude'), '\n/.local/\n');
+  const outside = path.join(dir, 'outside');
+  fs.renameSync(parent, outside);
+  fs.symlinkSync(outside, parent, 'dir');
+  await start();
+  assert.deepEqual(fs.readdirSync(outside), []);
+});
+
 test('Queue persists, Auto can override it per session, and extra shared folders and writer limits still apply', async (t) => {
   const { cwd, dir, tm, settings } = setup(t);
   const extra = path.join(dir, 'references');

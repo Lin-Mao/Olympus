@@ -34,7 +34,9 @@ Choose **Settings → Sessions → Worktree mode** or override it for one new se
 - **Queue** keeps writers in the same folder and runs them in turn. Choose this for successive edits to the same document.
 - **Always Worktree** creates a worktree for a selected Git folder even when it is free. Supply a new branch name or let Olympus generate one.
 
-Worktrees start at the current commit under `<repo>-worktrees/` beside the repository. **Review changes** shows tracked differences and lists untracked files by name. Confirm a local merge only after reviewing the files. **Commit & merge** includes all listed changes. **Discard** moves the checkout to Trash and keeps the conversation for reference. Unmerged branches are retained. Deleting a conversation leaves its worktree on disk.
+Worktrees start at the current commit. By default, Olympus places them under `<repo>-worktrees/` beside the repository. To keep them inside a repository, add `/.local/` to its Git ignore rules and create `.local/worktrees/` at the repository root. Olympus uses that directory when both folders are real directories and Git ignores the worktree location.
+
+**Review changes** shows tracked differences and lists untracked files by name. Confirm a local merge only after reviewing the files. **Commit & merge** includes all listed changes. **Discard** moves the checkout to Trash and keeps the conversation for reference. Unmerged branches are retained. Deleting a conversation leaves its worktree on disk.
 
 Read-only sessions can run alongside writers. Scheduling compares matching real paths across projects in this app instance. Parent and child directories, terminals, other programs, ports and databases can still overlap.
 
