@@ -2,11 +2,8 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { promisify } = require('util');
 const { Worker } = require('worker_threads');
 const { isUtf8 } = require('buffer');
-const execFile = promisify(require('child_process').execFile);
-const { getEnv } = require('./env');
 
 const MAX_KNOWLEDGE = 64 * 1024;
 
@@ -116,20 +113,4 @@ class Projects {
   }
 }
 
-// Create only on explicit request. Never force a checkout, reuse a branch or
-// delete a worktree on session removal. A worktree can contain unsaved work.
-async function createWorktree(cwd, branch) {
-  if (!cwd || !path.isAbsolute(cwd)) throw new Error('Choose a local Git repository first.');
-  if (!branch || branch.startsWith('-') || branch.startsWith('@{')) throw new Error('Enter a new Git branch name.');
-  const env = await getEnv();
-  const git = (...args) => execFile('git', args, { cwd, env });
-  const root = (await git('rev-parse', '--show-toplevel')).stdout.trimEnd();
-  if (fs.realpathSync(cwd) !== fs.realpathSync(root)) throw new Error('Select the root of the Git repository as the work folder.');
-  await git('check-ref-format', '--branch', branch);
-  const dest = path.join(path.dirname(root), path.basename(root) + '-worktrees', branch.replaceAll('/', '-'));
-  if (fs.existsSync(dest)) throw new Error('The worktree folder already exists. Choose another branch name.');
-  await git('worktree', 'add', '-b', branch, dest, 'HEAD');
-  return dest;
-}
-
-module.exports = { Projects, projectContext, readSources, createWorktree };
+module.exports = { Projects, projectContext, readSources };

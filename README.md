@@ -28,9 +28,15 @@ Choose **New session** (⌘N or Ctrl+N) for a standalone session, or use **+** b
 
 ### Parallel work
 
-Sessions that can edit the same working folder or additional folder take turns, even across projects. Read-only sessions can run alongside them. This check covers matching real paths in this app instance. It does not coordinate terminals, other programs, different directories that overlap, shared ports or databases.
+Choose **Settings → Sessions → Worktree mode** or override it for one new session in **Session options**. Olympus checks the folder when you send the first message. Returning to an existing conversation keeps its working folder.
 
-For independent changes in a Git repository, open **Session options** in a new session and select **Create an isolated Git worktree**. Pick the repository root and a new branch name. Olympus runs `git worktree add -b` from the current HEAD, with a new folder beside the repository under `<repo>-worktrees/`. Uncommitted edits stay in the original folder. Review and merge the branches yourself. The worktree stays available after the session is removed.
+- **Auto** (default) uses the original folder. If another session is writing there, a new writer gets a separate Git worktree. Uncommitted edits stay in the original folder, so Olympus offers to queue there instead. Ordinary folders, repositories without commits and shared additional folders use the queue.
+- **Queue** keeps writers in the same folder and runs them in turn. Choose this for successive edits to the same document.
+- **Always Worktree** creates a worktree for a selected Git folder even when it is free. Supply a new branch name or let Olympus generate one.
+
+Worktrees start at the current commit under `<repo>-worktrees/` beside the repository. **Review changes** shows tracked differences and lists untracked files by name. Confirm a local merge only after reviewing the files. **Commit & merge** includes all listed changes. **Discard** moves the checkout to Trash and keeps the conversation for reference. Unmerged branches are retained. Deleting a conversation leaves its worktree on disk.
+
+Read-only sessions can run alongside writers. Scheduling compares matching real paths across projects in this app instance. Parent and child directories, terminals, other programs, ports and databases can still overlap.
 
 ## Run
 

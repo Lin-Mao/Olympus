@@ -3,11 +3,14 @@ const os = require('os');
 const path = require('path');
 const { normalizeLevel } = require('./sessions/policy');
 
+const worktreeMode = (value) => ['auto', 'always', 'queue'].includes(value) ? value : 'auto';
+
 const DEFAULTS = {
   claudePath: '',            // empty = find `claude` on PATH
   codexPath: '',             // empty = find `codex` on PATH
   taskRoot: path.join(os.homedir(), 'Olympus'), // where new task folders are created
   maxParallel: 3,            // tasks running at once; the rest wait in a queue
+  worktreeMode: 'auto',      // auto on a busy Git folder, always isolate, or queue in place
   defaultAgent: 'claude',
   defaultAutonomy: 'ask',    // read | ask | edits | auto | full
   idleMinutes: 30,           // close an idle agent session after this long; it resumes on the next message
@@ -27,11 +30,13 @@ class Settings {
     try {
       Object.assign(this.data, JSON.parse(fs.readFileSync(this.file, 'utf8')));
     } catch { /* first run */ }
+    this.data.worktreeMode = worktreeMode(this.data.worktreeMode);
     this.data.defaultAutonomy = normalizeLevel(this.data.defaultAutonomy);
   }
   get() { return { ...this.data }; }
   set(patch) {
     for (const k of Object.keys(patch || {})) if (k in DEFAULTS) this.data[k] = patch[k];
+    this.data.worktreeMode = worktreeMode(this.data.worktreeMode);
     this.data.defaultAutonomy = normalizeLevel(this.data.defaultAutonomy);
     this.data.maxParallel = Math.max(1, Math.min(16, parseInt(this.data.maxParallel, 10) || 3));
     this.data.idleMinutes = Math.max(1, Math.min(1440, parseInt(this.data.idleMinutes, 10) || 30));
@@ -43,4 +48,4 @@ class Settings {
   }
 }
 
-module.exports = { Settings, DEFAULTS };
+module.exports = { Settings, DEFAULTS, worktreeMode };
