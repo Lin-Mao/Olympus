@@ -60,7 +60,7 @@ test('an automatic folder uses an English topic while the original title and pat
   await finished(tm, task);
   const { id, cwd } = task;
   assert.deepEqual(inputs, ['帮我分析这篇论文']);
-  assert.equal(task.title, '帮我分析这篇论文');
+  assert.equal(task.title, '分析这篇论文');
   assert.equal(cwd, path.join(taskRoot, new Date(task.createdAt).toISOString().slice(0, 10) + '-paper-analysis-' + id.slice(0, 4)));
   tm.update(id, { title: '新的名称' });
   tm.closeSession(id);

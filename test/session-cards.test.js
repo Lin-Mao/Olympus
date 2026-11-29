@@ -14,13 +14,15 @@ async function until(fn, ms = 3000) {
   while (Date.now() < end) { if (fn()) return; await sleep(10); }
   throw new Error('timed out waiting');
 }
-const reply = (goal) => JSON.stringify({ goal, progress: 'Working', next: '' });
-function setup(run, extra = {}) {
+const reply = (goal, title = '') => JSON.stringify({ title, goal, progress: 'Working', next: '' });
+const naming = (prompt) => prompt.includes('The agent has not answered yet.');
+// run answers card requests; name answers the request for a title when a session starts.
+function setup(run, extra = {}, name = async () => reply('x')) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-cards-'));
   const data = { taskRoot: path.join(dir, 'Olympus'), maxParallel: 3, defaultAutonomy: 'read', idleMinutes: 30, sessionCards: true, ...extra };
   const settings = { get: () => ({ ...data }) };
   const tm = new TaskManager(dir, settings, { sessionFactory: fake.createSession });
-  return { dir, settings, tm, cards: new SessionCards({ tasks: tm, settings, run, settleMs: 60 }) };
+  return { dir, settings, tm, cards: new SessionCards({ tasks: tm, settings, run: (agent, prompt, signal) => (naming(prompt) ? name : run)(agent, prompt, signal), settleMs: 60 }) };
 }
 
 test('a finished turn gets a card, which is saved without moving the session up the list', async () => {
@@ -109,7 +111,7 @@ test('the excerpt stays small and keeps what matters in a long session', () => {
 });
 
 test('card replies are checked and trimmed', () => {
-  assert.deepStrictEqual(parseCard('```json\n{"goal":" a\\n b ","progress":"c","next":null}\n```'), { goal: 'a b', progress: 'c', next: '' });
+  assert.deepStrictEqual(parseCard('```json\n{"goal":" a\\n b ","progress":"c","next":null}\n```'), { title: '', goal: 'a b', progress: 'c', next: '' });
   assert.strictEqual(parseCard(JSON.stringify({ goal: 'g'.repeat(500), progress: '', next: '' })).goal.length, 160);
   for (const bad of ['', 'Sorry, no.', '{"goal":""}', '{oops}']) assert.throws(() => parseCard(bad), /did not return/);
 });
@@ -135,4 +137,52 @@ test('Codex cards use a small current model in a thread that is not saved', asyn
   assert.ok(rpc.closed);
   const [, start] = calls.find(([m]) => m === 'thread/start');
   assert.deepStrictEqual([start.model, start.ephemeral, start.sandbox, start.approvalPolicy], ['gpt-6-luna', true, 'read-only', 'never']);
+});
+
+test('a session is named while its first turn runs, and the card may rename it later', async () => {
+  const asked = [];
+  let title = 'Sidebar search';
+  const { dir, settings, tm } = setup(async (_a, prompt) => { asked.push(prompt); return reply('Goal', title); }, {}, async (_a, prompt) => { asked.push(prompt); return reply('Goal', 'Search speed'); });
+  const seen = [];
+  tm.on('task', (t) => { if (seen.at(-1) !== t.title) seen.push(t.title); });
+  const t = tm.create({ prompt: '能不能帮我看看侧栏搜索为什么这么慢？' });
+  assert.strictEqual(tm.get(t.id).title, '看看侧栏搜索为什么这么慢');
+  await until(() => tm.get(t.id).card);
+  assert.deepStrictEqual(seen, ['看看侧栏搜索为什么这么慢', 'Search speed', 'Sidebar search']);
+  assert.match(asked[0], /能不能帮我看看侧栏搜索/);
+  assert.match(asked[1], /Current title: Search speed/);
+  assert.strictEqual(asked.length, 2);
+  title = '';   // nothing usable: keep the one it has
+  tm.send(t.id, 'next');
+  await until(() => tm.get(t.id).card.turn === 2);
+  assert.strictEqual(asked.length, 3);
+  assert.strictEqual(new TaskManager(dir, settings).get(t.id).title, 'Sidebar search');
+});
+
+test('a title the user wrote is never replaced', async () => {
+  let named = 0;
+  const { tm } = setup(async () => reply('Goal', 'From the model'), {}, async () => { named++; return reply('Goal', 'From the model'); });
+  const mine = tm.create({ prompt: 'hello', title: 'My title' });
+  await until(() => tm.get(mine.id).card);
+  assert.strictEqual(named, 0);
+  assert.strictEqual(tm.get(mine.id).title, 'My title');
+  const renamed = tm.create({ prompt: 'hello' });
+  tm.update(renamed.id, { title: 'Renamed' });
+  await until(() => tm.get(renamed.id).card);
+  assert.strictEqual(tm.get(renamed.id).title, 'Renamed');
+  // Saving the dialog without touching the title is not a rename.
+  const pinned = tm.create({ prompt: 'hello' });
+  tm.update(pinned.id, { title: tm.get(pinned.id).title, pinned: true });
+  await until(() => tm.get(pinned.id).card);
+  assert.strictEqual(tm.get(pinned.id).title, 'From the model');
+});
+
+test('with cards off, a session keeps the short title made from its first message', async () => {
+  let calls = 0;
+  const { tm } = setup(async () => { calls++; return reply('x', 'Y'); }, { sessionCards: false }, async () => { calls++; return reply('x', 'Y'); });
+  const t = tm.create({ prompt: 'Please fix the login page. It fails on Safari.' });
+  await until(() => tm.get(t.id).status === 'done');
+  await sleep(100);
+  assert.strictEqual(calls, 0);
+  assert.strictEqual(tm.get(t.id).title, 'Fix the login page');
 });

@@ -28,7 +28,7 @@ async function runTurn(turnId, text) {
   notify('turn/started', { threadId, turn: { id: turnId, status: 'inProgress' } });
   if (text === 'hold for steer') return; // wait for turn/interrupt
   if (text.startsWith('<conversation>')) {   // Olympus's session card request
-    notify('item/completed', { threadId, turnId, item: { type: 'agentMessage', id: 'm' + turnId, text: JSON.stringify({ goal: '分析这篇论文', progress: '已读完', next: '' }) } });
+    notify('item/completed', { threadId, turnId, item: { type: 'agentMessage', id: 'm' + turnId, text: JSON.stringify({ title: text.includes('论文') ? '论文解读' : '', goal: '分析这篇论文', progress: '已读完', next: '' }) } });
     notify('turn/completed', { threadId, turn: { id: turnId, status: 'completed' } });
     return;
   }

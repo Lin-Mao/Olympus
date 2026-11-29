@@ -30,9 +30,9 @@ module.exports = async function testLive({ js, waitFor, shot, projCwd }) {
   fs.writeFileSync(path.join(home, 'sessions', `${sleeper}.json`), JSON.stringify(oldIdle));
 
   await js(`document.querySelector('[data-view=live]').click()`);
-  await waitFor(`${row('Tell me slowly')} && ${row('Outside <i>bench</i>')}`);
-  assert.match(await js(`${row('Tell me slowly')}.closest('section').querySelector('h2').textContent`), /^Needs you 1$/);
-  assert.match(await js(`${row('Tell me slowly')}.querySelector('.doing').textContent`), /^Approve Bash/);
+  await waitFor(`${row('Mixture of experts')} && ${row('Outside <i>bench</i>')}`);
+  assert.match(await js(`${row('Mixture of experts')}.closest('section').querySelector('h2').textContent`), /^Needs you 1$/);
+  assert.match(await js(`${row('Mixture of experts')}.querySelector('.doing').textContent`), /^Approve Bash/);
   assert.equal(await js(`${row('Outside')}.dataset.state`), 'tool');
   assert.equal(await js(`${row('Outside')}.querySelector('.doing').textContent`), 'Bash: bench --final');
   assert.ok(await js(`${row('Outside')}.querySelectorAll('.live-cell.tool').length > 5`));
@@ -75,7 +75,7 @@ module.exports = async function testLive({ js, waitFor, shot, projCwd }) {
   await waitFor(`document.querySelector('#view-history.active #h-tr')?.textContent.includes('benchmarks')`);
   // Back to the conversation that needs an answer.
   await js(`document.querySelector('[data-view=live]').click()`);
-  await js(`${row('Tell me slowly')}.click()`);
+  await js(`${row('Mixture of experts')}.click()`);
   await waitFor(`document.querySelector('#view-chat.active #chat-timeline .ev.req.open')`);
   fs.rmSync(path.join(home, 'sessions', `${process.ppid}.json`));
   fs.rmSync(path.join(home, 'sessions', `${sleeper}.json`));

@@ -121,13 +121,14 @@ async function drive(win) {
   await pickAgent('codex');
   await type('#chat-main [data-input]', '帮我分析这篇论文');
   await waitFor(`document.querySelector('#chat-timeline .ev.text')`);
-  const paper = await js("window.olympus.tasks.list().then(rows => rows.find(t => t.title === '帮我分析这篇论文'))");
+  const paper = await js("window.olympus.tasks.list().then(rows => rows.find(t => ['分析这篇论文', '论文解读'].includes(t.title)))");
   assert.ok(paper.ownFolder);
   report.folder = path.basename(paper.cwd);
   assert.match(report.folder, /^\d{4}-\d{2}-\d{2}-(?:session|[a-z]+(?:-[a-z]+){1,4})-[a-f0-9]{4}$/);
   assert.ok(report.folder.endsWith('-' + paper.id.slice(0, 4)));
   await type('#chat-main [data-input]', 'Still there?');
   await waitFor(`document.querySelectorAll('#chat-timeline .ev.text').length >= 2`);
+  await waitFor(`document.querySelector('.chat-head h1').textContent === '论文解读' && document.querySelector('#session-list .selected .session-title').textContent === '论文解读'`);
   await shot('c-chat-codex');
   // Lists and headers show the provider's mark alone; the name is in its label.
   const marks = (where) => js(`[...document.querySelectorAll('${where} .agent-mark')].map((m) => [m.getAttribute('aria-label'), m.textContent, !!m.querySelector('svg')])`);
