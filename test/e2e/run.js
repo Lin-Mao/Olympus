@@ -20,6 +20,7 @@ fs.mkdirSync(projCwd, { recursive: true });
 fs.mkdirSync(userData, { recursive: true });
 fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
   claudePath: path.join(bin, 'claude'), codexPath: path.join(bin, 'codex'), taskRoot: path.join(tmp, 'Olympus'), notifications: false,
+  usageCheckMinutes: 0, // No automatic account checks to mask a broken Refresh button.
 }));
 
 // Seed session history.
@@ -91,6 +92,21 @@ async function drive(win) {
   assert.equal(await js("document.querySelector('#composer [data-level]').value"), 'ask');
   assert.ok(await js("!document.querySelector('[data-mode], #new-chat-btn, #new-task-btn') && !!document.querySelector('#composer [data-pick]')"));
   await shot('new-session');
+
+  // Refresh both accounts before the first message, using the actual popover button.
+  await js(`document.querySelector('#usage .u-chip').click()`);
+  assert.equal(await js(`document.querySelector('#u-refresh').textContent`), 'Refresh');
+  assert.equal(await js(`(() => {
+    document.querySelector('#u-refresh').click();
+    return document.querySelector('#u-refresh').textContent;
+  })()`), 'Refreshing…');
+  await waitFor(`document.querySelector('#u-refresh:disabled')?.textContent.startsWith('Refresh in ')`);
+  const readings = await js(`[...document.querySelectorAll('#usage-pop .u-sec')].map(el => el.textContent)`);
+  assert.match(readings[0], /42% used[\s\S]*from your account/);
+  assert.match(readings[1], /23% used[\s\S]*from your account/);
+  assert.equal(api.log.filter(r => r.url === '/api/oauth/usage').length, 1);
+  await shot('usage-before-chat');
+  await js('document.body.click()');
 
   // --- Chat with Claude: a long conversation in one session; a second message waits in the queue.
   await type('#chat-main [data-input]', 'Tell me slowly about mixture of experts');
@@ -195,9 +211,9 @@ async function drive(win) {
 
   // Files and progress live in the side pane's Files tab.
   const sideFiles = async () => {
-    if (!(await js(`!!document.querySelector('#side.open')`))) await js(`document.querySelector('#c-side').click()`);
-    await js(`document.querySelector('#side [data-tab=files]').click()`);
-    await waitFor(`document.querySelector('#side-files .file, #side-files .pv-empty')`);
+    if (!(await js(`!!document.querySelector('#explorer:not([hidden])')`))) await js(`document.querySelector('#primary-group [data-ws=files]').click()`);
+    await js(`document.querySelector('#explorer [data-tab=changes]').click()`);
+    await waitFor(`document.querySelector('#side-files .file, #side-files .pv-none')`);
     await sleep(300);
     return js(`[...document.querySelectorAll('#side-files .file .name')].map(e => e.textContent)`);
   };

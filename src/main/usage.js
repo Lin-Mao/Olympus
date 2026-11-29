@@ -130,16 +130,30 @@ class UsageService extends EventEmitter {
     if (tasks) tasks.on('rateLimit', (provider, data) => this.fromSession(provider, data));
   }
 
-  get() { return JSON.parse(JSON.stringify(this.state)); }
+  nextRefreshAt(provider) {
+    const c = this.checks[provider];
+    return Math.max(c.lastAt ? c.lastAt + MANUAL_GAP_MS : 0, c.retryAt || 0);
+  }
+
+  get() {
+    const snapshot = JSON.parse(JSON.stringify(this.state));
+    for (const p of Object.keys(snapshot)) {
+      snapshot[p].refreshing = !!this.inflight[p];
+      snapshot[p].nextRefreshAt = this.nextRefreshAt(p);
+    }
+    return snapshot;
+  }
 
   update(provider, patch) {
-    this.state[provider] = { ...this.state[provider], ...patch, updatedAt: Date.now() };
+    // Errors are about the check, not a new reading of the retained windows.
+    const updatedAt = patch.windows ? Date.now() : this.state[provider].updatedAt;
+    this.state[provider] = { ...this.state[provider], ...patch, updatedAt };
     this.emit('update', this.get());
   }
 
   // Merge windows by id so a partial reading (one window) does not drop the others.
   merge(provider, windows) {
-    const byId = new Map(this.state[provider].windows.map((w) => [w.id, w]));
+    const byId = new Map(this.state[provider].windows.map((w) => [w.id, { ...w, earlier: true }]));
     for (const w of windows) byId.set(w.id, w);
     const order = ['five_hour', 'primary', 'seven_day', 'secondary'];
     return [...byId.values()].sort((a, b) => {
@@ -151,7 +165,10 @@ class UsageService extends EventEmitter {
   fromSession(provider, data) {
     if (provider === 'claude') {
       const m = mapClaudeEvent(data);
-      if (!m.windows.length && !m.blocked) return;
+      if (!m.windows.length) {
+        if (m.blocked) this.update('claude', { blocked: true });
+        return;
+      }
       this.update('claude', { windows: this.merge('claude', m.windows), blocked: m.blocked, source: 'chat', error: null });
     } else {
       const m = mapCodex(data);
@@ -173,7 +190,8 @@ class UsageService extends EventEmitter {
   // Refresh button: asks the accounts, but not more than once a minute and not during a back-off.
   async refresh(which = ['claude', 'codex']) {
     const now = Date.now();
-    const due = which.filter((p) => now - this.checks[p].lastAt >= MANUAL_GAP_MS && now >= this.checks[p].retryAt);
+    // If an automatic check just started, await its result instead of returning stale data.
+    const due = which.filter((p) => this.inflight[p] || now >= this.nextRefreshAt(p));
     await Promise.all(due.map((p) => this.refreshOne(p)));
     return this.get();
   }
@@ -192,6 +210,7 @@ class UsageService extends EventEmitter {
   }
 
   refreshOne(provider) {
+    if (provider === 'claude' && this.settings?.get().claudeUsagePolling === false) return Promise.resolve();
     if (!this.inflight[provider]) {
       const c = this.checks[provider];
       c.lastAt = Date.now();
@@ -207,18 +226,23 @@ class UsageService extends EventEmitter {
           const when = new Date(c.retryAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
           this.update(provider, { error: `${err.message || String(err)} Next check after ${when}.` });
         })
-        .finally(() => { this.inflight[provider] = null; this.saveChecks(); });
+        .finally(() => {
+          this.inflight[provider] = null;
+          this.saveChecks();
+          this.emit('update', this.get());
+        });
+      this.emit('update', this.get());
     }
     return this.inflight[provider];
   }
 
   async refreshClaude() {
-    if (this.settings && this.settings.get().claudeUsagePolling === false) return;
     const env = this.getEnv ? await this.getEnv() : process.env;
     const oauth = await this.readToken(env);
     if (!oauth || !oauth.accessToken) { this.update('claude', { error: 'Not signed in to Claude Code on this computer.' }); return; }
     if (oauth.expiresAt && oauth.expiresAt < Date.now()) { this.update('claude', { error: 'Claude Code sign-in expired. Run claude once to refresh it.' }); return; }
     const res = await this.fetch(OAUTH_USAGE_URL, {
+      cache: 'no-store',
       headers: { Authorization: `Bearer ${oauth.accessToken}`, 'anthropic-beta': 'oauth-2025-04-20', 'Content-Type': 'application/json', 'User-Agent': 'olympus/0.2' },
       signal: AbortSignal.timeout(10000),
     });
@@ -230,6 +254,10 @@ class UsageService extends EventEmitter {
       throw err;
     }
     const m = mapClaudeOAuth(await res.json());
+    if (!m.windows.length) {
+      this.update('claude', { error: 'Anthropic returned no plan usage readings.' });
+      return;
+    }
     this.update('claude', { windows: this.merge('claude', m.windows), credits: m.credits, plan: oauth.subscriptionType || this.state.claude.plan, source: 'account', error: null, blocked: m.windows.some((w) => w.usedPercent >= 100) });
   }
 
@@ -248,7 +276,11 @@ class UsageService extends EventEmitter {
       } finally { rpc.close(); }
     }
     const m = mapCodex(res);
-    this.update('codex', { windows: this.merge('codex', m.windows), credits: m.credits, plan: m.plan, blocked: m.blocked, source: 'account', error: m.windows.length ? null : 'No usage data (signed in with an API key?).' });
+    if (!m.windows.length) {
+      this.update('codex', { error: 'No usage data (signed in with an API key?).' });
+      return;
+    }
+    this.update('codex', { windows: this.merge('codex', m.windows), credits: m.credits, plan: m.plan, blocked: m.blocked, source: 'account', error: null });
   }
 
   start() {

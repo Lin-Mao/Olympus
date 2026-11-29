@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="library.css">
   <link rel="stylesheet" href="live.css">
   <link rel="stylesheet" href="preview.css">
+  <link rel="stylesheet" href="workspace.css">
 </head>
 <body>
   <div id="app">
@@ -36,9 +37,10 @@
     </nav>
 
     <section class="view active" id="view-chat">
-      <main class="main" id="chat-main"></main>
-      <div class="side-resize" id="side-resize" title="Drag to resize"></div>
-      <aside class="side" id="side"></aside>
+      <div id="rail-resize" class="ws-handle"></div>
+      <div id="workspace"></div>
+      <div id="tree-resize" class="ws-handle"></div>
+      <aside id="explorer" aria-label="Project files" hidden></aside>
     </section>
 
     <!-- Terminals -->

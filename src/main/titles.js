@@ -69,4 +69,51 @@ function fromMessage(title, message) {
   return !!head && flat(message).startsWith(head);
 }
 
-module.exports = { shortTitle, cleanTitle, fromMessage, columns };
+// The model classifies the goal. The app owns the decision to change a visible title.
+const TOPICS = ['same', 'candidate', 'confirm', 'switch', 'unclear'];
+const comparable = s => s.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]/gu, '');
+
+// A routine acknowledgement should not confirm (or cancel) a pending subject,
+// even if the card writer infers a detailed request from earlier messages.
+function routineMessage(text) {
+  const own = String(text || '').split('\n').filter(l => !/^\s*>/.test(l)).join(' ');
+  const key = comparable(own);
+  if (!key) return true;
+  if (key.length > 64) return false;
+  return /^(?:你好|好的?|可以|行|嗯|对|收到|同意|谢谢|请|帮我|你|先|再|就|按这个|继续|做吧|执行|实现|测试|验证|跑测试|合并|提交|推送|一下|吧|了|么|吗|为什么|弄完|做完|进度如何|怎么样)+$/u.test(key)
+    || /^(?:hello|hi|ok(?:ay)?|yes|thanks|please|continue|goahead|doit|why|test|runtests|merge|commit|push)+$/.test(key);
+}
+
+function applyTitle(task, { title, topic, turn }) {
+  if (!task.autoTitle || turn !== task.turns || turn <= (task.titleTurn ?? -1)) return;
+  task.titleTurn = Math.max(1, turn); // queued first requests may be named before turn 1 starts
+  if (topic === 'unclear') return;
+  if (task.autoTitle === 'message') {
+    // Leave a vague opening provisional until the first identifiable goal.
+    if (title) Object.assign(task, { title, autoTitle: 'model' });
+    return;
+  }
+  // Older or malformed responses may still update the summary but cannot rename.
+  if (!TOPICS.includes(topic)) return;
+  if (topic === 'same' || (title && comparable(title) === comparable(task.title))) {
+    delete task.pendingTitle;
+    return;
+  }
+  if (!title) return;
+  const pending = task.pendingTitle;
+  if (topic !== 'switch') {
+    if (!pending || (topic !== 'confirm' && comparable(title) !== comparable(pending.title))) {
+      task.pendingTitle = { title, turn };
+      return;
+    }
+    // Keep the broad label proposed on the first turn, even if the confirming
+    // question is about a narrower detail of that topic.
+    title = pending.title;
+  }
+  task.titleAliases = [task.title, ...(task.titleAliases || [])]
+    .filter((s, i, all) => comparable(s) !== comparable(title) && all.indexOf(s) === i).slice(0, 3);
+  task.title = title;
+  delete task.pendingTitle;
+}
+
+module.exports = { shortTitle, cleanTitle, fromMessage, columns, TOPICS, routineMessage, applyTitle };

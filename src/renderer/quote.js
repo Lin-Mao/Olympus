@@ -7,8 +7,9 @@ const GAP = 8;
 // A selection as plain text, without the blank lines between blocks piling up.
 const tidy = (s) => s.replace(/ /g, ' ').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
 
-// getList() returns the timeline on screen, or null. onAsk(text) puts the quote in the message box.
-export function quoteSelection({ getList, onAsk }) {
+// The conversation the text is in gets an `olympus:quote` event with it, so with two side by side the
+// quote goes to the right message box (createChatPane in app.js).
+export function quoteSelection() {
   let btn = null;
   let dragging = false;
 
@@ -16,15 +17,16 @@ export function quoteSelection({ getList, onAsk }) {
 
   // The selected part of the timeline. Dragging past its end still counts up to there.
   function selected() {
-    const list = getList();
     const sel = window.getSelection();
-    if (!list || !sel.rangeCount || sel.isCollapsed) return null;
+    if (!sel.rangeCount || sel.isCollapsed) return null;
     const range = sel.getRangeAt(0);
-    if (!list.contains(range.startContainer)) return null;
+    const from = range.startContainer;
+    const list = (from.nodeType === Node.ELEMENT_NODE ? from : from.parentElement)?.closest('.chat-timeline');
+    if (!list?.clientHeight) return null;   // elsewhere, or in a conversation that is not showing
     const text = tidy(sel.toString());
     if (!text) return null;
     const box = list.getBoundingClientRect();
-    return { text, box, line: firstLine(range, box) };
+    return { text, list, box, line: firstLine(range, box) };
   }
 
   // Where the first visible line of selected text is. Asks the text itself: a selected paragraph
@@ -61,7 +63,7 @@ export function quoteSelection({ getList, onAsk }) {
         const now = selected();
         hide();
         window.getSelection().removeAllRanges();
-        if (now) onAsk(now.text);
+        if (now) now.list.dispatchEvent(new CustomEvent('olympus:quote', { bubbles: true, detail: now.text }));
       };
       document.body.appendChild(btn);
     }
@@ -87,7 +89,8 @@ export function quoteSelection({ getList, onAsk }) {
   window.addEventListener('resize', () => { if (btn) place(); });
   // Escape drops the selection first; without one it stops the agent (app.js).
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || !btn) return;
+    if (!btn) return;
+    if (e.key !== 'Escape') { setTimeout(() => { if (btn) place(); }); return; }   // a shortcut may have changed the view
     e.preventDefault();
     window.getSelection().removeAllRanges();
     hide();

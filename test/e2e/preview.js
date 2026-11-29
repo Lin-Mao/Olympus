@@ -14,7 +14,7 @@ fs.mkdirSync(outDir, { recursive: true });
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-pv-'));
 const userData = path.join(tmp, 'userData');
 fs.mkdirSync(userData, { recursive: true });
-fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ taskRoot: path.join(tmp, 'Olympus'), defaultAutonomy: 'edits', claudeUsagePolling: false, sessionCards: false, notifications: false }));
+fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ taskRoot: path.join(tmp, 'Olympus'), defaultAutonomy: 'edits', usageCheckMinutes: 0, claudeUsagePolling: false, sessionCards: false, notifications: false }));
 process.env.OLYMPUS_SESSION_FACTORY = path.join(__dirname, '..', 'fixtures', 'fake-session.js');
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude-home');
 process.env.CODEX_HOME = path.join(tmp, 'codex-home');
@@ -40,7 +40,7 @@ app.on('browser-window-created', (_e, win) => {
   win.webContents.once('did-finish-load', () => {
     if (started) return;
     started = true;
-    drive(win).catch((err) => { console.error(err); fs.writeFileSync(path.join(outDir, 'error.txt'), String(err.stack || err)); app.exit(1); });
+    drive(win).catch((err) => { console.error(err,errors); fs.writeFileSync(path.join(outDir, 'error.txt'), String(err.stack || err)); app.exit(1); });
   });
 });
 
@@ -162,7 +162,8 @@ async function drive(win) {
   await shot('6-csv-code');
   await js(`document.querySelector('[data-view=preview]').click()`);
 
-  // 4. Files tab lists everything, with kinds.
+  // 4. The workspace file browser is separate from document tabs.
+  await js(`document.querySelector('#side [data-ws=files]').click()`);
   await js(`document.querySelector('[data-tab=files]').click()`);
   await waitFor(`document.querySelectorAll('#side-files .file').length >= 4`);
   r.files = await js(`[...document.querySelectorAll('#side-files .file .name')].map(e => e.textContent).sort()`);

@@ -1,0 +1,554 @@
+import { esc } from './md.js';
+import { agentIcon } from './icons.js';
+import { createViewer, uiIcon, kindIcon, kindOf, fileOnDisk } from './preview.js';
+import { Workspace, chatKey, fileKey, sessionOnly } from './workspace-state.mjs';
+import { createExplorer } from './explorer.js';
+
+const $ = sel => document.querySelector(sel);
+const STORAGE = 'olympus.workspaces.v1';
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const iconButton = (action, icon, label) => `<button class="icon-btn" data-ws="${action}" title="${label}" aria-label="${label}">${uiIcon(icon)}</button>`;
+
+function menu(e, entries) {
+  e.preventDefault();
+  document.querySelector('.ws-menu')?.remove();
+  const box = document.createElement('div');
+  box.className = 'ws-menu';
+  const controller = new AbortController();
+  const close = () => { box.remove(); controller.abort(); };
+  for (const [name, run] of entries) {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.onclick = () => { close(); run(); };
+    box.append(b);
+  }
+  document.body.append(box);
+  box.style.left = Math.max(4, Math.min(e.clientX, innerWidth - box.offsetWidth - 8)) + 'px';
+  box.style.top = Math.max(4, Math.min(e.clientY, innerHeight - box.offsetHeight - 8)) + 'px';
+  const signal = controller.signal;
+  document.addEventListener('pointerdown', ev => { if (!box.contains(ev.target)) close(); }, { signal, capture: true });
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.stopImmediatePropagation(); close(); } }, { signal, capture: true });
+  window.addEventListener('blur', close, { signal });
+  box.firstElementChild?.focus();
+}
+
+export function createWorkspace({ api, state, library, toast, attempt, createChatPane, setView, loadEvents, draft }) {
+  const spaces = new Map();
+  const detached = new Map();
+  let w, pid, dragTab, dragFile, saveTimer, zoom = null;
+  const container = $('#workspace');
+  const source = id => id?.startsWith('project-') ? library.project(id.slice(8)) : state.tasks.get(id) || detached.get(id);
+  const context = () => ({ w, project: library.project(pid), task: state.tasks.get(w.chat) });
+  const explorer = createExplorer({
+    api, state, context, save, toast, toggle: toggleFiles, menu, open: openFile, attach,
+    editProject: library.editProject, loadEvents, drag: f => { dragFile = f; },
+  });
+  const panes = [0, 1].map(i => {
+    const el = document.createElement('section');
+    el.className = 'ws-group';
+    el.id = i ? 'side' : 'primary-group';
+    el.dataset.group = i;
+    if (i) container.insertAdjacentHTML('beforeend', '<div class="ws-handle" id="split-resize"></div>');
+    container.append(el);
+    el.innerHTML = `
+      <header class="ws-head">
+        ${iconButton('rail', 'rail', 'Toggle sessions')}
+        <div class="ws-tabs" role="tablist" aria-label="Open chats and files"></div>
+        ${iconButton('new', 'plus', 'New session in this project')}
+        ${iconButton('split', 'split', 'Split or move tab to other group')}
+        ${iconButton('zoom', 'expand', 'Maximize group')}
+        ${iconButton('files', 'panel', 'Toggle project files')}
+      </header>
+      <main class="main chat-pane" id="${i ? 'right-chat-main' : 'chat-main'}"></main>
+      <div class="document-pane side" hidden></div>`;
+    const main = el.querySelector('main'), doc = el.querySelector('.document-pane');
+    const bar = el.querySelector('.ws-tabs');
+    const chat = createChatPane(main, i);
+    const revealTab = () => bar.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    new ResizeObserver(revealTab).observe(bar);
+    bar.addEventListener('wheel', e => {
+      if (!e.deltaX && bar.scrollWidth > bar.clientWidth) { bar.scrollLeft += e.deltaY; e.preventDefault(); }
+    }, { passive: false });
+    const viewer = createViewer({
+      api, el: doc, getTask: source, toast, attempt, save, primary: !i,
+      focus: () => focus(i), onAsk: (text, file) => quote(i, text, file),
+      open: file => openFile({ ...file, scope: w.current(i).scope }, { group: i, owner: w.current(i).owner }),
+    });
+    el.addEventListener('pointerdown', e => {
+      if (!e.target.closest('.ws-head')) focus(i);
+    }, true);
+    el.addEventListener('focusin', e => { if (e.target.matches('textarea')) focus(i); });
+    el.querySelector('[data-ws=rail]').onclick = () => { w.left = !w.left; layout(); save(); };
+    el.querySelector('[data-ws=files]').onclick = toggleFiles;
+    el.querySelector('[data-ws=new]').onclick = () => select('new', pid, i);
+    el.querySelector('[data-ws=split]').onclick = () => {
+      const tab = w.current(i);
+      if (!w.current(1 - i) && w.group(i).length === 1) {
+        if (tab.chat === 'new') {
+          const other = [...state.tasks.values()].find(t => (t.projectId || null) === pid);
+          if (other) select(other.id, pid, 1 - i);
+          else { toggleFiles(true); explorer.search(); toast('Choose a file to view beside this chat.'); }
+        }
+        else select('new', pid, 1 - i);
+      } else move(tab, 1 - i);
+    };
+    el.querySelector('[data-ws=zoom]').onclick = () => { zoom = zoom === i ? null : i; focus(i); layout(); };
+    el.ondragover = e => {
+      if (dragTab || (dragFile && !e.target.closest('.chat-pane'))) {
+        e.preventDefault();
+        el.classList.add('ws-over');
+      }
+    };
+    el.ondragleave = e => { if (!el.contains(e.relatedTarget)) el.classList.remove('ws-over'); };
+    el.ondrop = e => {
+      el.classList.remove('ws-over');
+      if (dragTab) {
+        e.preventDefault();
+        const before = w.tab(e.target.closest('.ws-tab')?.dataset.key);
+        const split = !before && !e.target.closest('.ws-head') && !w.current(1 - i) && w.group(i).length > 1;
+        move(dragTab, split ? 1 - i : i, before);
+      } else if (dragFile && !e.defaultPrevented) { e.preventDefault(); openFile(dragFile, { group: i }); }
+    };
+    return { el, main, doc, chat, viewer, bar, revealTab };
+  });
+  document.addEventListener('dragend', () => {
+    dragTab = dragFile = null;
+    for (const p of panes) p.el.classList.remove('ws-over');
+  });
+
+  // Save layout and reading positions only. Never persist messages, attachment bytes or credentials here.
+  function persist() {
+    clearTimeout(saveTimer);
+    if (!w) return;
+    try {
+      localStorage.setItem(STORAGE, JSON.stringify({ pid, spaces: [...spaces] }, (key, val) =>
+        ['closed', 'versions', 'bust', 'stamp', 'autoTurn', 'suppressed'].includes(key) ? undefined : val));
+    } catch { /* Unavailable storage must not block a chat. */ }
+  }
+  function save() { clearTimeout(saveTimer); saveTimer = setTimeout(persist, 180); }
+  window.addEventListener('pagehide', persist);
+
+  function valid(tab, projectId) {
+    if (tab.chat === 'new') return true;
+    if (tab.chat) return state.tasks.has(tab.chat) && (state.tasks.get(tab.chat).projectId || null) === projectId;
+    const root = source(tab.scope);
+    return !!root && !root.worktree?.removed && root.cwd === tab.cwd &&
+      (tab.scope.startsWith('project-') ? root.id : root.projectId || null) === projectId &&
+      tab.key === fileKey(tab.cwd, tab.rel, tab.scope);
+  }
+  function start() {
+    let last = null;
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE));
+      for (const [id, config] of saved?.spaces || []) {
+        if (id && !library.project(id)) continue;
+        const space = new Workspace(config);
+        space.tabs = space.tabs.filter(t => valid(t, id));
+        if (!space.tab(chatKey(space.chat))) space.chat = space.tabs.find(t => t.chat)?.chat || 'new';
+        space.reconcile();
+        spaces.set(id, space);
+      }
+      last = saved?.pid || null;
+    } catch { spaces.clear(); }
+    project(spaces.has(last) ? last : null);
+  }
+  function enter(id) {
+    pid = id || null;
+    if (!spaces.has(pid)) spaces.set(pid, new Workspace({ files: !!library.project(pid)?.cwd }));
+    w = spaces.get(pid);
+    state.projectId = pid;
+    state.newConv = draft(pid);
+    zoom = null;
+  }
+  function project(id) {
+    enter(id);
+    setView('chat');
+    if (!w.tabs.length) w.openChat('new');
+    render();
+    library.reveal(pid);
+  }
+  function select(id, projectId, group) {
+    enter(projectId);
+    w.openChat(id, group);
+    render(false, true);
+  }
+  function started(id, task) {
+    const space = spaces.get(id || null);
+    const tab = space?.tab(chatKey('new'));
+    if (!tab) return;
+    const visible = space.current(tab.group) === tab;
+    tab.chat = task.id;
+    tab.key = chatKey(task.id);
+    if (space.chat === 'new') space.chat = task.id;
+    if (visible) space.active[tab.group] = tab.key;
+    if (space === w) render(true, visible && w.focused === tab.group);
+    save();
+  }
+
+  function focus(i) {
+    if (!w?.current(i)) return;
+    const tab = w.current(i);
+    w.focused = i;
+    if (tab.chat && tab.chat !== w.chat) {
+      w.chat = tab.chat;
+      state.conv.selected = tab.chat;
+      library.render(); explorer.render();
+    }
+    panes.forEach((p, n) => p.el.classList.toggle('focused', n === i));
+    save();
+  }
+  function activate(t) {
+    if (t.rel) t.automatic = false;
+    zoom = null;
+    w.activate(t);
+    render(false, true);
+    if (t.chat) panes[t.group].chat.focus();
+  }
+  function move(t, i, before) {
+    zoom = null;
+    w.move(t, i, before);
+    render();
+  }
+  function close(t) {
+    if (!t) return;
+    zoom = null;
+    if (t.owner) {
+      const session = w.tab(chatKey(t.owner));
+      if (session) session.suppressed = state.tasks.get(t.owner)?.turns;
+    }
+    w.close(t);
+    if (t.detached && !w.tabs.some(other => other.scope === t.scope)) {
+      detached.delete(t.scope);
+      api.workspace.release(t.scope);
+    }
+    render();
+  }
+  function pin(t) { w.pin(t); render(); }
+  function restore() {
+    const t = w.closed.pop();
+    if (!t || !valid(t, pid)) return;
+    if (t.owner && !t.pinned) w.openChat(t.owner);
+    if (!w.tab(t.key)) w.tabs.push(t);
+    activate(w.tab(t.key));
+  }
+
+  function drawTabs(i) {
+    const { bar } = panes[i];
+    const tabs = w.group(i);
+    const html = tabs.map(t => {
+      const task = state.tasks.get(t.chat);
+      const name = t.chat ? task?.title || 'New session' : t.title;
+      const active = w.current(i) === t;
+      const icon = t.chat ? agentIcon(task?.agent || state.newConv.agent) : kindIcon(t.kind);
+      const pinLabel = t.pinned ? 'Unpin from workspace' : 'Pin to workspace';
+      const status = ['running', 'waiting', 'queued'].includes(task?.status) ? `<i class="session-dot state-${task.status}"></i>` : '';
+      return `<div class="ws-tab ${t.chat ? 'chat-tab' : 'pv-tab'} ${active ? 'active' : ''} ${t.temporary ? 'temporary' : ''}"
+          draggable="true" data-key="${esc(t.key)}" data-rel="${esc(t.rel || '')}" title="${esc(t.chat ? name : t.cwd + '/' + t.rel)}">
+        <button class="ws-pick ${t.chat ? '' : 'pv-tab-main'}" role="tab" aria-selected="${active}">${icon}<span>${esc(name)}</span>${status}</button>
+        ${!t.chat && (active || t.pinned) ? `<button class="ws-pin" title="${pinLabel}" aria-label="${pinLabel}" aria-pressed="${!!t.pinned}">${uiIcon('pin')}</button>` : ''}
+        <button class="ws-x ${t.chat ? '' : 'pv-tab-x'}" aria-label="Close ${esc(name)}">${uiIcon('close')}</button>
+      </div>`;
+    }).join('');
+    if (bar.snapshot === html) return;
+    bar.snapshot = html;
+    bar.innerHTML = html;
+    for (const node of bar.children) {
+      const t = w.tab(node.dataset.key);
+      node.querySelector('.ws-pick').onclick = () => activate(t);
+      node.querySelector('.ws-x').onclick = () => close(t);
+      const pinBtn = node.querySelector('.ws-pin');
+      if (pinBtn) pinBtn.onclick = () => pin(t);
+      node.onauxclick = e => { if (e.button === 1) close(t); };
+      node.ondblclick = () => { t.temporary = false; render(); };
+      node.ondragstart = e => { dragTab = t; e.dataTransfer.setData('application/x-olympus-tab', t.key); e.dataTransfer.effectAllowed = 'move'; };
+      node.oncontextmenu = e => menu(e, [
+        ...(!t.chat ? [[t.pinned ? 'Unpin from workspace' : 'Pin to workspace', () => pin(t)]] : []),
+        ['Move to other group', () => move(t, 1 - i)],
+        ['Close tab', () => close(t)],
+        ['Close other tabs', () => { for (const other of tabs) if (t !== other && !other.pinned) w.close(other); render(); }],
+        ['Reopen closed tab', restore],
+      ]);
+    }
+    panes[i].revealTab();
+  }
+  function layout() {
+    if (!w) return;
+    const split = w.active.every(Boolean);
+    if (!split) zoom = null;
+    const left = w.left;
+    document.body.classList.toggle('hide-rail', !left);
+    $('#rail').style.width = Math.min(w.rail, split && zoom == null ? innerWidth - 648 : innerWidth * .4) + 'px';
+    $('#rail-resize').hidden = !left;
+    $('#tree-resize').hidden = !w.files;
+    $('#explorer').style.width = w.width + 'px';
+    const compact = split && zoom == null && innerWidth - (left ? $('#rail').offsetWidth : 0) < 862;
+    $('#view-chat').classList.toggle('overlay-files', compact);
+    container.classList.toggle('split', split && zoom == null);
+    container.style.setProperty('--share', w.ratio * 100 + '%');
+    $('#split-resize').hidden = !split || zoom != null;
+    panes.forEach(({ el }, i) => {
+      el.hidden = !w.active[i] || (zoom != null && zoom !== i);
+      el.classList.toggle('open', !el.hidden);
+      el.classList.toggle('focused', w.focused === i);
+      el.querySelector('[data-ws=rail]').hidden = i === 1 && !panes[0].el.hidden;
+      el.querySelector('[data-ws=files]').hidden = i === 0 && split && zoom == null;
+      el.querySelector('[data-ws=files]').classList.toggle('on', w.files);
+      const zoomBtn = el.querySelector('[data-ws=zoom]');
+      zoomBtn.hidden = !split;
+      zoomBtn.innerHTML = uiIcon(zoom == null ? 'expand' : 'shrink');
+      zoomBtn.title = zoom == null ? 'Maximize group' : 'Restore split';
+    });
+  }
+  function render(force = false, focusChat = false) {
+    if (!w) return;
+    w.reconcile();
+    if (!w.active.some(Boolean)) w.openChat('new');
+    state.conv.selected = w.chat;
+    layout();
+    panes.forEach(({ main, chat, doc, viewer }, i) => {
+      drawTabs(i);
+      const tab = w.current(i);
+      main.hidden = !tab?.chat;
+      doc.hidden = !tab?.rel;
+      chat.show(tab?.chat ? tab : null, force, focusChat && i === w.focused);
+      viewer.show(tab?.rel ? tab : null, w.tabs);
+    });
+    library.render();
+    explorer.render();
+    save();
+  }
+  function toggleFiles(show) {
+    w.files = typeof show === 'boolean' ? show : !w.files;
+    render();
+  }
+
+  function openFile(file, { owner = null, group, temporary = false, beside = false, auto = false } = {}) {
+    const scope = file.scope || owner;
+    const root = source(scope);
+    if (!root?.cwd || root.worktree?.removed || (file.cwd && root.cwd !== file.cwd)) return;
+    const { rel } = file;
+    const kind = file.kind || kindOf(rel);
+    if (!kind) {
+      if (!auto) menuForExternal(file, root);
+      return;
+    }
+    const key = fileKey(root.cwd, rel, scope);
+    const existing = w.tab(key);
+    if (auto && existing) {
+      if (w.current(existing.group) === existing) {
+        if (existing.scope.startsWith('project-') && owner && !existing.v) {
+          existing.scope = owner;
+          render();
+        }
+        panes[existing.group].viewer.changed();
+        return;
+      }
+      // A second chat can work on the same document. Reuse the tab without
+      // stealing an independent tab, pin, or historical view.
+      if (w.visible(existing) || existing.v) return;
+    }
+    const chat = w.tab(chatKey(owner));
+    const turn = state.tasks.get(owner)?.turns;
+    const mode = state.settings.documentPreview;
+    if (auto && (mode === 'off' || !chat || state.view !== 'chat' || w.current() !== chat ||
+      chat.suppressed === turn || chat.autoTurn === turn || zoom != null)) return;
+    const narrow = container.clientWidth < 710;
+    const origin = chat?.group ?? w.focused;
+    let target = group ?? (beside || ((chat || w.current()?.chat) && !narrow) ? 1 - origin : origin);
+    if (auto) {
+      chat.autoTurn = turn;
+      if (mode === 'tab') target = origin;
+      else {
+        if (narrow) return;
+        target = 1 - origin;
+        const other = w.current(target);
+        if (other && (other.owner !== owner || other.pinned || !other.automatic || other.v)) return;
+      }
+    }
+    zoom = null;
+    const doc = { key, scope, cwd: root.cwd, title: file.title || rel.split('/').pop(),
+      rel, kind, owner, automatic: auto };
+    if (owner && existing && !existing.pinned && !existing.v && !w.visible(existing)) {
+      existing.owner = owner;
+      existing.scope = scope;
+      existing.versions = [];
+      existing.group = target;
+    }
+    const tab = w.openFile(doc, { group: target, temporary, background: auto, auto });
+    if (auto && mode !== 'tab') w.activate(tab, false);
+    if (beside && tab.group !== target) w.move(tab, target);
+    if (!auto) {
+      tab.automatic = false;
+      if ($('#view-chat').classList.contains('overlay-files')) w.files = false;
+    }
+    render();
+  }
+  function menuForExternal(file, root) {
+    const path = fileOnDisk(root, file.rel);
+    if (confirm('Open “' + file.rel.split('/').pop() + '” in its default app?')) api.openPath(path);
+  }
+  function fromChat(id, file, options) {
+    openFile(file, { ...options, owner: id });
+  }
+  function chatTarget(fresh, from) {
+    const t = !fresh && w.tab(chatKey(w.chat));
+    if (t && w.current(t.group) === t) return t.group;
+    const group = from != null ? 1 - from : t?.group ?? 0;
+    const tab = w.openChat(t?.chat || 'new', group);
+    if (from === tab.group) w.move(tab, group);
+    zoom = null;
+    render();
+    return tab.group;
+  }
+  async function quote(i, text, file) {
+    const group = chatTarget(false, i);
+    const t = w.current(group);
+    if (t.chat !== 'new') await loadEvents(t.chat);
+    if (w.current(group) === t) panes[group].chat.quote(text, file);
+  }
+  async function attach(file, fresh = false, dest) {
+    const group = dest ?? chatTarget(fresh);
+    const t = w.current(group);
+    if (!t?.chat) return;
+    if (t.chat !== 'new') await loadEvents(t.chat);
+    if (w.current(group) !== t) return;
+    const stamp = file.upload ? null : await attempt(() => api.workspace.stamp(file.scope, file.rel));
+    if (w.current(group) !== t) return;
+    if (!file.upload && !stamp) return toast('This file is no longer available.');
+    panes[group].chat.attach({ ...file, size: file.size ?? Number(stamp?.split('/')[1]) });
+  }
+  // Resolve a saved tab only against a currently authorized folder. Never silently
+  // substitute another checkout with a file of the same name.
+  function keep(id) {
+    if (library.project(pid)?.cwd === state.tasks.get(id)?.cwd) return [];
+    return w.tabs.filter(t => t.scope === id && (!t.owner || t.pinned) && !sessionOnly(t.rel)).map(t => t.rel);
+  }
+  function forget(id) {
+    for (const [projectId, space] of spaces) {
+      for (const t of [...space.tabs]) {
+        if (t.chat === id) { space.close(t, false); continue; }
+        if (t.owner === id && !t.pinned) { space.close(t, false); continue; }
+        if (t.owner === id) t.owner = null;
+        if (t.scope !== id) continue;
+        const project = library.project(projectId);
+        const other = [...state.tasks.values()].find(task => task.id !== id && (task.projectId || null) === projectId &&
+          !task.worktree?.removed && task.cwd === t.cwd);
+        const replacement = project?.cwd === t.cwd ? 'project-' + project.id : other?.id;
+        if (sessionOnly(t.rel) || (!replacement && state.tasks.has(id))) { space.close(t, false); continue; }
+        if (replacement) t.scope = replacement;
+        else {
+          detached.set(id, { cwd: t.cwd, projectId });
+          t.detached = true;
+        }
+        t.versions = [];
+        t.v = null;
+      }
+      space.closed = space.closed.filter(t => t.chat !== id && t.scope !== id);
+      delete space.follow[id];
+      if (space.tree.root === id) space.tree.root = '';
+      const livePaths = new Set([library.project(projectId)?.cwd]);
+      for (const t of state.tasks.values()) if ((t.projectId || null) === projectId) livePaths.add(t.cwd);
+      for (const path of Object.keys(space.tree.expanded)) if (!livePaths.has(path)) delete space.tree.expanded[path];
+    }
+    if (!detached.has(id)) api.workspace.release(id);
+    render();
+  }
+  function projectsChanged() {
+    for (const [key, space] of spaces) {
+      if (key && !library.project(key)) { spaces.delete(key); continue; }
+      for (const t of [...space.tabs]) if (!valid(t, key)) space.close(t, false);
+    }
+    if (!spaces.has(pid)) project(null);
+    else render(true);
+  }
+  function taskUpdate(t, prev, changed) {
+    if (!w) return;
+    if (prev && (t.projectId !== prev.projectId || (t.worktree?.removed && !prev.worktree?.removed))) {
+      const follow = w.chat === t.id;
+      forget(t.id);
+      if (follow) select(t.id, t.projectId);
+      return;
+    }
+    for (const [i, p] of panes.entries()) {
+      p.chat.update(t, changed);
+      if (changed) drawTabs(i);
+    }
+    if (changed && t.id === w.chat) explorer.refresh();
+  }
+  api.workspace.onShortcut(input => {
+    if (!w || $('.modal-back, #model-pop')) return;
+    if (state.view !== 'chat') {
+      if (input.key === 'w') { window.close(); return; }
+      setView('chat');
+    }
+    shortcut(input);
+  });
+  function shortcut(e) {
+    if (!w) return false;
+    const k = e.altKey && /^Digit[1-9]$/.test(e.code) ? e.code.slice(-1) : e.key.toLowerCase();
+    if (k === 't') { if (e.shiftKey) restore(); else select('new', pid); }
+    else if (k === 'w') close(w.current());
+    else if (k === 'p') { toggleFiles(true); explorer.search(); }
+    else if (k === 'b') { w.left = !w.left; layout(); save(); }
+    else if ((k === ']' || k === '[') && e.shiftKey) {
+      const tabs = w.group(w.focused);
+      activate(tabs[(tabs.indexOf(w.current()) + (k === ']' ? 1 : -1) + tabs.length) % tabs.length]);
+    } else if (/^[1-9]$/.test(k) && e.altKey) {
+      const tab = w.group(w.focused)[Number(k) - 1];
+      if (tab) activate(tab);
+    } else return false;
+    e.preventDefault?.();
+    return true;
+  }
+
+  function resize(selector, key, min, max, initial) {
+    const handle = $(selector);
+    handle.ondblclick = () => { w[key] = initial; layout(); save(); };
+    handle.onpointerdown = e => {
+      const start = w[key], x = e.clientX;
+      handle.setPointerCapture(e.pointerId);
+      document.body.classList.add('resizing');
+      handle.onpointermove = ev => {
+        const delta = ev.clientX - x;
+        w[key] = clamp(start + (key === 'ratio' ? delta / container.clientWidth : key === 'width' ? -delta : delta), min, max);
+        layout();
+      };
+      handle.onlostpointercapture = () => {
+        handle.onpointermove = null;
+        document.body.classList.remove('resizing');
+        save();
+      };
+    };
+  }
+  resize('#rail-resize', 'rail', 224, 400, 256);
+  resize('#tree-resize', 'width', 206, 440, 246);
+  resize('#split-resize', 'ratio', .28, .72, .5);
+  window.addEventListener('resize', layout);
+  // Poll metadata only for the two visible files. Reloading a historical version
+  // or changing a background tab must never replace the active preview.
+  setInterval(async () => {
+    if (!w || state.view !== 'chat' || document.hidden) return;
+    for (const [i, pane] of panes.entries()) {
+      const doc = w.current(i);
+      if (!doc?.rel || pane.el.hidden || sessionOnly(doc.rel) || doc.v) continue;
+      const stamp = await api.workspace.stamp(doc.scope, doc.rel).catch(() => null);
+      if (doc !== w.current(i) || doc.v) continue;
+      if (doc.stamp !== undefined && stamp !== doc.stamp) pane.viewer.changed();
+      doc.stamp = stamp;
+    }
+  }, 2400);
+
+  return {
+    start, select, project, started, render, taskUpdate, fromChat, forget, projectsChanged, shortcut, toggleFiles,
+    keep, showRail() { w.left = true; layout(); save(); }, activeChat: () => w.current()?.chat,
+    refreshFiles: explorer.refresh,
+    event(id, ev) { for (const p of panes) p.chat.event(id, ev); },
+    draggingFile: () => !!dragFile,
+    dropFile(e, i) {
+      if (!dragFile) return false;
+      e.preventDefault();
+      attach(dragFile, false, i);
+      return true;
+    },
+  };
+}

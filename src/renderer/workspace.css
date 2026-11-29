@@ -1,0 +1,106 @@
+/* A workspace keeps both center groups independent of the navigation rails. */
+#view-chat [hidden], .in-workspace.hide-rail #rail { display:none!important }
+#workspace,.ws-group,.document-pane { min-width:0;min-height:0;display:flex;flex:1 }
+#workspace { overflow:hidden }
+.ws-group { flex-direction:column;overflow:hidden;container:group / inline-size }
+#workspace.split #primary-group { flex:0 0 clamp(318px,var(--share),100% - 318px) }
+#workspace #side.open { max-width:none }
+.ws-handle { width:7px;margin:0 -3px 0 -4px;position:relative;z-index:5;cursor:col-resize;flex:none;touch-action:none }
+.ws-handle::after { content:'';position:absolute;inset:0 3px;background:var(--line) }
+.ws-handle:hover::after, .ws-handle:active::after { inset-inline:2px;background:var(--codex) }
+body.resizing { user-select:none;cursor:col-resize }
+body.resizing iframe {pointer-events:none}
+#rail .project-fold { padding:8px 1px 8px 6px;flex:none }
+#rail .project-toggle[aria-current=true] { color:var(--accent-2) }
+#rail .project-toggle { text-align:left }
+#rail .library-foot { flex-wrap:wrap }
+#rail .rail-btn { min-width:44px }
+.ws-head,.tree-head {display:flex;align-items:center;gap:3px;padding:32px 8px 8px;height:77px;flex:none;background:var(--bg-2);border-bottom:1px solid var(--line);-webkit-app-region:drag}
+.ws-head button,.ws-tab,.tree-head button { -webkit-app-region:no-drag }
+.ws-head > button,.tree-head > button {flex:none}
+.ws-head .icon-btn,.tree-head .icon-btn {width:26px;height:28px;border-radius:6px}
+.ws-head button.on,.tree-head button.on { color:var(--text);background:var(--bg-4) }
+.ws-tabs {display:flex;gap:3px;min-width:0;flex:1;overflow-x:auto;scrollbar-width:none}
+.ws-tab {display:flex;align-items:center;position:relative;flex:0 0 auto;min-width:0;max-width:min(200px,100%);border-radius:7px;gap:2px;height:32px;padding-right:4px;color:var(--text-2);border:1px solid transparent;cursor:grab}
+.ws-tab:hover {background:var(--bg-3)}
+.ws-tab.active {border-color:var(--line);background:var(--bg);color:var(--text)}
+.ws-group.focused .ws-tab.active {box-shadow:0 1px 3px #0000000a;border-color:color-mix(in srgb,var(--line-strong) 75%,var(--line))}
+.ws-tab.temporary .ws-pick span {font-style:italic}
+.ws-tab button {display:flex;align-items:center;justify-content:center;cursor:pointer;background:transparent;padding:0;border:0}
+.ws-tab .ws-pick,.ws-tab.active .ws-pick {min-width:0;gap:6px;font-size:12.5px;padding:0 4px 0 9px;flex:1;height:100%;justify-content:flex-start}
+.ws-pick span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ws-pick svg {flex:none;width:15px;height:15px}
+.ws-tab .ws-pin,.ws-tab .ws-x {width:20px;height:21px;flex:none;border-radius:4px;color:var(--text-2)}
+.ws-tab .ws-x .ui-ico,.ws-tab .ws-pin .ui-ico {width:13px;height:13px}
+.ws-tab .ws-pin[aria-pressed=true] {color:var(--codex);background:color-mix(in srgb,var(--codex) 12%,transparent)}
+.ws-tab .ws-pin:hover,.ws-tab .ws-x:hover {background:var(--bg-4);color:var(--text)}
+.ws-tab:not(.active):not(:hover):not(:focus-within) .ws-x {opacity:0}
+.ws-over {box-shadow:inset 0 0 0 2px var(--codex)}
+.ws-menu {position:fixed;z-index:100;background:var(--bg-2);border:1px solid var(--line);color:var(--text);border-radius:10px;box-shadow:0 10px 32px #0002;padding:5px;min-width:192px}
+.ws-menu button {display:block;background:none;text-align:left;border-radius:5px;border:none;width:100%;padding:6px 10px;font-size:13px;cursor:pointer}
+.ws-menu button:hover,.ws-menu button:focus-visible {background:var(--bg-4)}
+.ws-group .chat-head {padding:10px 16px 4px;-webkit-app-region:no-drag;flex-wrap:wrap;gap:6px}
+.ws-group .chat-head h1 {font-size:14px;min-width:50px;-webkit-app-region:no-drag}
+.ws-group .chat-facts {padding-inline:16px}
+.chat-pane {position:relative}
+.document-pane.side {width:auto;flex:1;max-width:none;overflow:hidden;border:none}
+#explorer {display:flex;flex-direction:column;background:var(--bg-2);min-width:204px;flex:none;border-left:1px solid var(--line)}
+.tree-head {padding-inline:9px}
+.tree-head button[data-tab] {border:none;color:var(--text-2);border-radius:6px;cursor:pointer;background:transparent;font-size:12px;padding:5px 8px}
+.tree-head button[data-tab].on {background:var(--bg-4);color:var(--text);font-weight:550}
+.tree-head button:disabled {opacity:.5;cursor:default}
+.tree-tools {padding:10px 10px 2px}
+.tree-tools .input {font-size:12px;text-overflow:ellipsis;padding:6px;background:var(--bg);color:var(--text-2)}
+.tree-tools .pv-filter {margin:8px 0 0;font-size:12px;padding:5px 7px;gap:6px}
+.tree-tools .pv-filter input {font-size:12px}
+.tree-tools svg {width:14px}
+#side-files {padding:7px 7px 20px;min-height:0}
+#side-files .tree-row {display:flex;align-items:center;gap:6px;min-width:0;width:100%;padding:5px 5px 5px calc(2px + var(--depth)*13px);font-size:12.5px;text-align:left;border:none;border-radius:6px;background:none;cursor:pointer;line-height:18px;color:var(--text)}
+#side-files .tree-row .name {font:inherit;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#side-files .tree-row:hover {background:var(--bg-3)}
+#side-files .tree-row:focus {background:var(--bg-4)}
+.tree-row .ui-ico {width:15px;height:15px}
+.tree-dir .ui-ico {color:var(--text-2)}
+.tree-arrow {width:12px;display:flex;flex:none;transform:rotate(-90deg)}
+.tree-arrow .ui-ico {width:12px;height:12px}
+[aria-expanded=true] .tree-arrow {transform:none}
+#side-files .pv-none {font-size:12px;overflow-wrap:anywhere}
+@container group (max-width:570px) {
+  .chat-head h1 {flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ws-group .chat-head,.ws-group .chat-facts,.ws-group .chat-timeline,.session-start {padding-inline:12px}
+  .composer2 {margin-inline:9px}
+  .composer2 .tools {gap:4px}
+  .ws-head {padding-inline:5px;gap:2px}
+  .ws-head .icon-btn {width:22px}
+  .session-welcome h2 {font-size:22px}
+  .session-welcome .composer2 {padding-inline:8px}
+  .ws-group .chat-facts {flex-wrap:wrap}
+}
+@media (max-width:1220px){
+  #rail {max-width:246px}
+  #explorer {max-width:232px}
+}
+#view-chat:has(.split) #explorer {max-width:min(32vw,calc(100% - 644px))}
+#view-chat.overlay-files #explorer {position:absolute;inset:0 0 0 auto;z-index:9;box-shadow:-6px 0 16px #0002}
+#view-chat.overlay-files #tree-resize {display:none}
+
+@container group (max-width:550px) {
+  .composer2 .folder-btn .btn span {display:none}
+  .composer2 .folder-btn .btn {padding:5px 6px}
+  .composer2 .model-btn {max-width:115px;min-width:0}
+  .composer2 .mb-effort {display:none}
+  .composer2 [data-send] {margin-left:auto}
+  .composer2 .level-select {max-width:105px}
+  .composer2 .ctx-ring {margin-left:0}
+}
+@container group (max-width:390px) {
+  .composer2 .tools .model-btn {max-width:50px;padding-inline:5px}
+  .composer2 .mb-name {display:none}
+  .composer2 .tools [data-send] {padding-inline:8px}
+  .composer2 .tools [data-attach] {width:24px}
+  .composer2 .tools {gap:3px}
+  .composer2 .level-select {max-width:84px}
+  .chat-facts .session-project {max-width:122px}
+  .composer2 .att-chip {max-width:100%}
+  .composer2 .tools {row-gap:8px}
+}

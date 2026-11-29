@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const { kindOf, resolveInside } = require('./artifacts');
 
+const { previewRoot } = require('./workspace-files');
 const SCHEME = 'olympus-preview';
 const ROOT = path.join(__dirname, '..', '..');
 const NM = path.join(ROOT, 'node_modules');
@@ -144,17 +145,17 @@ function register({ tasks, artifacts }) {
     }
 
     const id = u.hostname;
-    const task = /^[0-9a-f-]{36}$/.test(id) ? tasks.get(id) : null;
-    if (!task) return notFound('This conversation no longer exists.');
-
     const view = pathname.startsWith('__view/');
     const rel = view ? pathname.slice(7) : pathname;
+    const task = previewRoot(tasks, id, rel);
+    if (!task) return notFound('This folder is no longer available.');
     const v = u.searchParams.get('v');
     let file = null;
-    if (rel.startsWith('__inline/')) file = artifacts.inlinePath(id, rel.slice(9));
+    if (task.project) file = v ? null : resolveInside(task.cwd, rel);
+    else if (rel.startsWith('__inline/')) file = artifacts.inlinePath(id, rel.slice(9));
     else if (rel.startsWith('__uploads/')) file = task.uploadsDir ? resolveInside(task.uploadsDir, rel.slice(10)) : null;
-    else if (v) file = artifacts.versionPath(id, rel, v) || resolveInside(task.cwd, rel);
-    else file = resolveInside(task.cwd, rel);
+    else if (v) file = artifacts.versionPath(id, rel, v);
+    else if (!task.archived) file = resolveInside(task.cwd, rel);
     if (!file) return notFound(`${rel} is not in this conversation's folder.`);
     let st;
     try { st = fs.statSync(file); } catch { return notFound(); }
@@ -186,14 +187,16 @@ function guardFrames(wc, openExternal) {
 }
 
 async function exportPdf(win, { tasks, artifacts }, id, rel, v) {
-  const task = tasks.get(id);
+  const task = previewRoot(tasks, id, rel);
   if (!task) throw new Error('This conversation no longer exists.');
+  if (task.archived && !v && !rel.startsWith('__uploads/') && !rel.startsWith('__inline/')) throw Error('Folder unavailable.');
+  if (v && (task.project || !artifacts.versionPath(id, rel, v))) throw Error('Version unavailable.');
   const kind = kindOf(rel) || 'text';
   const base = rel.split('/').pop().replace(/\.[^.]+$/, '') || 'preview';
   const r = await dialog.showSaveDialog(win, { defaultPath: path.join(task.cwd, `${base}.pdf`), filters: [{ name: 'PDF', extensions: ['pdf'] }] });
   if (r.canceled || !r.filePath) return null;
   if (kind === 'pdf') {
-    const src = rel.startsWith('__inline/') ? null : rel.startsWith('__uploads/') ? resolveInside(task.uploadsDir, rel.slice(10))
+    const src = task.project ? resolveInside(task.cwd, rel) : rel.startsWith('__inline/') ? null : rel.startsWith('__uploads/') ? resolveInside(task.uploadsDir, rel.slice(10))
       : (v ? artifacts.versionPath(id, rel, v) : resolveInside(task.cwd, rel));
     if (!src) throw new Error('File not found.');
     fs.copyFileSync(src, r.filePath);

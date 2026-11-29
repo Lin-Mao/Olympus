@@ -1,0 +1,194 @@
+// Isolated workspace interactions. No personal projects, real accounts or foreground windows.
+process.env.OLYMPUS_BACKGROUND = '1';
+const { app } = require('electron');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const { randomUUID } = require('node:crypto');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-ws-'));
+const out = process.argv.find(s => s.startsWith('--out='))?.slice(6) || tmp;
+fs.mkdirSync(out, { recursive: true });
+app.setPath('userData', tmp);
+Object.assign(process.env, {
+  OLYMPUS_SESSION_FACTORY: path.resolve(__dirname, '../fixtures/fake-session.js'),
+  CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), CODEX_HOME: path.join(tmp, 'codex'),
+});
+const projects = ['Research', 'Review'].map(name => {
+  const cwd = path.join(tmp, name);
+  fs.mkdirSync(path.join(cwd, 'Papers'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, 'Papers', 'paper.md'), '# ' + name + ' paper');
+  fs.writeFileSync(path.join(cwd, 'abstract.txt'), 'A short text');
+  fs.writeFileSync(path.join(cwd, '.secret'), 'hidden');
+  return { id: randomUUID(), name, cwd, sources: [] };
+});
+fs.writeFileSync(path.join(tmp, 'settings.json'), JSON.stringify({
+  taskRoot: path.join(tmp, 'sessions'), defaultAutonomy: 'edits', notifications: false,
+  sessionCards: false, usageCheckMinutes: 0, claudeUsagePolling: false,
+  claudePath: path.join(__dirname, 'bin/claude'), codexPath: path.join(__dirname, 'bin/codex'),
+}));
+fs.writeFileSync(path.join(tmp, 'projects.json'), JSON.stringify(projects));
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+app.once('browser-window-created', (_e, win) => {
+  const wc = win.webContents;
+  wc.setBackgroundThrottling(false);
+  const errors = [];
+  wc.on('console-message', e => { if ((e.level ?? e.params?.level) === 'error') errors.push(e.message || e.params.message); });
+  const js = code => wc.executeJavaScript(code);
+  const el = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
+  const click = selector => js(el(selector) + '.click()');
+  const exists = selector => js('!!' + el(selector));
+  const wait = async expr => {
+    for (let i = 0; i < 100; i++) { if (await js('!!(' + expr + ')')) return; await sleep(70); }
+    throw Error('Timeout ' + expr);
+  };
+  const shot = async name => {
+    await sleep(250);
+    fs.writeFileSync(path.join(out, name + '.png'), (await wc.capturePage()).toPNG());
+  };
+  const type = (selector, value, send = false) => js(`(() => {
+    const input = ${el(selector)};
+    input.value = ${JSON.stringify(value)};
+    input.dispatchEvent(new Event('input'));
+    if (${send}) input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  })()`);
+  const switchTo = i => click('[data-project="' + projects[i].id + '"] [data-action=workspace]');
+  const open = id => click('[data-session="' + id + '"] .session-open');
+  const selected = () => js(el('.session-row.selected') + '.dataset.session');
+  const ready = async id => {
+    await wait(el('[data-session="' + id + '"].selected') + ' && ' + el('#chat-timeline .ev.text'));
+  };
+  const left = '#composer [data-input]';
+  const pin = '#side .pv-tab.active .ws-pin';
+  async function run() {
+    await wait(el(left));
+    await switchTo(0);
+    await wait(el('[data-rel="Papers"]'));
+    assert.equal(await exists('[data-rel=".secret"]'), false);
+    await click('[data-rel="Papers"]');
+    await wait(el('.file[data-rel="Papers/paper.md"]'));
+    await click('.file[data-rel="Papers/paper.md"]');
+    await wait(el('#pv-iframe') + '?.src.includes("project-")');
+    assert.equal(await js('window.olympus.tasks.list().then(x=>x.length)'), 0);
+    await shot('project');
+    const frame = wc.mainFrame.framesInSubtree.find(f => f.url.startsWith('olympus-preview://project-'));
+    assert.match(await frame.executeJavaScript('document.body.innerText'), /Research paper/);
+    await click('.file[data-rel="abstract.txt"]');
+    assert.equal(await js("document.querySelectorAll('.pv-tab').length"), 1);
+    await click('.pv-tab-x');
+    await type(left, 'make first report', true);
+    await wait(el('#side .pv-tab[data-rel="report.html"]'));
+    const a = await selected();
+    await ready(a);
+    await click('[data-ws=new]');
+    await type(left, 'script another chart', true);
+    await wait(el('#side .pv-tab[data-rel="chart.svg"]'));
+    const b = await selected();
+    await ready(b);
+    assert.notEqual(a, b);
+    await open(a);
+    await ready(a);
+    await click(pin);
+    await open(b);
+    await ready(b);
+    assert.equal(await exists('#side .active[data-rel="report.html"]'), true);
+    await shot('pinned');
+    win.setSize(960, 680);
+    await wait(el('#view-chat.overlay-files'));
+    await click('#explorer [data-hide]');
+    await shot('narrow');
+    assert.ok(await js("[...document.querySelectorAll('.ws-group')].every(g => g.scrollWidth <= g.clientWidth+1)"));
+    win.setSize(1400, 900);
+    await wait('!' + el('#view-chat.overlay-files'));
+    await click('#side [data-ws=files]');
+    await click(pin);
+    assert.equal(await selected(), b);
+    assert.equal(await exists('#side .active[data-rel="chart.svg"]'), true);
+    await open(a);
+    await ready(a);
+    assert.equal(await exists('#side .active[data-rel="report.html"]'), true);
+    await type(left, 'my private draft');
+    await switchTo(1);
+    await wait(el(left));
+    assert.equal(await js(el(left) + '.value'), '');
+    await switchTo(0);
+    await ready(a);
+    assert.equal(await js(el(left) + '.value'), 'my private draft');
+    await wait(el('.file[data-rel="Papers/paper.md"]'));
+    await click('#side .pv-tab.active .pv-tab-x');
+    await click('#primary-group [data-ws=split]');
+    const right = '#right-composer [data-input]';
+    await wait(el(right));
+    // Splitting a group with two open chats moves the current one to the right.
+    await wait(el(left));
+    assert.equal(await js(el(right) + '.value'), 'my private draft');
+    assert.equal(await js(el(left) + '.value'), '');
+    await type(left, 'left hand draft');
+    await type(right, 'right hand chat', true);
+    await wait('document.querySelectorAll("#right-chat-timeline .ev.user").length === 2');
+    assert.equal(await js(el(left) + '.value'), 'left hand draft');
+    assert.equal(await js("document.querySelectorAll('#right-chat-timeline .ev.user')[1].textContent"), 'right hand chat');
+    // Text quoted from the right-hand chat goes to its own message box, not the left one.
+    const leftDraft = await js("document.querySelector('#composer [data-input]')?.value ?? null");
+    await js(`(() => { const range = document.createRange(); range.selectNodeContents(document.querySelectorAll('#right-chat-timeline .ev.user .bubble')[1]); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range); })()`);
+    await wait("document.querySelector('.ask-btn:not([hidden])')");
+    await js("document.querySelector('.ask-btn').click()");
+    assert.equal(await js("document.querySelector('#right-composer [data-input]').value"), '> right hand chat\n\n');
+    assert.equal(await js("document.querySelector('#composer [data-input]')?.value ?? null"), leftDraft);
+    await js("(() => { const i = document.querySelector('#right-composer [data-input]'); i.value = ''; i.dispatchEvent(new Event('input')); })()");
+    await shot('two-chats');
+    await click('#side .chat-tab.active .ws-x');
+    await wait(el('.file[data-rel="Papers/paper.md"]'));
+    await click('.file[data-rel="Papers/paper.md"]');
+    await click(pin);
+    await sleep(350);
+    const loaded = new Promise(resolve => wc.once('did-finish-load', resolve));
+    wc.reload();
+    await loaded;
+    await wait(el('#side .ws-pin[aria-pressed=true]'));
+    await wait(el('.file[data-rel="Papers/paper.md"]'));
+    assert.equal(await js(el('.pv-tab.active') + '.dataset.rel'), 'Papers/paper.md');
+    await shot('restored');
+    // Keep a manually pinned paper in place while switching sessions and checking recorded outputs.
+    await open(a);
+    await ready(a);
+    assert.equal(await exists('.pv-tab.active[data-rel="Papers/paper.md"]'), true);
+    await click('[data-tab=changes]');
+    await wait(el('#side-files .file[data-rel="report.html"]'));
+    assert.equal(await exists('#side-files .file[data-rel="chart.svg"]'), false);
+    await click('[data-tab=files]');
+    await type('#explorer input', 'abstract');
+    await wait(el('#side-files .file[data-rel="abstract.txt"]') + ' && !' + el('#side-files .tree-dir'));
+    await js(el('#side-files .file') + ".dispatchEvent(new MouseEvent('contextmenu', {bubbles:true}))");
+    await js("[...document.querySelectorAll('.ws-menu button')].find(b => b.textContent === 'Add to chat').click()");
+    await wait(el('#composer .att-chip .nm'));
+    assert.equal(await js(el('#composer .att-chip .nm') + '.textContent'), 'abstract.txt');
+    // Separate chats and their associated tabs from the current project.
+    await click('#new-session');
+    await wait(el(left));
+    await type(left, 'make standalone', true);
+    await wait(el('#side .pv-tab[data-rel="report.html"]'));
+    await wait('!' + el('#c-del') + '?.disabled');
+    await click(pin);
+    await click('#c-del');
+    await click('.modal [data-ok]');
+    await wait(el('.ws-pin[aria-pressed=true]') + ' && !' + el('.modal') + ' && !' + el('#chat-timeline'));
+    await click('.ws-pin');
+    assert.equal(await exists('.pv-tab.active[data-rel="report.html"]'), true);
+    assert.equal(await exists('.ws-pin[aria-pressed=true]'), false);
+    await click('[data-reload]');
+    await wait(el('.pv-frame iframe:not(.loading)'));
+    await shot('kept-after-delete');
+    const kept = wc.mainFrame.framesInSubtree.find(f => f.url.includes('/report.html'));
+    assert.match(await kept.executeJavaScript('document.body.innerText'), /make standalone/);
+    assert.deepEqual(errors, []);
+    console.log('Project without chat, file preview, temporary tabs, session follow, pin, unpin, switch, dual chat and reload passed.');
+  }
+  wc.once('did-finish-load', () => run().then(() => app.exit(0)).catch(async e => {
+    console.error(e, errors);
+    await shot('failure');
+    app.exit(1);
+  }));
+});
+require('../../src/main/main.js');

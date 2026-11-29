@@ -4,7 +4,8 @@ A local desktop workspace for Claude Code and Codex, built around long-running c
 
 - **Sessions** let you talk to Claude or Codex and ask for changes in the same conversation. Choose a provider, type a message, and send. Projects and working folders are optional. The permission selector starts at **Ask me** unless you change the default in Settings.
 - **Quote a reply**: select any text in a conversation and choose *Ask about this* to add it to your message. Quote several parts in turn and answer each below it. Esc drops the selection.
-- **Preview pane**: what the agent makes opens next to the conversation, like Claude's artifacts: HTML pages (scripts run), Markdown with LaTeX math and Mermaid diagrams, PDF, SVG, images, CSV tables and highlighted code. Every change is kept as a version you can step back through. Select text in a preview and choose *Ask about this* to quote it into your next message; export any preview as PDF. HTML, SVG and Mermaid blocks in a chat reply open there too.
+- **Workspaces** put chats and documents in two resizable tab groups. Browse files before sending a message, then work on a draft beside a chat or compare two documents.
+- **Document tabs** support HTML, Markdown with LaTeX and Mermaid, PDF, SVG, images, CSV tables and highlighted code. The same viewer opens HTML, SVG and Mermaid blocks from chat. Select supported text and choose *Ask about this* to quote it into a draft. Versioned session files keep their snapshot menu and PDF export.
 - **Attachments**: drop files on the conversation, paste screenshots, or use ＋. Pasted text over 2,000 characters or 40 lines is attached as a file; **Insert as text** puts it back in the message. Attachments are kept with the session as read-only copies (`tasks/<id>/uploads/` in Olympus's data folder), never written into the work folder, so a project or repository only ever gets the agent's own changes. The agent is given their full paths and read access. Deleting a session moves its uploads to the Trash.
 - **Terminals**: interactive Claude Code, Codex, or shell sessions side by side.
 - **Live**: every open Claude Code and Codex session on this computer, in Olympus or any terminal: which need you, which are running a tool or waiting on the model, and the last hour as colored blocks.
@@ -26,6 +27,16 @@ Choose **New session** (⌘N or Ctrl+N) for a standalone session, or use **+** b
 - Open **•••** beside a project to rename or pin it, edit its instructions, add notes, or import PDF and UTF-8 text files. Review the extracted text under each filename and trim it to fit the 64 KB project limit. PDF import reads selectable text only, without OCR or images. Files are snapshots. Re-import a file to update its copy. Olympus sends instructions and knowledge to the selected model for each session in the project. Changes apply from the next message. Terminal processes only inherit the working folder.
 - Open **•••** beside a session to rename, pin or move it. Moving a session keeps its history and working directory, including any previous messages that mention project information. Start a fresh session to keep histories separate. Terminal entries last until closed. Claude Code and Codex can also record their own history.
 - Existing sessions without a project appear under **Recents**. Earlier Chat sessions retain **Read only** access. Earlier Agent sessions retain their configured permissions. Deleting a project returns its sessions to Recents and keeps folders, files and Git branches on disk. Project settings and copies of imported text live in `projects.json` inside the app data directory.
+
+### Tabs, files and split view
+
+Click a project name to resume its workspace. The arrow expands its sessions. Drag tabs to reorder them or move them between groups. The split button moves the active tab to the other group. Double-click a divider to reset its size. Closing a tab leaves running work and files intact.
+
+- **Files** follows the session folder by default. Use its folder selector to browse the project root or another checkout. Click a file for a temporary preview, double-click to keep it, or right-click to open beside another document. Drag a file to a chat to attach a read-only copy. Adding project knowledge opens a review step before saving.
+- **Changes** lists the session's recorded outputs, progress and attachments. It uses captured file versions, so an unreported write may only appear in Files.
+- Previews from chat follow the session. **Pin to workspace** keeps a document visible across chats in that project. **Unpin** returns it to its original session. Files opened from the tree remain independent. Settings → Workspace controls automatic previews.
+- Use ⌘T for a new chat in the current project, ⌘W to close a tab, ⌘ShiftT to reopen it, ⌘P to find a file, ⌘B to toggle the sidebar and ⌘Option1–9 to select tabs. Use Ctrl instead of ⌘ on other platforms.
+- Tabs, layout, expanded folders and supported reading positions are saved locally. Unsent drafts and pending attachments stay in memory while switching workspaces. Native PDF pages and zoom can be kept while switching tabs in the same group, but are not restored on restart.
 
 ### Parallel work
 
@@ -91,14 +102,20 @@ Change permissions in the message box. A session's permission applies only to th
 
 ## Session cards
 
-A new session gets a short title cut from your first message. A few seconds later a small model replaces it with a topic, and updates it if the topic changes. A title you write yourself is never replaced.
+Olympus shows a short local title right away. With automatic cards enabled, a small model names the first clear goal. The card keeps up with the latest exchange, while the title stays stable through design, implementation and testing. A different goal normally needs two substantive turns to change the title. Explicitly moving on to a different task can change it immediately. Short acknowledgments, repeated card refreshes and follow-ups in the same turn do not count as extra turns.
+
+Sidebar search includes the last three automatic titles. Renaming a session yourself clears those aliases and locks the title. Changing only its pin or project keeps the existing naming policy.
 
 When a turn ends, the same small model rewrites the session's card: Haiku for Claude sessions, a small GPT model from Codex's catalog for Codex sessions. It reads an excerpt (the first and latest messages, the last reply, the task list and the names of changed files), which goes only to the provider the session already uses. The call has no tools and is not saved to the CLI's history. It uses a little of your plan; turn it off in **Settings → Session activity** and use **Update** on a card when you want one. After an error Olympus waits 10 minutes before trying that provider again. Sessions started outside Olympus have no card yet.
 
 ## Usage readings
 
-- Claude: limits reported during your conversations, plus `GET api.anthropic.com/api/oauth/usage` every 15 minutes using Claude Code's saved sign-in (macOS Keychain item `Claude Code-credentials`, else `~/.claude/.credentials.json`). This endpoint is undocumented and may change; turn polling off in Settings.
-- Codex: `account/rateLimits/read` and `account/rateLimits/updated` from `codex app-server`.
+Open the usage bar and click **Refresh** to check both accounts before sending a message. Each provider allows one manual check per minute in Olympus. The button shows a countdown when neither can refresh, or names the available provider when only one can. Errors and empty replies leave the last reading and its timestamp intact. **Earlier reading** marks a window omitted from the latest update.
+
+By default, Olympus automatically checks each account at most once an hour when conversation readings are stale. Set the interval to 0 for manual checks only. Failed requests can delay the next check.
+
+- Claude reports limits during conversations. Direct checks use `GET api.anthropic.com/api/oauth/usage` with Claude Code's saved sign-in (macOS Keychain item `Claude Code-credentials`, else `~/.claude/.credentials.json`). This endpoint is undocumented and may change. Disabling Claude account checks in Settings also disables manual checks for Claude.
+- Codex supplies `account/rateLimits/read` and `account/rateLimits/updated` through `codex app-server`.
 
 ## Data
 
@@ -114,6 +131,8 @@ npm test                 # unit tests: parsers, history, sessions, queue, approv
 npx electron test/e2e/dev.js  # Dev data isolation and live updates in a temporary profile
 npm run test:sdk         # real Agent SDK + bundled Claude Code against a fake Messages API
 npx electron test/e2e/run.js --out=/tmp/x   # drives the whole app, saves screenshots
+npx electron test/e2e/workspace.js --out=/tmp/workspace  # tabs, file tree, pinning and session switching
+npx electron test/e2e/titles.js  # scripted topic changes, visible titles and alias search
 npx electron test/e2e/preview.js --out=/tmp/y  # conversations, preview pane, versions, attachments, isolation
 ```
 
@@ -121,4 +140,4 @@ Any run from source, including `npm start`, opens its window behind the others w
 
 ## Preview security
 
-Previews run in a sandboxed frame on the `olympus-preview://` protocol, one origin per conversation, so a page made in one conversation cannot read another's files. Pages may load scripts, styles and fonts from a few public CDNs (jsDelivr, cdnjs, unpkg, esm.sh), but `fetch`/XHR only reach their own folder, images and frames stay local, and links open in your browser. Markdown, CSV, code and diagrams render with bundled libraries (marked, KaTeX, highlight.js, Mermaid) and need no network.
+Previews run in a sandboxed frame on the `olympus-preview://` protocol, with separate origins for sessions and project folders. A project preview can read resources inside that project folder. A session preview uses its own working directory and attachments. Pages may load scripts, styles and fonts from a few public CDNs (jsDelivr, cdnjs, unpkg, esm.sh), but `fetch`/XHR only reach their own folder, images and frames stay local, and links open in your browser. Markdown, CSV, code and diagrams render with bundled libraries (marked, KaTeX, highlight.js, Mermaid) and need no network.

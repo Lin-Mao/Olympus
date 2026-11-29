@@ -1,5 +1,3 @@
-// The pane to the right of a conversation: a live preview of what the agent made (with version
-// history), and the conversation's files and progress. Each conversation remembers what it had open.
 import { esc } from './md.js';
 
 const SCHEME = 'olympus-preview';
@@ -31,6 +29,10 @@ const LINES = {
   code: '<path d="m8 7-5 5 5 5m8-10 5 5-5 5M13.5 5l-3 14"/>',
   text: '<path d="M5 7h14M5 12h14M5 17h8"/>',
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Zm0 0v5h5"/>',
+  pin: '<path d="m15 3 6 6-3 1-5 5-1 5-8-8 5-1 5-5Zm-7 13-5 5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  split: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/>',
+  rail: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 4v16"/>',
   panel: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14.5 4v16"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2.5 2.5H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
   close: '<path d="m7 7 10 10M17 7 7 17"/>',
@@ -64,116 +66,87 @@ function urlFor(id, rel, kind, { v, source, bust } = {}) {
   return `${SCHEME}://${id}/${direct ? '' : '__view/'}${p}${qs}${hash}`;
 }
 
-const DEFAULT_WIDTH = 520;
+
 const FINDER = navigator.platform.startsWith('Mac') ? 'Show in Finder' : 'Show in folder';
 // Kinds whose source is worth a separate view (code and text already are their source).
 const HAS_SOURCE = new Set(['html', 'markdown', 'svg', 'mermaid', 'csv']);
 
-export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, attempt }) {
-  // conversation id -> { visible, tab, items: [{ rel, kind, title }], cur, v, versions, source, wide, scroll }
-  const convs = new Map();
+// One isolated document viewer per group. Reading position belongs to its tab.
+export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, save, focus, primary }) {
+  let item = null;
   let id = null;
-  let width = Number(localStorage.getItem('olympus.sideWidth')) || DEFAULT_WIDTH;
-  let filesTimer = null;
-  let filesShown = '';
   let askBtn = null;
   let updatedTimer = null;
-  let updatedRel = null;   // the file the "Updated" note is showing for
+  let updatedRel = null;
+  const current = () => item;
+  const st = () => item;
+  const isInline = it => it.rel.startsWith('__inline/');
+  const $ = selector => el.querySelector(selector);
+  const $$ = selector => [...el.querySelectorAll(selector)];
+  let load = 0;
 
-  const st = () => {
-    if (!convs.has(id)) convs.set(id, { visible: false, tab: 'preview', items: [], cur: null, v: null, versions: [], source: false, scroll: new Map(), filter: '' });
-    return convs.get(id);
-  };
-  const current = () => { const s = st(); return s.items.find((i) => i.rel === s.cur) || null; };
-  const isInline = (it) => it.rel.startsWith('__inline/');
-
-  function applyLayout() {
-    const s = id ? st() : null;
-    const show = !!(s && s.visible);
-    el.classList.toggle('open', show);
-    resizer.classList.toggle('open', show);
-    el.style.width = show ? `${s.wide ? Math.max(width, Math.round(window.innerWidth * 0.55)) : width}px` : '0px';
-    document.dispatchEvent(new CustomEvent('olympus:side', { detail: { open: show } }));
-  }
-
-  function setConversation(newId) {
-    // Header re-renders call this with the same id; keep the frame (and its scroll) as it is.
-    if (newId === id && (el.innerHTML || !newId)) return;
-    id = newId;
-    el.innerHTML = '';
+  // Chromium owns PDF scroll and zoom. Keep a small number of mounted PDF
+  // viewers while switching tabs; discard them on close or workspace change.
+  const pdfs = new Map();
+  function show(tab, tabs) {
+    for (const [t, f] of pdfs) {
+      if (!tabs.includes(t)) { f.remove(); pdfs.delete(t); }
+    }
+    if (tab === item && tab?.scope === id && !tab?.detached) return;
     hideAsk();
-    if (!id) { applyLayout(); return; }
+    const previous = $('.pv-frame iframe[id]');
+    if (previous && item?.kind === 'pdf' && tabs.includes(item) && !previous.classList.contains('loading')) {
+      previous.removeAttribute('id');
+      previous.hidden = true;
+      pdfs.set(item, previous);
+      if (pdfs.size > 3) {
+        const oldest = pdfs.keys().next().value;
+        pdfs.get(oldest).remove();
+        pdfs.delete(oldest);
+      }
+    }
+    item = tab;
+    id = item?.scope;
+    updatedRel = null;
+    if (!item) {
+      for (const frame of $$('.pv-frame iframe:not([hidden])')) frame.remove();
+      if (!pdfs.size) el.replaceChildren();
+      else { $('.pv-bar').replaceChildren(); $('.pv-note').hidden = true; }
+      return;
+    }
+    if (!el.childElementCount) el.innerHTML = `
+      <div class="pv">
+        <div class="pv-bar" id="${primary ? 'left-pv-bar' : 'pv-bar'}"></div>
+        <div class="pv-note" hidden></div>
+        <div class="pv-frame"></div>
+      </div>`;
+    item.scroll ||= {};
     render();
+    loadVersions();
   }
 
-  function toggle(force) {
-    if (!id) return;
-    const s = st();
-    s.visible = force ?? !s.visible;
-    if (s.visible && !s.items.length) s.tab = 'files';
-    render();
+  function render() {
+    renderBar();
+    showFrame();
+    save();
   }
 
-  // Open a file (or a code-block preview) in the pane. `auto` is set when the agent just made it.
-  async function open(item, { auto = false } = {}) {
-    if (!id) return;
-    const s = st();
-    const existing = s.items.find((i) => i.rel === item.rel);
-    if (existing) Object.assign(existing, item); else s.items.push({ ...item });
-    if (s.items.length > 12) s.items.splice(0, s.items.length - 12);
-    // A file that is already showing keeps its view (preview or code) when the agent updates it.
-    if (s.cur !== item.rel) { s.source = false; s.versions = []; }
-    s.cur = item.rel;
-    s.v = null;
-    s.tab = 'preview';
-    s.visible = true;
-    s.bust = Date.now();
-    render();
-    if (auto && existing) showUpdated();
-    await loadVersions();
+  function changed() {
+    if (!item) return;
+    if (!item.v) {
+      item.bust = Date.now();
+      showFrame();
+      showUpdated();
+    }
+    loadVersions();
   }
 
   async function loadVersions() {
-    const it = current();
-    if (!it || isInline(it) || isUpload(it.rel)) return;   // uploads never change, so they have no versions
-    const forId = id;
-    const versions = await api.preview.versions(forId, it.rel).catch(() => []);
-    if (id === forId && st().cur === it.rel) { st().versions = versions; renderBar(); }
-  }
-
-  function closeItem(rel) {
-    const s = st();
-    const i = s.items.findIndex((x) => x.rel === rel);
-    if (i < 0) return;
-    s.items.splice(i, 1);
-    s.scroll.delete(rel);
-    if (s.cur === rel) {
-      const next = s.items[i] || s.items[i - 1];
-      if (next) { select(next.rel); return; }
-      s.cur = null;
-      if (s.tab === 'preview') s.tab = 'files';
-    }
-    render();
-  }
-
-  function select(rel) {
-    const s = st();
-    if (s.cur !== rel) { s.cur = rel; s.v = null; s.source = false; s.versions = []; loadVersions(); }
-    s.tab = 'preview';
-    render();
-  }
-
-  // The agent changed a file: reload it if it is showing at its latest version.
-  function changed(rel) {
-    if (!id) return;
-    const s = st();
-    if (s.cur === rel && s.tab === 'preview' && !s.v) {
-      s.bust = Date.now();
-      render();
-      showUpdated();
-      loadVersions();
-    }
-    if (s.tab === 'files') renderFiles();
+    const target = item;
+    const seq = ++load;
+    if (!target || target.detached || isInline(target) || isUpload(target.rel) || id.startsWith('project-')) return;
+    const versions = await api.preview.versions(id, target.rel).catch(() => []);
+    if (item === target && seq === load) { item.versions = versions; renderBar(); }
   }
 
   function showUpdated() {
@@ -185,89 +158,8 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
     updatedTimer = setTimeout(() => { updatedRel = null; $('.pv-updated')?.classList.remove('show'); }, 2400);
   }
 
-  // ---------- layout ----------
-
-  function build() {
-    filesShown = '';
-    el.innerHTML = `
-      <div class="side-head">
-        <button class="pv-files-btn" data-tab="files" title="Files in this conversation">${uiIcon('folder')}<span>Files</span></button>
-        <div class="pv-tabs" role="tablist"></div>
-        <button class="icon-btn" data-wide></button>
-        <button class="icon-btn" data-close title="Close pane" aria-label="Close pane">${uiIcon('close')}</button>
-      </div>
-      <div class="side-body">
-        <div class="pv">
-          <div class="pv-bar" id="pv-bar"></div>
-          <div class="pv-note" hidden></div>
-          <div class="pv-frame"></div>
-        </div>
-        <div class="side-files" id="side-files" hidden></div>
-      </div>`;
-    $('[data-tab=files]').onclick = () => { st().tab = 'files'; render(); };
-    $('[data-close]').onclick = () => toggle(false);
-    $('[data-wide]').onclick = () => { const s = st(); s.wide = !s.wide; render(); };
-  }
-
-  function render() {
-    if (!id) return;
-    const s = st();
-    applyLayout();
-    if (!s.visible) { el.innerHTML = ''; hideAsk(); return; }
-    if (!el.innerHTML) build();
-    const it = current();
-    if (!it) s.tab = 'files';
-    const files = s.tab === 'files';
-    const wide = $('[data-wide]');
-    wide.innerHTML = uiIcon(s.wide ? 'shrink' : 'expand');
-    wide.title = s.wide ? 'Make narrower' : 'Make wider';
-    wide.setAttribute('aria-label', wide.title);
-    $('[data-tab=files]').classList.toggle('active', files);
-    $('[data-tab=files]').setAttribute('aria-pressed', String(files));
-    renderTabs();
-    $('.pv').hidden = files;
-    $('#side-files').hidden = !files;
-    if (files) { hideAsk(); renderFiles(); return; }
-    renderBar();
-    showFrame();
-  }
-
-  function renderTabs() {
-    const s = st();
-    const box = $('.pv-tabs');
-    const at = box.scrollLeft;
-    box.innerHTML = s.items.map((i) => {
-      const on = s.tab === 'preview' && i.rel === s.cur;
-      const name = i.title || i.rel.split('/').pop();
-      return `<div class="pv-tab ${on ? 'active' : ''}" data-rel="${esc(i.rel)}" title="${esc(isInline(i) ? name : isUpload(i.rel) ? `Attached: ${i.rel.slice(10)}` : i.rel)}">
-        <button class="pv-tab-main" role="tab" aria-selected="${on}">${kindIcon(i.kind)}<span>${esc(name)}</span></button>
-        <button class="pv-tab-x" aria-label="Close ${esc(name)}">${uiIcon('close')}</button></div>`;
-    }).join('');
-    box.scrollLeft = at;
-    box.onscroll = fadeTabs;
-    box.onwheel = (e) => { if (!e.deltaX) box.scrollLeft += e.deltaY; };
-    for (const tab of $$('.pv-tab')) {
-      tab.querySelector('.pv-tab-main').onclick = () => select(tab.dataset.rel);
-      tab.querySelector('.pv-tab-x').onclick = () => closeItem(tab.dataset.rel);
-      tab.onauxclick = (e) => { if (e.button === 1) closeItem(tab.dataset.rel); };
-    }
-    showActiveTab();
-  }
-  function showActiveTab() {
-    $('.pv-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
-    fadeTabs();
-  }
-  // Fade the edge where there are more tabs to scroll to.
-  function fadeTabs() {
-    const box = $('.pv-tabs');
-    if (!box) return;
-    box.classList.toggle('more-left', box.scrollLeft > 2);
-    box.classList.toggle('more-right', box.scrollLeft + box.clientWidth < box.scrollWidth - 2);
-  }
-  new ResizeObserver(showActiveTab).observe(el);
-
   function renderBar() {
-    const bar = $('#pv-bar');
+    const bar = $('.pv-bar');
     const it = current();
     if (!bar || !it) return;
     const s = st();
@@ -352,11 +244,24 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
     const it = current();
     const box = $('.pv-frame');
     const url = urlFor(id, it.rel, it.kind, { v: s.v, source: s.source, bust: s.bust });
-    if ($('#pv-iframe')?.dataset.url === url) return;
+    if ($('.pv-frame iframe[id]')?.dataset.url === url) return;
     hideAsk();
     for (const f of $$('.pv-frame iframe')) { f.removeAttribute('id'); if (f.classList.contains('loading')) f.remove(); }
+    const cached = pdfs.get(it);
+    if (cached) {
+      pdfs.delete(it);
+      if (cached.dataset.url === url) {
+        for (const f of box.querySelectorAll('iframe:not([hidden])')) f.remove();
+        cached.id = primary ? 'left-pv-iframe' : 'pv-iframe';
+        cached.hidden = false;
+        box.classList.remove('busy');
+        return;
+      }
+      cached.remove();
+    }
     const frame = document.createElement('iframe');
-    frame.id = 'pv-iframe';
+    frame.id = primary ? 'left-pv-iframe' : 'pv-iframe';
+    frame.onfocus = focus;
     frame.title = it.title || it.rel;
     frame.dataset.url = url;
     frame.dataset.place = `${it.rel}|${s.source ? 'code' : 'preview'}`;
@@ -365,13 +270,13 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
     // PDFs need Chromium's viewer, which sandboxed frames cannot load; they run no page scripts anyway.
     if (it.kind !== 'pdf' || s.source) frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-modals allow-forms allow-downloads');
     const ready = () => {
-      if (!frame.isConnected || !frame.classList.contains('loading')) return;
-      const at = s.scroll.get(frame.dataset.place);
+      if (!frame.id || !frame.isConnected || !frame.classList.contains('loading')) return;
+      const at = s.scroll[frame.dataset.place];
       if (at) frame.contentWindow?.postMessage({ olympus: 'restore', ...at }, '*');
       setTimeout(() => {
         frame.classList.remove('loading');
         box.classList.remove('busy');
-        setTimeout(() => { for (const f of box.querySelectorAll('iframe')) if (f !== frame && !f.id) f.remove(); }, 200);
+        setTimeout(() => { for (const f of box.querySelectorAll('iframe')) if (f !== frame && !f.id && !f.hidden) f.remove(); }, 200);
       }, at ? 60 : 0);
     };
     frame.onload = ready;
@@ -385,91 +290,16 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
     for (const f of $$('.pv-frame iframe')) f.contentWindow?.postMessage({ olympus: 'theme' }, '*');
   });
 
-  // ---------- files ----------
-
-  async function renderFiles() {
-    if (!$('#side-files')) return;
-    const forId = id;
-    const t = getTask(id);
-    const files = await api.tasks.files(id).catch(() => []);
-    const box = $('#side-files');
-    const s = st();
-    if (id !== forId || !box || s.tab !== 'files') return;
-    const todo = getTodo(id) || [];
-    clearTimeout(filesTimer);
-    const busy = t && ['running', 'waiting', 'queued', 'stopping'].includes(t.status);
-    if (busy) filesTimer = setTimeout(() => { if (id === forId && st().tab === 'files') renderFiles(); }, 3000);
-
-    // Leave the list alone when nothing changed, so it keeps its scroll, focus and filter.
-    const canOpen = t && !t.worktree?.removed;
-    const now = JSON.stringify([id, canOpen, todo, files.map((f) => [f.rel, f.size, f.mtimeMs])]);
-    if (now === filesShown && box.innerHTML) return;
-    const typing = document.activeElement?.matches?.('.pv-filter input');
-    const top = box.scrollTop;
-    filesShown = now;
-    const done = todo.filter((i) => i.done).length;
-    box.innerHTML = `
-      ${todo.length ? `<section class="pv-progress"><h3>Progress <span>${done} of ${todo.length}</span></h3>
-        <div class="pv-meter"><i style="width:${(done / todo.length) * 100}%"></i></div>
-        <ul>${todo.map((i) => `<li class="${i.done ? 'done' : i.active ? 'active' : ''}"><span class="mark">${i.done ? uiIcon('check') : ''}</span>${esc(i.text)}</li>`).join('')}</ul></section>` : ''}
-      ${files.length ? `<section>
-        <h3>Files <span>${files.length}</span>${canOpen ? `<button class="pv-link" data-folder>Open folder</button>` : ''}</h3>
-        ${files.length > 8 ? `<label class="pv-filter">${uiIcon('search')}<input type="search" placeholder="Filter files" aria-label="Filter files" value="${esc(s.filter)}"></label>` : ''}
-        <div class="pv-list"></div></section>`
-        : `<div class="pv-empty"><span class="pv-empty-ico">${uiIcon('markdown')}${uiIcon('image')}${uiIcon('html')}</span>
-          ${t?.worktree?.removed ? '<b>Worktree removed</b>' : '<b>Nothing here yet</b><p>Web pages, documents, diagrams and tables the agent makes will open here on their own.</p>'}
-          ${canOpen ? '<button class="btn small" data-folder>Open folder</button>' : ''}</div>`}`;
-    $$('[data-folder]').forEach((b) => { b.onclick = () => api.openPath(t.cwd); });
-    const list = $('.pv-list');
-    if (!list) return;
-    const fill = () => {
-      const q = s.filter.trim().toLowerCase();
-      const match = files.filter((f) => f.rel.toLowerCase().includes(q));
-      const inFolder = match.filter((f) => !f.upload);
-      const attached = match.filter((f) => f.upload);
-      const mine = inFolder.filter((f) => f.newer);
-      const rest = inFolder.filter((f) => !f.newer);
-      // Say which files are new only when there are others to tell them from.
-      const group = (name, fs, always = false) => (fs.length ? `${always || (mine.length && rest.length) ? `<h4>${name}</h4>` : ''}${fs.slice(0, 300).map(fileRow).join('')}` : '');
-      list.innerHTML = match.length
-        ? group('Made or changed here', mine) + group('Already in the folder', rest) + group('Attached (read-only copies)', attached, inFolder.length > 0)
-        : '<p class="pv-none">No files match.</p>';
-      for (const f of list.querySelectorAll('.pv-file')) {
-        f.onclick = (e) => {
-          if (e.target.closest('.reveal')) { api.reveal(f.dataset.path); return; }
-          if (f.dataset.kind) open({ rel: f.dataset.rel, kind: f.dataset.kind, title: f.dataset.rel.split('/').pop() });
-          else api.openPath(f.dataset.path);
-        };
-      }
-    };
-    fill();
-    const input = $('.pv-filter input');
-    if (input) input.oninput = () => { s.filter = input.value; fill(); };
-    if (typing && input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
-    box.scrollTop = top;
-  }
-
-  function fileRow(f) {
-    // Uploads show by name only; their group heading says where they are.
-    const cut = f.upload ? 0 : f.rel.lastIndexOf('/') + 1;
-    const shown = f.upload ? f.rel.slice(10) : f.rel;
-    return `<div class="file pv-file" data-rel="${esc(f.rel)}" data-kind="${f.kind || ''}" data-path="${esc(f.path)}">
-      <button class="pv-file-main" title="${esc(f.upload ? f.path : f.rel)}${f.kind ? '' : ' (opens in its default app)'}"><span class="tile">${kindIcon(f.kind)}</span>
-        <span class="two"><span class="name">${cut ? `<span class="dir">${esc(f.rel.slice(0, cut))}</span>` : ''}${esc(shown.slice(cut))}</span>
-        <span class="sub">${kindLabel(f.kind)} · ${bytesText(f.size)} · ${agoText(f.mtimeMs)}</span></span></button>
-      <button class="icon-btn reveal" title="${FINDER}" aria-label="${FINDER}">${uiIcon('folder')}</button></div>`;
-  }
-
   // ---------- messages from preview frames ----------
 
   function hideAsk() { if (askBtn) { askBtn.remove(); askBtn = null; } }
 
   window.addEventListener('message', (e) => {
-    const frame = $('#pv-iframe');
+    const frame = $('.pv-frame iframe[id]');
     if (!frame || e.source !== frame.contentWindow || !e.data || typeof e.data !== 'object') return;
     if (e.data.olympus === 'scroll') {
       const { x, y } = e.data;
-      if (Number.isFinite(x) && Number.isFinite(y) && !frame.classList.contains('loading')) st().scroll.set(frame.dataset.place, { x, y });
+      if (Number.isFinite(x) && Number.isFinite(y) && !frame.classList.contains('loading')) { st().scroll[frame.dataset.place] = { x, y }; save(); }
     } else if (e.data.olympus === 'selection') {
       hideAsk();
       const text = String(e.data.text || '').trim();
@@ -488,59 +318,17 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
       let u;
       try { u = new URL(e.data.url); } catch { return; }
       if (u.protocol !== `${SCHEME}:` || u.hostname !== id) return;
-      const rel = decodeURIComponent(u.pathname.replace(/^\/(__view\/)?/, ''));
+      let rel;
+      try { rel = decodeURIComponent(u.pathname.replace(/^\/(__view\/)?/, '')); } catch { return; }
+      if (rel.split('/').some(x => !x || x === '..' || x === '.')) return;
       const kind = kindOf(rel);
       if (kind) open({ rel, kind, title: rel.split('/').pop() });
-      else { const t = getTask(id); if (t) api.openPath(fileOnDisk(t, rel)); }
+      else toast('Open this file from Files.');
     }
   });
   document.addEventListener('mousedown', (e) => { if (askBtn && !askBtn.contains(e.target)) hideAsk(); });
 
-  // ---------- resize ----------
-  resizer.title = 'Drag to resize, double-click to reset';
-  resizer.addEventListener('dblclick', () => {
-    width = DEFAULT_WIDTH;
-    localStorage.setItem('olympus.sideWidth', String(width));
-    if (id) st().wide = false;
-    render();
-  });
-  resizer.addEventListener('mousedown', (e) => {
-    e.preventDefault();
-    hideAsk();
-    const startX = e.clientX;
-    const startW = el.getBoundingClientRect().width;
-    document.body.classList.add('resizing');
-    const move = (ev) => {
-      width = Math.max(320, Math.min(window.innerWidth - 560, startW + (startX - ev.clientX)));
-      if (id) st().wide = false;
-      el.style.width = `${width}px`;
-    };
-    const up = () => {
-      document.body.classList.remove('resizing');
-      localStorage.setItem('olympus.sideWidth', String(width));
-      window.removeEventListener('mousemove', move);
-      window.removeEventListener('mouseup', up);
-      render();
-    };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
-  });
-
-  function $(sel) { return el.querySelector(sel); }
-  function $$(sel) { return [...el.querySelectorAll(sel)]; }
-
-  return {
-    setConversation, open, changed, toggle, render,
-    isOpen: () => !!(id && st().visible),
-    refreshFiles: () => { if (id && st().visible && st().tab === 'files') renderFiles(); },
-    forget: (cid) => convs.delete(cid),
-  };
-}
-
-function bytesText(n) {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  return { show, changed };
 }
 
 function agoText(ms) {
