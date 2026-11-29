@@ -21,12 +21,12 @@ module.exports = async function testLive({ js, waitFor, shot, projCwd }) {
   // Any live process that is not part of Olympus will do.
   const status = (s) => fs.writeFileSync(path.join(home, 'sessions', `${process.ppid}.json`), JSON.stringify({ pid: process.ppid, ...base, name: 'Outside <i>bench</i>', startedAt: Date.now() - 500000, status: s, statusUpdatedAt: Date.now() }));
   status('busy');
-  // A Claude Code session that has been idle for 40 minutes (a process outside Olympus's tree).
+  // A Claude Code session that has been idle for 70 minutes (a process outside Olympus's tree).
   // Started through a shell that exits at once, so its parent is not Olympus. Single quotes keep $! for the inner shell.
   const sleeper = Number(require('node:child_process').execSync(`sh -c 'sleep 300 >/dev/null 2>&1 & echo $!'`).toString().trim());
   // Never 0 or 1: process.kill(0) would signal this whole process group.
   assert.ok(Number.isInteger(sleeper) && sleeper > 1, `bad helper pid ${sleeper}`);
-  const oldIdle = { pid: sleeper, sessionId: '88888888-2222-3333-4444-555555555555', cwd: projCwd, name: 'Forgotten session', startedAt: Date.now() - 40 * 60000, status: 'idle', statusUpdatedAt: Date.now() - 40 * 60000 };
+  const oldIdle = { pid: sleeper, sessionId: '88888888-2222-3333-4444-555555555555', cwd: projCwd, name: 'Forgotten session', startedAt: Date.now() - 70 * 60000, status: 'idle', statusUpdatedAt: Date.now() - 70 * 60000 };
   fs.writeFileSync(path.join(home, 'sessions', `${sleeper}.json`), JSON.stringify(oldIdle));
 
   await js(`document.querySelector('[data-view=live]').click()`);
@@ -40,10 +40,14 @@ module.exports = async function testLive({ js, waitFor, shot, projCwd }) {
   assert.equal(await js(`[...document.querySelectorAll('#view-live .live-state .live-cell')].map((e) => e.textContent).join('')`), '');
   // Only the folder's name, with the full path in the tooltip.
   assert.equal(await js(`${row('Outside')}.querySelector('.where').textContent`), `${path.basename(projCwd)} · outside Olympus`);
-  assert.ok((await js(`${row('Outside')}.querySelector('.where').title`)).endsWith(`/${path.basename(projCwd)}`));
+  assert.ok((await js(`${row('Outside')}.querySelector('.live-what').title`)).endsWith(`/${path.basename(projCwd)}`));
+  // The last hour in 30-second blocks, and two lines per session.
+  assert.equal(await js(`${row('Outside')}.querySelectorAll('.live-strip .live-cell').length`), 120);
+  assert.ok(await js(`[...document.querySelectorAll('.live-row')].every((r) => r.offsetHeight < 64)`));
+  assert.match(await js(`${row('Mixture of experts')}.querySelector('.live-what').title`), /You asked: Learn how/);
   // Long-idle sessions fold away until opened.
   await waitFor(`${row('Forgotten session')}`);
-  assert.match(await js(`${row('Forgotten session')}.closest('section').querySelector('h2').textContent`), /Idle for over 30 minutes 1/);
+  assert.match(await js(`${row('Forgotten session')}.closest('section').querySelector('h2').textContent`), /Idle for over an hour 1/);
   assert.equal(await js(`${row('Forgotten session')}.closest('.live-rows').hidden`), true);
   await js(`${row('Forgotten session')}.closest('section').querySelector('h2').click()`);
   assert.equal(await js(`${row('Forgotten session')}.closest('.live-rows').hidden`), false);

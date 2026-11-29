@@ -13,7 +13,7 @@ const DEFAULTS = {
   worktreeMode: 'auto',      // auto on a busy Git folder, always isolate, or queue in place
   defaultAgent: 'claude',
   defaultAutonomy: 'ask',    // read | ask | edits | auto | full
-  idleMinutes: 30,           // close an idle agent session after this long; it resumes on the next message
+  idleMinutes: 60,           // close an idle agent session after this long; it resumes on the next message
   notifications: true,       // system notification when a conversation finishes or needs you
   sessionCards: true,        // a small model sums up the last request and reply when a turn ends
   claudeUsagePolling: true,  // read Claude plan usage with Claude Code's sign-in
@@ -39,7 +39,7 @@ class Settings {
     this.data.worktreeMode = worktreeMode(this.data.worktreeMode);
     this.data.defaultAutonomy = normalizeLevel(this.data.defaultAutonomy);
     this.data.maxParallel = Math.max(1, Math.min(16, parseInt(this.data.maxParallel, 10) || 3));
-    this.data.idleMinutes = Math.max(1, Math.min(1440, parseInt(this.data.idleMinutes, 10) || 30));
+    this.data.idleMinutes = Math.max(1, Math.min(1440, parseInt(this.data.idleMinutes, 10) || 60));
     const um = parseInt(this.data.usageCheckMinutes, 10);
     this.data.usageCheckMinutes = um === 0 ? 0 : Math.max(30, Math.min(1440, um || 60));
     fs.mkdirSync(path.dirname(this.file), { recursive: true });

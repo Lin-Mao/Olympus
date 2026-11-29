@@ -103,7 +103,21 @@ async function drive(win) {
   await type('#chat-main [data-input]', 'Thanks, one more question');
   await waitFor(`document.querySelectorAll('#chat-timeline .ev.text').length >= 3 && !document.querySelector('#chat-timeline .working')`, 40000);
   await sleep(300);
+  // One mark per message you sent; a click goes to that message.
+  assert.deepEqual(await js(`[...document.querySelectorAll('#turn-marks button')].map((b) => b.className)`), ['', '', 'on']);
+  await js(`document.querySelector('#turn-marks button').dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))`);
+  assert.equal(await js(`document.querySelector('.mark-tip').textContent`), 'Tell me slowly about mixture of experts');
   await shot('b-chat-claude');
+  await js(`document.querySelector('#chat-timeline').insertAdjacentHTML('beforeend', '<div id="filler" style="height:3000px"></div>')`);
+  for (const i of [1, 0]) {
+    await js(`document.querySelectorAll('#turn-marks button')[${i}].click()`);
+    await sleep(100);
+    assert.equal(await js(`[...document.querySelectorAll('#turn-marks button')].findIndex((b) => b.classList.contains('on'))`), i);
+    const gap = await js(`document.querySelectorAll('#chat-timeline .ev.user')[${i}].getBoundingClientRect().top - document.querySelector('#chat-timeline').getBoundingClientRect().top`);
+    assert.ok(gap >= 0 && gap < 24, `message ${i} is ${gap}px from the top`);
+  }
+  await js(`document.querySelector('#filler').remove()`);
+  await js(`document.querySelector('#turn-marks').dispatchEvent(new MouseEvent('mouseleave'))`);
   report.chatClaude = await js(`[...document.querySelectorAll('#chat-timeline .ev.user, #chat-timeline .ev.text')].map(e => e.textContent.trim().slice(0, 60))`);
 
   // The session card appears after the turn, in the header and the sidebar.

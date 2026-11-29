@@ -1,4 +1,4 @@
-// Live view: what every session is doing now, with the last 20 minutes as colored blocks.
+// Live view: what every session is doing now, with the last hour as colored blocks.
 import { esc } from './md.js';
 import { agentIcon } from './icons.js';
 import { cardLine } from './session-card.js';
@@ -9,10 +9,10 @@ const STATES = {
   model: { name: 'Model working', group: 'Working' },
   idle: { name: 'Idle', group: 'Idle' },
 };
-const CELL_MS = 20000;          // matches main/live.js: 60 blocks of 20 s = 20 minutes
-const CELLS = 60;
+const CELL_MS = 30000;          // matches main/live.js: 120 blocks of 30 s = 1 hour
+const CELLS = 120;
 const WINDOW_MIN = (CELL_MS * CELLS) / 60000;
-const LONG_IDLE_MS = 30 * 60 * 1000;   // idle this long: folded away
+const LONG_IDLE_MS = 60 * 60 * 1000;   // idle this long: folded away
 const store = {
   get: (k, d) => { try { return JSON.parse(localStorage.getItem(`olympus.live.${k}`)) ?? d; } catch { return d; } },
   set: (k, v) => localStorage.setItem(`olympus.live.${k}`, JSON.stringify(v)),
@@ -46,7 +46,7 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, p
       <div class="live-legend">${['needs', 'tool', 'model', 'idle'].map((s) => `<span><i class="live-cell ${s}"></i>${STATES[s].name}</span>`).join('')}</div>
     </header>
     <div class="live-body">
-      <div class="live-axis"><span class="live-scale"><span>${WINDOW_MIN} min ago</span><span>now</span></span></div>
+      <div class="live-axis"><span class="live-scale"><span>${WINDOW_MIN / 60} h ago</span><span>now</span></span></div>
       <div class="live-groups"></div>
       <div class="live-empty muted">Looking for sessions…</div>
       <div class="live-hidden-note muted" hidden></div>
@@ -67,7 +67,7 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, p
     b.className = 'live-row';
     b.innerHTML = `
       <span class="live-state"><i></i><span class="n"></span><span class="t"></span></span>
-      <span class="live-what"><span class="name"><span class="agent-mark"></span><span class="title"></span><span class="new" hidden>Finished</span><span class="spacer"></span><span class="hide" role="button" tabindex="-1" title="Hide until it gets busy again">×</span></span><span class="goal"></span><span class="doing"></span><span class="where"></span></span>
+      <span class="live-what"><span class="name"><span class="agent-mark"></span><span class="title"></span><span class="new" hidden>Finished</span><span class="where"></span><span class="spacer"></span><span class="hide" role="button" tabindex="-1" title="Hide until it gets busy again">×</span></span><span class="doing"></span></span>
       <span class="live-strip" role="img">${'<i class="live-cell"></i>'.repeat(CELLS)}</span>`;
     b.onclick = (e) => {
       if (e.target.classList.contains('hide')) {
@@ -121,20 +121,17 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, p
       badge.setAttribute('aria-label', agentLabel(r.agent));
     }
     text(b.querySelector('.title'), r.title);
-    b.querySelector('.title').title = r.title;
     b.querySelector('.new').hidden = !unseen.has(r.key);
     const doing = b.querySelector('.doing');
     const note = r.state === 'idle' ? cardLine(r.card) : '';
     text(doing, r.label || note || (r.state === 'idle' ? 'Waiting for your next message' : 'Thinking or writing'));
-    doing.title = r.label || note;
-    const goal = b.querySelector('.goal');
-    text(goal, r.card?.goal || '');
-    goal.title = r.card?.goal || '';
-    const where = { olympus: 'in Olympus', terminal: 'Olympus terminal', external: 'outside Olympus' }[r.source];
-    // The folder's name fits; the full path is in the tooltip.
+    // Two lines per session. What you asked, the full text and the path are in the tooltip.
     const folder = tilde(r.cwd || '');
+    const about = [r.title, r.card?.goal && `You asked: ${r.card.goal}`, doing.textContent, folder].filter(Boolean).join('\n');
+    const what = b.querySelector('.live-what');
+    if (what.title !== about) what.title = about;
+    const where = { terminal: 'Olympus terminal', external: 'outside Olympus' }[r.source];
     text(b.querySelector('.where'), [folder.split('/').filter(Boolean).pop() || folder, where].filter(Boolean).join(' · '));
-    b.querySelector('.where').title = folder;
     const strip = b.querySelector('.live-strip');
     r.cells.forEach((c, i) => {
       const cls = `live-cell ${c ? c.state : 'none'}`;
@@ -181,7 +178,7 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, p
       for (const g of ['Needs you', 'Working', 'Idle']) groups.push({ id: `s:${g}`, title: g, rows: active.filter((r) => STATES[r.state].group === g) });
     }
     const long = shown.filter(longIdle);
-    groups.push({ id: 'long', title: 'Idle for over 30 minutes', rows: long, fold: true });
+    groups.push({ id: 'long', title: 'Idle for over an hour', rows: long, fold: true });
 
     const box = el.querySelector('.live-groups');
     const keep = new Set();

@@ -751,7 +751,7 @@ class TaskManager extends EventEmitter {
     const e = this.live.get(id);
     if (!e) return;
     clearTimeout(e.idleTimer);
-    const minutes = Math.max(1, Number(this.settings.get().idleMinutes) || 30);
+    const minutes = Math.max(1, Number(this.settings.get().idleMinutes) || 60);
     e.idleTimer = setTimeout(() => {
       const t = this.tasks.get(id);
       if (t && !BUSY.has(t.status)) this.closeSession(id);
