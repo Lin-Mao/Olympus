@@ -63,7 +63,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     sessions.sort((a, b) => pinnedFirst(a, b) || (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
     for (const t of sessions) {
       const p = project(t.projectId);
-      if (q && ![t.title, t.agent, t.terminal ? 'terminal' : 'session', t.cwd, ...(t.addDirs || []), p?.name, t.card?.goal, t.card?.progress].some((v) => v?.toLowerCase().includes(q))) continue;
+      if (q && ![t.title, ...(t.titleAliases || []), t.agent, t.terminal ? 'terminal' : 'session', t.cwd, ...(t.addDirs || []), p?.name, t.card?.goal, t.card?.progress].some((v) => v?.toLowerCase().includes(q))) continue;
       const key = p?.id || null;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(t);
@@ -108,8 +108,11 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       okLabel: 'Save',
       onOk: async (m) => {
         const manager = terminal ? api.terms : api.tasks;
+        // A card may rename the session while this dialog is open. Saving only
+        // a pin or project change must not turn the old label into a manual title.
+        const title = $('#session-title', m).value.trim();
         const updated = await attempt(() => manager.update(t.id, {
-          title: $('#session-title', m).value, pinned: $('#session-pin', m).checked, projectId: $('#session-project', m).value || null,
+          ...(terminal || title !== t.title ? { title } : {}), pinned: $('#session-pin', m).checked, projectId: $('#session-project', m).value || null,
         }));
         if (!updated) return false;
         if (terminal) {

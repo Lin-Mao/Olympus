@@ -14,7 +14,7 @@ async function until(fn, ms = 3000) {
   while (Date.now() < end) { if (fn()) return; await sleep(10); }
   throw new Error('timed out waiting');
 }
-const reply = (goal, title = '') => JSON.stringify({ title, goal, progress: 'Working' });
+const reply = (goal, title = '', topic = 'same') => JSON.stringify({ topic, title, goal, progress: 'Working' });
 const naming = (prompt) => prompt.includes('The agent has not answered yet.');
 // run answers card requests; name answers the request for a title when a session starts.
 function setup(run, extra = {}, name = async () => reply('x')) {
@@ -139,7 +139,7 @@ test('Codex cards use a small current model in a thread that is not saved', asyn
   assert.deepStrictEqual([start.model, start.ephemeral, start.sandbox, start.approvalPolicy], ['gpt-6-luna', true, 'read-only', 'never']);
 });
 
-test('a session is named while its first turn runs, and the card may rename it later', async () => {
+test('a session is named while its first turn runs and the completed card keeps that title', async () => {
   const asked = [];
   let title = 'Sidebar search';
   const { dir, settings, tm } = setup(async (_a, prompt) => { asked.push(prompt); return reply('Goal', title); }, {}, async (_a, prompt) => { asked.push(prompt); return reply('Goal', 'Search speed'); });
@@ -148,7 +148,7 @@ test('a session is named while its first turn runs, and the card may rename it l
   const t = tm.create({ prompt: '能不能帮我看看侧栏搜索为什么这么慢？' });
   assert.strictEqual(tm.get(t.id).title, '看看侧栏搜索为什么这么慢');
   await until(() => tm.get(t.id).card);
-  assert.deepStrictEqual(seen, ['看看侧栏搜索为什么这么慢', 'Search speed', 'Sidebar search']);
+  assert.deepStrictEqual(seen, ['看看侧栏搜索为什么这么慢', 'Search speed']);
   assert.match(asked[0], /能不能帮我看看侧栏搜索/);
   assert.match(asked[1], /Current title: Search speed/);
   assert.strictEqual(asked.length, 2);
@@ -156,7 +156,7 @@ test('a session is named while its first turn runs, and the card may rename it l
   tm.send(t.id, 'next');
   await until(() => tm.get(t.id).card.turn === 2);
   assert.strictEqual(asked.length, 3);
-  assert.strictEqual(new TaskManager(dir, settings).get(t.id).title, 'Sidebar search');
+  assert.strictEqual(new TaskManager(dir, settings).get(t.id).title, 'Search speed');
 });
 
 test('a title the user wrote is never replaced', async () => {
@@ -171,7 +171,7 @@ test('a title the user wrote is never replaced', async () => {
   await until(() => tm.get(renamed.id).card);
   assert.strictEqual(tm.get(renamed.id).title, 'Renamed');
   // Saving the dialog without touching the title is not a rename.
-  const pinned = tm.create({ prompt: 'hello' });
+  const pinned = tm.create({ prompt: 'Explain the cache' });
   tm.update(pinned.id, { title: tm.get(pinned.id).title, pinned: true });
   await until(() => tm.get(pinned.id).card);
   assert.strictEqual(tm.get(pinned.id).title, 'From the model');
@@ -185,4 +185,95 @@ test('with cards off, a session keeps the short title made from its first messag
   await sleep(100);
   assert.strictEqual(calls, 0);
   assert.strictEqual(tm.get(t.id).title, 'Fix the login page');
+});
+
+test('two distinct relevant turns confirm a candidate across refresh, routine turns and restart', async t => {
+  const prompts = [];
+  let answer = reply('Start', '工作区与分屏');
+  const run = async (_agent, prompt) => { prompts.push(prompt); return answer; };
+  const first = setup(run, {}, async () => reply('Design', '工作区与分屏'));
+  const task = first.tm.create({ prompt: '设计工作区，支持分屏。' });
+  const id = task.id;
+  t.after(() => { first.cards.stop(); first.tm.stopAll(); });
+  await until(() => task.card);
+  answer = reply('把分屏加入工具栏', '分屏按钮', 'same');
+  first.tm.send(id, '把分屏放在工具栏');
+  await until(() => task.card.turn === 2);
+  assert.equal(task.title, '工作区与分屏');
+  assert.equal(task.card.goal, '把分屏加入工具栏');
+  assert.equal(task.pendingTitle, undefined);
+  answer = reply('讨论聊天标题', '会话标题优化', 'candidate');
+  first.tm.send(id, '现在每次回复都会换聊天标题，有什么折中做法？');
+  await until(() => task.card.turn === 3);
+  assert.equal(task.title, '工作区与分屏');
+  assert.deepEqual(task.pendingTitle, { title: '会话标题优化', turn: 3 });
+  answer = reply('更新摘要', '自动命名规则', 'confirm');
+  await first.cards.refresh(id);
+  assert.equal(task.title, '工作区与分屏');
+  assert.equal(task.card.goal, '更新摘要');
+  first.tm.send(id, '> 原有的引用\n好的，继续。');
+  await until(() => task.card.turn === 4);
+  assert.equal(task.pendingTitle.turn, 3);
+  first.cards.stop();
+  first.tm.stopAll();
+
+  const tm = new TaskManager(first.dir, first.settings, { sessionFactory: fake.createSession });
+  const cards = new SessionCards({ tasks: tm, settings: first.settings, run, settleMs: 10 });
+  t.after(() => { cards.stop(); tm.stopAll(); });
+  tm.send(id, '自动命名应该等几轮？');
+  await until(() => tm.get(id).card.turn === 5);
+  assert.match(prompts.at(-1), /Pending topic: 会话标题优化/);
+  assert.equal(tm.get(id).title, '会话标题优化');
+  assert.deepEqual(tm.get(id).titleAliases, ['工作区与分屏']);
+  assert.equal(tm.get(id).pendingTitle, undefined);
+  assert.equal(prompts.length, 6); // five cards and one manual refresh
+  assert.equal(new TaskManager(first.dir, first.settings).get(id).title, '会话标题优化');
+  assert.deepEqual(new TaskManager(first.dir, first.settings).get(id).titleAliases, ['工作区与分屏']);
+});
+
+test('a vague opener is clarified once, explicit switches take effect and manual renames clear aliases', async t => {
+  let answer = reply('No details', '问候', 'unclear');
+  const { tm, cards } = setup(async () => answer);
+  t.after(() => { cards.stop(); tm.stopAll(); });
+  const task = tm.create({ prompt: '你好' });
+  await until(() => task.card);
+  assert.equal(task.autoTitle, 'message');
+  answer = reply('Read paper', '论文阅读');
+  tm.send(task.id, '请帮我分析这篇论文');
+  await until(() => task.card.turn === 2);
+  assert.equal(task.title, '论文阅读');
+  answer = reply('Switch', '显存优化', 'switch');
+  tm.send(task.id, '先不看论文了，接下来专门讨论显存优化。');
+  await until(() => task.card.turn === 3);
+  assert.equal(task.title, '显存优化');
+  assert.deepEqual(task.titleAliases, ['论文阅读']);
+  answer = reply('Another task', '自动命名', 'candidate');
+  tm.send(task.id, '聊聊自动命名');
+  await until(() => task.pendingTitle);
+  tm.update(task.id, { title: '私人笔记' });
+  assert.equal(task.titleAliases, undefined);
+  assert.equal(task.pendingTitle, undefined);
+  answer = reply('Next topic', '其他设置', 'switch');
+  tm.send(task.id, '接下来换个话题，聊聊其他设置');
+  await until(() => task.card.turn === 5);
+  assert.equal(task.title, '私人笔记');
+  assert.equal(task.card.goal, 'Next topic');
+});
+
+test('a slow result cannot rename a newer turn or swallow its card', async t => {
+  let finish;
+  const { tm, cards } = setup((_a, prompt) => prompt.includes('Latest message from the user:')
+    ? reply('Current', 'Title from current card', 'same')
+    : new Promise(resolve => { finish = resolve; }), {}, async () => reply('Start', 'File viewer'));
+  t.after(() => { cards.stop(); tm.stopAll(); });
+  const task = tm.create({ prompt: 'Design file viewer' });
+  await until(() => finish);
+  tm.send(task.id, 'Add a pin button to the viewer');
+  await until(() => task.turns === 2 && task.status === 'done');
+  await sleep(100);
+  finish(reply('Stale', 'Wrong title', 'switch'));
+  await until(() => task.card?.turn === 2);
+  assert.equal(task.title, 'File viewer');
+  assert.equal(task.card.goal, 'Current');
+  assert.equal(task.pendingTitle, undefined);
 });

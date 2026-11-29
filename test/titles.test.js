@@ -52,3 +52,34 @@ test('older and imported sessions lose whole-sentence titles but keep real ones'
   assert.equal(again.get(raw.id).title, '分析这篇论文，然后写总结');
   assert.equal(again.get(named.id).title, 'Paper notes');
 });
+
+test('candidate resets on return, replacement and ambiguous results never rename immediately', () => {
+  const { applyTitle } = require('../src/main/titles');
+  const task = { autoTitle: 'model', title: '分屏设计', turns: 1 };
+  const decide = (topic, title) => applyTitle(task, { topic, title, turn: ++task.turns });
+  decide('candidate', '模型额度');
+  decide('same', '工作区布局');
+  assert.equal(task.pendingTitle, undefined);
+  decide('confirm', '聊天标题');
+  assert.equal(task.title, '分屏设计');
+  decide('candidate', '文件预览');
+  assert.equal(task.pendingTitle.title, '文件预览');
+  decide('unclear', '测试');
+  decide(undefined, 'unexpected');
+  assert.equal(task.title, '分屏设计');
+  decide('confirm', 'PDF 阅读');
+  assert.equal(task.title, '文件预览');
+  for (const title of ['A', 'B', 'C', 'D', 'A']) decide('switch', title);
+  assert.deepEqual(task.titleAliases, ['D', 'C', 'B']);
+  assert.equal(task.title, 'A');
+});
+
+test('quoted and procedural requests do not vote on a topic', () => {
+  const { routineMessage } = require('../src/main/titles');
+  for (const input of ['> 新主题\n可以。', '继续', '好的，请你实现', '为什么？', '测试一下', 'merge/commit', 'OK!', 'go ahead', '']) {
+    assert.ok(routineMessage(input), input);
+  }
+  for (const input of ['为什么自动命名会变', '实现 GPU profiling', 'Review the new title rule']) {
+    assert.equal(routineMessage(input), false, input);
+  }
+});

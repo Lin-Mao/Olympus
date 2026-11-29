@@ -19,7 +19,7 @@ const { normalizeLevel } = require('./sessions/policy');
 const { ArtifactStore, isDocument, relInside, changedSince, kindOf } = require('./artifacts');
 const { saveUploads, withAttachmentNote, safeName, PREFIX: UPLOADS } = require('./attachments');
 const { folderKeywords, englishKeywords, slugify } = require('./folder-name');
-const { shortTitle, fromMessage } = require('./titles');
+const { shortTitle, fromMessage, applyTitle } = require('./titles');
 
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
@@ -163,12 +163,12 @@ class TaskManager extends EventEmitter {
   }
 
   // The session card is background work: it must not move the session up the list.
-  // With it comes a title, used unless the user wrote their own.
-  setCard(id, card, title) {
+  setCard(id, card, decision) {
     const t = this.must(id);
+    if (card && card.turn !== t.turns) return null;
     const at = t.updatedAt;
+    if (decision && this.settings.get().sessionCards) applyTitle(t, decision);
     if (card) t.card = card;
-    if (title && t.autoTitle) Object.assign(t, { title, autoTitle: 'model' });
     this.save(t, at);
     return t;
   }
@@ -202,7 +202,12 @@ class TaskManager extends EventEmitter {
       // Both providers set additional folders when the process starts.
       this.closeSession(id, { keepFolder: true });
     }
-    if (title !== t.title) Object.assign(t, { title, autoTitle: null });
+    if (title !== t.title) {
+      Object.assign(t, { title, autoTitle: null });
+      delete t.pendingTitle;
+      delete t.titleTurn;
+      delete t.titleAliases;
+    }
     if (patch.pinned !== undefined) t.pinned = !!patch.pinned;
     this.save(t);
     return t;

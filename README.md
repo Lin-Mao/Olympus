@@ -101,7 +101,9 @@ Change permissions in the message box. A session's permission applies only to th
 
 ## Session cards
 
-A new session gets a short title cut from your first message. A few seconds later a small model replaces it with a topic, and updates it if the topic changes. A title you write yourself is never replaced.
+Olympus shows a short local title right away. With automatic cards enabled, a small model names the first clear goal. The card keeps up with the latest exchange, while the title stays stable through design, implementation and testing. A different goal normally needs two substantive turns to change the title. Explicitly moving on to a different task can change it immediately. Short acknowledgments, repeated card refreshes and follow-ups in the same turn do not count as extra turns.
+
+Sidebar search includes the last three automatic titles. Renaming a session yourself clears those aliases and locks the title. Changing only its pin or project keeps the existing naming policy.
 
 When a turn ends, the same small model rewrites the session's card: Haiku for Claude sessions, a small GPT model from Codex's catalog for Codex sessions. It reads an excerpt (the first and latest messages, the last reply, the task list and the names of changed files), which goes only to the provider the session already uses. The call has no tools and is not saved to the CLI's history. It uses a little of your plan; turn it off in **Settings → Session activity** and use **Update** on a card when you want one. After an error Olympus waits 10 minutes before trying that provider again. Sessions started outside Olympus have no card yet.
 
@@ -129,6 +131,7 @@ npx electron test/e2e/dev.js  # Dev data isolation and live updates in a tempora
 npm run test:sdk         # real Agent SDK + bundled Claude Code against a fake Messages API
 npx electron test/e2e/run.js --out=/tmp/x   # drives the whole app, saves screenshots
 npx electron test/e2e/workspace.js --out=/tmp/workspace  # tabs, file tree, pinning and session switching
+npx electron test/e2e/titles.js  # scripted topic changes, visible titles and alias search
 npx electron test/e2e/preview.js --out=/tmp/y  # conversations, preview pane, versions, attachments, isolation
 ```
 
