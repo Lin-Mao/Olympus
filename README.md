@@ -44,10 +44,20 @@ Read-only sessions can run alongside writers. Scheduling compares matching real 
 
 ```sh
 npm install
-npm start
+npm run dev
 ```
 
 Development requires Node 22.12 or newer. Claude conversations run on the Claude Agent SDK and its bundled Claude Code runtime. Sign in once with `claude` in a terminal. Codex conversations need the `codex` CLI on your PATH (or set its path in Settings) and a `codex login`.
+
+### Preview changes alongside the installed app
+
+`npm run dev` opens **Olympus Dev** from this checkout. Look for **DEV** in the sidebar and **Dev** on the Mac Dock icon. A second launch focuses the existing Dev window. Use ⌘Q in Dev to quit it.
+
+- On macOS, Dev stores settings, projects, conversations and browser data in `~/Library/Application Support/Olympus Dev/`. New sessions default to `~/Olympus Dev/`. Automatic usage checks and session cards start off.
+- Renderer CSS updates in place. HTML, JavaScript, preload, preview and asset edits reload the window and can clear drafts. Changes in `src/main/` restart Dev, stopping any tasks and terminals running in Dev.
+- Both apps can access the same CLI accounts, native history and manually selected folders. Avoid resuming the same CLI session or editing the same files in both apps.
+
+`npm start` still runs the checkout with the regular Olympus profile. Quit the installed app before using that command.
 
 ## Build for Apple Silicon
 
@@ -98,6 +108,7 @@ When a turn ends, a small model rewrites the session's card: Haiku for Claude se
 
 ```sh
 npm test                 # unit tests: parsers, history, sessions, queue, approvals, usage
+npx electron test/e2e/dev.js  # Dev data isolation and live updates in a temporary profile
 npm run test:sdk         # real Agent SDK + bundled Claude Code against a fake Messages API
 npx electron test/e2e/run.js --out=/tmp/x   # drives the whole app, saves screenshots
 npx electron test/e2e/preview.js --out=/tmp/y  # conversations, preview pane, versions, attachments, isolation

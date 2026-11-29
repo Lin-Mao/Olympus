@@ -6,6 +6,7 @@
   "main": "src/main/main.js",
   "private": true,
   "scripts": {
+    "dev": "electron . --olympus-dev",
     "start": "electron .",
     "dist:mac": "bash scripts/dist-mac.sh",
     "test": "node --test test/*.test.js",
