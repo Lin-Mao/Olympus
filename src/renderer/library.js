@@ -1,6 +1,6 @@
 // One navigator for sessions and live terminals.
 import { esc } from './md.js';
-import { agentIcon } from './icons.js';
+import { agentMark } from './icons.js';
 import { cardLine, cardText } from './session-card.js';
 
 const api = window.olympus;
@@ -37,7 +37,6 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
   function row(t) {
     const terminal = t.terminal;
     const active = state.view === 'terminals' ? state.activeTerm : state.view === 'chat' ? state.conv.selected : null;
-    const agent = { claude: 'Claude', codex: 'Codex', shell: 'Shell' }[t.agent];
     const status = { waiting: 'Needs you', running: 'Working', queued: 'Queued', failed: 'Error', stopping: 'Stopping', stopped: 'Stopped', exited: 'Exited' }[t.status];
     // While a turn runs the last card's progress is out of date, but its goal still helps.
     const note = isBusy(t) ? t.card?.goal : cardLine(t.card);
@@ -46,7 +45,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
         ${icon(terminal ? 'terminal' : 'session')}
         <span class="session-label"><span class="session-title">${esc(t.title)}</span>
           ${note ? `<span class="session-note">${esc(note)}</span>` : ''}
-          <span class="session-meta"><span class="${t.agent}">${agentIcon(t.agent)}${agent}</span> ·
+          <span class="session-meta">${t.agent === 'shell' ? 'Shell ·' : agentMark(t.agent)}
           ${status ? `<span class="state-${t.status}">${status}</span>` : terminal ? 'Terminal' : ago(t.updatedAt || t.createdAt)}</span>
         </span>
         ${t.pinned ? icon('pin') : ''}

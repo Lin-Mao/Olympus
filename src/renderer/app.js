@@ -1,7 +1,7 @@
 import { createLibrary } from './library.js';
 import { createLive } from './live.js';
 import { cardHtml } from './session-card.js';
-import { agentIcon, decorateIcons } from './icons.js';
+import { agentIcon, agentMark, decorateIcons } from './icons.js';
 import { createModelPicker } from './model-picker.js';
 import { esc, renderMarkdown } from './md.js';
 import { createSide, previewBlocks, kindOf, kindIcon, kindLabel, uiIcon, fileOnDisk } from './preview.js';
@@ -63,7 +63,7 @@ function bytes(n) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 function agentLabel(a) { return a === 'codex' ? 'Codex' : 'Claude'; }
-const agentBadge = (a, extra = '') => `<span class="badge ${a}">${agentIcon(a)}${agentLabel(a)}${extra}</span>`;
+const agentBadge = (a) => `<span class="badge ${a}">${agentIcon(a)}${agentLabel(a)}</span>`;   // terminal tabs
 const isBusy = (t) => !!t && ['running', 'queued', 'stopping', 'waiting'].includes(t.status);
 const STATUS_LABEL = { running: 'working', waiting: 'needs you', queued: 'queued', stopping: 'stopping', done: 'idle', failed: 'error', stopped: 'stopped' };
 const AUTONOMY = {
@@ -491,7 +491,7 @@ function renderConvMain() {
       <button class="icon-btn side-btn ${side.isOpen() ? 'on' : ''}" id="c-side" title="Preview and files" aria-label="Preview and files">${uiIcon('panel')}</button>
     </div>
     <div class="chat-facts">
-      ${agentBadge(t.agent, t.model ? ' · ' + esc(t.model) : '')}
+      ${agentMark(t.agent, agentLabel(t.agent) + (t.model ? ' · ' + esc(t.model) : ''))}
       <button class="btn small ghost session-project" title="Edit session or move to a project">${esc(library.project(t.projectId)?.name || 'No project')}</button>
       ${t.worktree && !t.worktree.removed ? `<button class="branch" id="review-worktree" title="Review changes, merge or discard">⑂ ${esc(t.worktreeBranch)} · Review changes</button>`
         : t.worktreeBranch ? `<span class="branch">⑂ ${esc(t.worktreeBranch)}</span>` : ''}
@@ -1322,7 +1322,7 @@ function renderHistList() {
     return `<div class="item ${state.hist.selected === s.file ? 'selected' : ''}" data-file="${esc(s.file)}">
       <div class="body">
         <div class="title">${esc(s.title)}</div>
-        <div class="meta">${agentBadge(s.agent)}<span>${ago(s.updatedAt)}</span><span>·</span><span class="path">${esc(tilde(s.cwd || ''))}</span></div>
+        <div class="meta">${agentMark(s.agent)}<span>${ago(s.updatedAt)}</span><span>·</span><span class="path">${esc(tilde(s.cwd || ''))}</span></div>
         ${snip ? `<div class="snippet">${highlight(snip, state.hist.query)}</div>` : ''}
       </div></div>`;
   }).join('');
@@ -1344,7 +1344,7 @@ async function selectSession(file) {
   main.innerHTML = `
     <div class="hist-head">
       <h1>${esc(s.title)}</h1>
-      <div class="facts">${agentBadge(s.agent)}<span>${esc(tilde(s.cwd || 'unknown folder'))}</span>${s.gitBranch ? `<span>⎇ ${esc(s.gitBranch)}</span>` : ''}<span>${new Date(s.updatedAt).toLocaleString()}</span><span>${bytes(s.size)}</span></div>
+      <div class="facts">${agentMark(s.agent)}<span>${esc(tilde(s.cwd || 'unknown folder'))}</span>${s.gitBranch ? `<span>⎇ ${esc(s.gitBranch)}</span>` : ''}<span>${new Date(s.updatedAt).toLocaleString()}</span><span>${bytes(s.size)}</span></div>
       <div class="actions">
         <button class="btn primary small" id="h-resume" ${s.cwd ? '' : 'disabled'}>Resume in terminal</button>
         <button class="btn small" id="h-task" ${s.cwd ? '' : 'disabled'}>Continue in Olympus</button>
