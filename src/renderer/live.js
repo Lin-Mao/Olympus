@@ -14,8 +14,8 @@ const CELLS = 60;
 const WINDOW_MIN = (CELL_MS * CELLS) / 60000;
 const LONG_IDLE_MS = 30 * 60 * 1000;   // idle this long: folded away
 const store = {
-  get: (k, d) => { try { return JSON.parse(localStorage.getItem(`agora.live.${k}`)) ?? d; } catch { return d; } },
-  set: (k, v) => localStorage.setItem(`agora.live.${k}`, JSON.stringify(v)),
+  get: (k, d) => { try { return JSON.parse(localStorage.getItem(`olympus.live.${k}`)) ?? d; } catch { return d; } },
+  set: (k, v) => localStorage.setItem(`olympus.live.${k}`, JSON.stringify(v)),
 };
 
 
@@ -130,7 +130,7 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, p
     const goal = b.querySelector('.goal');
     text(goal, r.card?.goal || '');
     goal.title = r.card?.goal || '';
-    const where = { agora: 'in Agora', terminal: 'Agora terminal', external: 'outside Agora' }[r.source];
+    const where = { olympus: 'in Olympus', terminal: 'Olympus terminal', external: 'outside Olympus' }[r.source];
     text(b.querySelector('.where'), [tilde(r.cwd), where].filter(Boolean).join(' · '));
     const strip = b.querySelector('.live-strip');
     r.cells.forEach((c, i) => {
@@ -167,8 +167,8 @@ export function createLive({ el, badgeButton, tilde, agentLabel, isOpen, open, p
       const byProject = new Map();
       for (const r of active) {
         const p = projectOf(r);
-        // Agora's own sessions outside a project share one group; other sessions group by their folder.
-        const id = p ? `p:${p.id}` : r.source === 'agora' ? 'none' : `f:${r.cwd || ''}`;
+        // Olympus's own sessions outside a project share one group; other sessions group by their folder.
+        const id = p ? `p:${p.id}` : r.source === 'olympus' ? 'none' : `f:${r.cwd || ''}`;
         const title = p ? p.name : id === 'none' ? 'No project' : (r.cwd ? tilde(r.cwd).split('/').pop() || tilde(r.cwd) : 'No folder');
         if (!byProject.has(id)) byProject.set(id, { id, title, rows: [], project: !!p });
         byProject.get(id).rows.push(r);

@@ -1,5 +1,5 @@
 // Sessions with Claude Code or Codex. Each has permissions and a working folder.
-// With no folder selected, Agora supplies one for attachments and generated files.
+// With no folder selected, Olympus supplies one for attachments and generated files.
 // Files the agent makes are versioned (artifacts.js) and announced as `artifact` events, so the
 // preview pane can open and refresh them.
 // Each conversation keeps one long-lived agent session while it is in use, so you can talk to it
@@ -20,7 +20,7 @@ const { folderKeywords, englishKeywords, slugify } = require('./folder-name');
 
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
-// Agora-made folders that ended up empty (a plain chat) are removed so ~/Agora stays tidy.
+// Olympus-made folders that ended up empty (a plain chat) are removed so ~/Olympus stays tidy.
 function removeIfEmpty(dir) {
   try {
     if (fs.readdirSync(dir).every((n) => n === '.DS_Store')) fs.rmSync(dir, { recursive: true, force: true });
@@ -80,7 +80,7 @@ class TaskManager extends EventEmitter {
     for (const id of fs.readdirSync(this.dir)) {
       try {
         const t = JSON.parse(fs.readFileSync(path.join(this.dir, id, 'task.json'), 'utf8'));
-        if (BUSY.has(t.status)) { t.status = 'stopped'; t.error = 'Agora was closed while this conversation was working.'; }
+        if (BUSY.has(t.status)) { t.status = 'stopped'; t.error = 'Olympus was closed while this conversation was working.'; }
         t.openRequests = [];
         t.pending = t.pending || [];
         t.live = false;
@@ -698,8 +698,8 @@ class TaskManager extends EventEmitter {
     try { if (!fs.readdirSync(dir).length) return null; } catch { return null; }
     const staging = path.join(path.dirname(this.dir), 'trash-staging');
     fs.mkdirSync(staging, { recursive: true });
-    let dest = path.join(staging, safeName(`Agora uploads - ${t.title}`.slice(0, 80)));
-    for (let i = 2; fs.existsSync(dest); i++) dest = path.join(staging, safeName(`Agora uploads - ${t.title}`.slice(0, 80)) + ` ${i}`);
+    let dest = path.join(staging, safeName(`Olympus uploads - ${t.title}`.slice(0, 80)));
+    for (let i = 2; fs.existsSync(dest); i++) dest = path.join(staging, safeName(`Olympus uploads - ${t.title}`.slice(0, 80)) + ` ${i}`);
     try { fs.renameSync(dir, dest); return dest; } catch { return null; }
   }
 

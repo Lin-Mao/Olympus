@@ -57,7 +57,7 @@ class ClaudeSession extends EventEmitter {
     const o = claudeOptions(this.task);
     const options = {
       cwd: this.task.cwd,
-      env: { ...this.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'agora' },
+      env: { ...this.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'olympus' },
       permissionMode: o.permissionMode,
       extraArgs: { 'replay-user-messages': null },
       allowDangerouslySkipPermissions: this.task.autonomy !== 'read',

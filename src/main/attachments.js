@@ -1,4 +1,4 @@
-// Files the user attaches (dropped, picked or pasted) are kept with the session in Agora's data
+// Files the user attaches (dropped, picked or pasted) are kept with the session in Olympus's data
 // folder, tasks/<id>/uploads/, as read-only copies. Nothing is written into the work folder, which
 // holds only what the agent makes; the same split as Claude's desktop app (uploads/ vs your folder).
 // Messages refer to an upload as "__uploads/<name>"; the agent is told its full path.

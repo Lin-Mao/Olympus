@@ -19,7 +19,7 @@ function service({ minutes = 60, respond, stateFile } = {}) {
 }
 
 test('automatic checks ask the account at most once per interval, also across restarts', async () => {
-  const stateFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'agora-usage-')), 'checks.json');
+  const stateFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-usage-')), 'checks.json');
   const { usage, calls } = service({ stateFile });
   usage.autoRefresh();
   await usage.inflight.claude;

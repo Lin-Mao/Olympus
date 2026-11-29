@@ -66,7 +66,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   assert.ok(await js(`${sel('#composer [data-pick]')}.textContent.includes('Add folder')`));
   await type('#chat-main [data-input]', 'Compare decode performance');
   await waitFor(`${sel('.project-block .session-row.selected')} && !${sel('#chat-timeline .working')} && ${sel('#chat-timeline .ev.text')}`);
-  const entry = await js("window.agora.tasks.list().then(tasks => tasks.find(t => t.title === 'Compare decode performance'))");
+  const entry = await js("window.olympus.tasks.list().then(tasks => tasks.find(t => t.title === 'Compare decode performance'))");
   assert.equal(entry.autonomy, 'read');
   assert.equal(entry.ownFolder, true);
   assert.equal(entry.mode, undefined);
@@ -79,7 +79,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await waitFor(`${sel('#composer [data-level]')}.value === 'ask' && !${sel('#composer [data-level]')}.disabled`);
   await type('#composer [data-input]', 'Compare another sample');
   await waitFor("document.querySelectorAll('#chat-timeline .ev.text').length === 2 && !document.querySelector('#chat-timeline .working')");
-  const resumed = await js(`window.agora.tasks.list().then(tasks => tasks.find(t => t.id === '${entry.id}'))`);
+  const resumed = await js(`window.olympus.tasks.list().then(tasks => tasks.find(t => t.id === '${entry.id}'))`);
   assert.equal(resumed.sessionId, entry.sessionId);
   assert.equal(resumed.cwd, entry.cwd);
   assert.equal(resumed.autonomy, 'ask');
@@ -106,12 +106,12 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await shot('projects-agent');
   await click('#composer [data-send]');
   await waitFor(`${sel('#chat-timeline .ev.text')}?.textContent.includes('Profile memory use') && document.querySelectorAll('.project-block .session-row').length === 2`);
-  const worktree = await js(`window.agora.tasks.list().then(tasks => tasks.find(t => t.title === 'Profile memory use').cwd)`);
+  const worktree = await js(`window.olympus.tasks.list().then(tasks => tasks.find(t => t.title === 'Profile memory use').cwd)`);
   assert.equal(execFileSync('git', ['branch', '--show-current'], { cwd: worktree, encoding: 'utf8' }).trim(), 'feat/memory');
   await click('[data-view=terminals]');
   await click('[data-new-term=codex]');
   await waitFor(`document.querySelectorAll('.project-block .session-row').length === 3`);
-  assert.ok(await js(`window.agora.terms.list().then(terms => terms.some(t => t.cwd === ${JSON.stringify(projCwd)} && t.projectId === '${projectId}'))`));
+  assert.ok(await js(`window.olympus.terms.list().then(terms => terms.some(t => t.cwd === ${JSON.stringify(projCwd)} && t.projectId === '${projectId}'))`));
   await click('.project-block .session-row.selected [data-action=edit]');
   await fill('#session-title', 'Performance shell');
   await ok();
@@ -142,7 +142,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await click('#remove-project');
   await ok();
   await waitFor(`!${sel('.project-block')} && !${sel('.modal')}`);
-  assert.ok(await js(`window.agora.tasks.list().then(tasks => tasks.some(t => !t.projectId && t.title === 'Profile memory use' && t.cwd === ${JSON.stringify(worktree)}))`));
+  assert.ok(await js(`window.olympus.tasks.list().then(tasks => tasks.some(t => !t.projectId && t.title === 'Profile memory use' && t.cwd === ${JSON.stringify(worktree)}))`));
   assert.equal(fs.readFileSync(file, 'utf8'), 'Use <b>median</b> time per token.');
   await click('#new-session');
   assert.equal(await js(`${sel('#ch-project')}.value`), '');

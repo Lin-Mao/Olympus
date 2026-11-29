@@ -7,10 +7,15 @@ const path = require('node:path');
 const { once } = require('node:events');
 const { folderKeywords, slugify } = require('../src/main/folder-name');
 const { TaskManager } = require('../src/main/tasks');
+const { DEFAULTS } = require('../src/main/settings');
 const fake = require('./fixtures/fake-session');
 
+test('new sessions default to the Olympus folder in the user home', () => {
+  assert.equal(DEFAULTS.taskRoot, path.join(os.homedir(), 'Olympus'));
+});
+
 function setup(t, suggestTitle) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-naming-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-naming-'));
   const taskRoot = path.join(dir, 'sessions');
   const settings = { get: () => ({ taskRoot, maxParallel: 3 }) };
   const load = () => new TaskManager(dir, settings, { sessionFactory: fake.createSession, suggestTitle });
@@ -25,7 +30,7 @@ async function finished(tm, task) {
 }
 
 test('English labels have two to five short words and cannot contain a path', async () => {
-  assert.equal(slugify('   Agora Feature Design\n'), 'agora-feature-design');
+  assert.equal(slugify('   Olympus Feature Design\n'), 'olympus-feature-design');
   assert.equal(slugify('A Short Five Word Title'), 'a-short-five-word-title');
   assert.equal(slugify('paper-analysis'), 'paper-analysis');
   for (const invalid of [null, '', 'test', 'one two three four five six', '分析论文', '../private/data',

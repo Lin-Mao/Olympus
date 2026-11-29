@@ -1,4 +1,4 @@
-// The Live view: an Agora conversation waiting for approval and a CLI session started elsewhere.
+// The Live view: an Olympus conversation waiting for approval and a CLI session started elsewhere.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -18,11 +18,11 @@ module.exports = async function testLive({ js, waitFor, shot, projCwd }) {
   rows.push({ ...base, type: 'assistant', timestamp: at(12), message: { model: 'claude-opus-5-5', usage: { input_tokens: 10, cache_read_input_tokens: 120000, output_tokens: 50 }, stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'z', name: 'Bash', input: { command: 'bench --final' } }] } });
   fs.writeFileSync(log, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
   fs.mkdirSync(path.join(home, 'sessions'), { recursive: true });
-  // Any live process that is not part of Agora will do.
+  // Any live process that is not part of Olympus will do.
   const status = (s) => fs.writeFileSync(path.join(home, 'sessions', `${process.ppid}.json`), JSON.stringify({ pid: process.ppid, ...base, name: 'Outside <i>bench</i>', startedAt: Date.now() - 500000, status: s, statusUpdatedAt: Date.now() }));
   status('busy');
-  // A Claude Code session that has been idle for 40 minutes (a process outside Agora's tree).
-  // Started through a shell that exits at once, so its parent is not Agora. Single quotes keep $! for the inner shell.
+  // A Claude Code session that has been idle for 40 minutes (a process outside Olympus's tree).
+  // Started through a shell that exits at once, so its parent is not Olympus. Single quotes keep $! for the inner shell.
   const sleeper = Number(require('node:child_process').execSync(`sh -c 'sleep 300 >/dev/null 2>&1 & echo $!'`).toString().trim());
   // Never 0 or 1: process.kill(0) would signal this whole process group.
   assert.ok(Number.isInteger(sleeper) && sleeper > 1, `bad helper pid ${sleeper}`);

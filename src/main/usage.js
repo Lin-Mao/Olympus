@@ -8,7 +8,7 @@
 //         (a live chat's server, or a short-lived one), using Codex's own sign-in.
 //
 // Readings from live conversations cost nothing and are always used. Asking the accounts directly
-// is kept rare so the services do not see Agora as a scraper: automatic checks happen at most once
+// is kept rare so the services do not see Olympus as a scraper: automatic checks happen at most once
 // per `usageCheckMinutes` (default 60, persisted across restarts) and only when no fresher reading
 // exists; a manual Refresh is allowed once a minute; failures back off exponentially up to 6 hours,
 // honouring Retry-After.
@@ -19,7 +19,7 @@ const path = require('path');
 const { claudeHome } = require('./env');
 const { CodexRpc } = require('./sessions/codex-rpc');
 
-const OAUTH_USAGE_URL = process.env.AGORA_CLAUDE_USAGE_URL || 'https://api.anthropic.com/api/oauth/usage'; // override for tests
+const OAUTH_USAGE_URL = process.env.OLYMPUS_CLAUDE_USAGE_URL || 'https://api.anthropic.com/api/oauth/usage'; // override for tests
 const TICK_MS = 5 * 60 * 1000;          // how often to consider an automatic check (cheap, no request)
 const MANUAL_GAP_MS = 60 * 1000;        // Refresh button: at most once a minute per provider
 const MIN_BACKOFF_MS = 15 * 60 * 1000;
@@ -92,7 +92,7 @@ function mapCodex(res) {
 
 function readClaudeToken(env) {
   return new Promise((resolve) => {
-    if (process.env.AGORA_CLAUDE_USAGE_TOKEN) return resolve({ accessToken: process.env.AGORA_CLAUDE_USAGE_TOKEN }); // tests
+    if (process.env.OLYMPUS_CLAUDE_USAGE_TOKEN) return resolve({ accessToken: process.env.OLYMPUS_CLAUDE_USAGE_TOKEN }); // tests
     const fromFile = () => {
       try {
         const raw = fs.readFileSync(path.join(claudeHome(env), '.credentials.json'), 'utf8');
@@ -178,7 +178,7 @@ class UsageService extends EventEmitter {
     return this.get();
   }
 
-  // Automatic check: only when the reading is old, the last request was long ago, and Agora is visible.
+  // Automatic check: only when the reading is old, the last request was long ago, and Olympus is visible.
   autoRefresh() {
     const mins = this.autoMinutes();
     if (!mins || (this.isPaused && this.isPaused())) return;
@@ -219,12 +219,12 @@ class UsageService extends EventEmitter {
     if (!oauth || !oauth.accessToken) { this.update('claude', { error: 'Not signed in to Claude Code on this computer.' }); return; }
     if (oauth.expiresAt && oauth.expiresAt < Date.now()) { this.update('claude', { error: 'Claude Code sign-in expired. Run claude once to refresh it.' }); return; }
     const res = await this.fetch(OAUTH_USAGE_URL, {
-      headers: { Authorization: `Bearer ${oauth.accessToken}`, 'anthropic-beta': 'oauth-2025-04-20', 'Content-Type': 'application/json', 'User-Agent': 'agora/0.2' },
+      headers: { Authorization: `Bearer ${oauth.accessToken}`, 'anthropic-beta': 'oauth-2025-04-20', 'Content-Type': 'application/json', 'User-Agent': 'olympus/0.2' },
       signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) {
       const err = new Error(res.status === 401 ? 'Claude Code sign-in expired. Run claude once to refresh it.'
-        : res.status === 429 ? 'Anthropic asked Agora to check less often.' : `Claude usage request failed (${res.status}).`);
+        : res.status === 429 ? 'Anthropic asked Olympus to check less often.' : `Claude usage request failed (${res.status}).`);
       err.status = res.status;
       err.retryAfter = Number(res.headers?.get?.('retry-after')) || 0;
       throw err;

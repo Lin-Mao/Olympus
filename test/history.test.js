@@ -10,7 +10,7 @@ function jsonl(file, rows) {
   fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
 }
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-hist-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-hist-'));
 const env = { CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), CODEX_HOME: path.join(tmp, 'codex') };
 
 const claudeFile = path.join(env.CLAUDE_CONFIG_DIR, 'projects', '-Users-mao-proj', 'aaaa-bbbb.jsonl');

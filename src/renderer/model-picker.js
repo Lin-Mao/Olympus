@@ -188,7 +188,7 @@ export function createModelPicker({ api, rememberedModel, getPlan }) {
       if (!e.target.matches('[data-speed]')) return;
       const tier = e.target.value;
       const choice = find(v.agent, v.model)?.speeds.find((s) => s.tier === tier);
-      const ack = `agora.speedAck.${v.agent}.${tier}`;
+      const ack = `olympus.speedAck.${v.agent}.${tier}`;
       if (choice && !localStorage.getItem(ack)) {
         const label = e.target.selectedOptions[0].textContent;
         const cost = v.agent === 'codex' ? 'Uses more of your plan or credits.' : choice.note;

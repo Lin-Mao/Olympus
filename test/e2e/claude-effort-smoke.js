@@ -10,15 +10,15 @@ const { ClaudeSession } = require('../../src/main/sessions/claude-session');
 
 (async () => {
   const api = await start();
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-effort-home-'));
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-effort-cwd-'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-effort-home-'));
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-effort-cwd-'));
   const env = {
     ...process.env, HOME: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${api.port}`, ANTHROPIC_API_KEY: 'sk-ant-fake',
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1',
     HTTPS_PROXY: '', HTTP_PROXY: '', https_proxy: '', http_proxy: '', NO_PROXY: '127.0.0.1,localhost',
   };
-  const model = process.env.AGORA_SMOKE_MODEL || 'claude-opus-4-6';
+  const model = process.env.OLYMPUS_SMOKE_MODEL || 'claude-opus-4-6';
   const task = { agent: 'claude', cwd, autonomy: 'read', addDirs: [], model, effort: 'low' };
   const s = new ClaudeSession(task, { env });
   const contexts = [];

@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const { LiveMonitor, LogFollower, Timeline, Traffic, applyClaudeStatus, parseLsof, codexCallLabel, CELL_MS, CELLS } = require('../src/main/live');
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-live-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-live-'));
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 const at = (s) => new Date(Date.now() - s * 1000).toISOString();
 const add = (file, ...rows) => fs.appendFileSync(file, rows.map((r) => JSON.stringify(r) + '\n').join(''));
@@ -89,7 +89,7 @@ test('lsof and traffic readings', () => {
   assert.equal(tr.receiving(2, 'claude', 0, 3000), null);
 });
 
-test('monitor lists running CLI sessions and Agora conversations once', async () => {
+test('monitor lists running CLI sessions and Olympus conversations once', async () => {
   const env = { CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), CODEX_HOME: path.join(tmp, 'codex') };
   for (const d of ['claude/sessions', 'claude/projects/p', 'codex']) fs.mkdirSync(path.join(tmp, d), { recursive: true });
   const session = (pid, sessionId, extra) => fs.writeFileSync(path.join(tmp, 'claude/sessions', `${pid}.json`), JSON.stringify({ pid, sessionId, cwd: '/w', startedAt: Date.now(), ...extra }));

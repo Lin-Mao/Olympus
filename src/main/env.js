@@ -12,7 +12,7 @@ function readLoginShellEnv() {
   return new Promise((resolve) => {
     if (process.platform === 'win32') return resolve({ ...process.env });
     const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
-    const marker = '__AGORA_ENV__';
+    const marker = '__OLYMPUS_ENV__';
     execFile(shell, ['-ilc', `printf '${marker}'; env; printf '${marker}'`],
       { timeout: 8000, maxBuffer: 4 * 1024 * 1024, env: process.env },
       (err, stdout) => {

@@ -6,7 +6,7 @@
 .library-head { padding: 36px 14px 8px; -webkit-app-region: drag; }
 .library-head > :not(.app-title) { -webkit-app-region: no-drag; }
 .app-title { display: flex; align-items: center; gap: 9px; font-size: 17px; font-weight: 620; letter-spacing: -.025em; margin: 0 3px 19px; }
-.brand { width: 26px; height: 26px; border-radius: 7px; background: linear-gradient(135deg, #e99470, #bc553c); color: white; display: grid; place-items: center; font: bold 18px Georgia, serif; }
+.brand { width: 32px; height: 32px; margin: -3px; }
 .library-foot { display: flex; gap: 2px; }
 #rail #new-session { width: 100%; padding: 9px 10px; gap: 8px; font-size: 13px; font-weight: 550; background: var(--bg-3); border: 1px solid var(--line); border-radius: 8px; }
 #rail #new-session:hover { background: var(--bg-4); }

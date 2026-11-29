@@ -6,7 +6,7 @@ const { normalizeLevel } = require('./sessions/policy');
 const DEFAULTS = {
   claudePath: '',            // empty = find `claude` on PATH
   codexPath: '',             // empty = find `codex` on PATH
-  taskRoot: path.join(os.homedir(), 'Agora'), // where new task folders are created
+  taskRoot: path.join(os.homedir(), 'Olympus'), // where new task folders are created
   maxParallel: 3,            // tasks running at once; the rest wait in a queue
   defaultAgent: 'claude',
   defaultAutonomy: 'ask',    // read | ask | edits | auto | full

@@ -16,8 +16,8 @@ async function until(fn, ms = 3000) {
   throw new Error('timed out waiting');
 }
 function manager() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-art-'));
-  const data = { taskRoot: path.join(dir, 'Agora'), maxParallel: 2, defaultAutonomy: 'edits', idleMinutes: 30 };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-art-'));
+  const data = { taskRoot: path.join(dir, 'Olympus'), maxParallel: 2, defaultAutonomy: 'edits', idleMinutes: 30 };
   return new TaskManager(dir, { get: () => ({ ...data }) }, { sessionFactory: fake.createSession });
 }
 const artifacts = (tm, id) => tm.events(id).filter((e) => e.kind === 'artifact');
@@ -49,7 +49,7 @@ test('documents made without a tool call are picked up when the turn ends', asyn
 
 test('attachments are read-only copies kept with the session, never in the work folder', async () => {
   const tm = manager();
-  const src = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'agora-src-')), 'paper.pdf');
+  const src = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-src-')), 'paper.pdf');
   fs.writeFileSync(src, '%PDF-1.4 fake');
   const t = tm.create({ autonomy: 'read', prompt: 'summarize this', attachments: [{ name: 'paper.pdf', path: src }, { name: 'shot.png', data: Buffer.from('png').toString('base64') }] });
   await until(() => tm.get(t.id).status === 'done');
@@ -74,16 +74,16 @@ test('attachments are read-only copies kept with the session, never in the work 
 });
 
 test('deleting a session sends its uploads to the Trash', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-trash-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-trash-'));
   const trashed = [];
-  const data = { taskRoot: path.join(dir, 'Agora'), maxParallel: 2, defaultAutonomy: 'read', idleMinutes: 30 };
+  const data = { taskRoot: path.join(dir, 'Olympus'), maxParallel: 2, defaultAutonomy: 'read', idleMinutes: 30 };
   const tm = new TaskManager(dir, { get: () => ({ ...data }) }, { sessionFactory: fake.createSession, trashItem: async (p) => { trashed.push(p); } });
   const t = tm.create({ autonomy: 'read', prompt: 'look', attachments: [{ name: 'shot.png', data: Buffer.from('png').toString('base64') }] });
   await until(() => tm.get(t.id).status === 'done');
   tm.closeSession(t.id);
   tm.remove(t.id);
   assert.strictEqual(trashed.length, 1);
-  assert.match(path.basename(trashed[0]), /^Agora uploads - /);
+  assert.match(path.basename(trashed[0]), /^Olympus uploads - /);
   assert.strictEqual(fs.readFileSync(path.join(trashed[0], 'shot.png'), 'utf8'), 'png');
   assert.ok(!fs.existsSync(path.join(dir, 'tasks', t.id)));
 });
@@ -115,8 +115,8 @@ test('read-only to Ask me resumes the same session with file tools and restores 
 });
 
 test('paths cannot escape the conversation folder', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-root-'));
-  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-out-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-root-'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-out-'));
   fs.writeFileSync(path.join(outside, 'secret.txt'), 'x');
   fs.writeFileSync(path.join(root, 'ok.md'), '# hi');
   fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(root, 'link.txt'));
@@ -129,7 +129,7 @@ test('paths cannot escape the conversation folder', () => {
 });
 
 test('inline previews and kinds', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-inl-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-inl-'));
   const store = new ArtifactStore(dir);
   const a = store.inline('conv', 'html', '<h1>Hi</h1>');
   assert.match(a.rel, /^__inline\/[0-9a-f]{16}\.html$/);
@@ -137,7 +137,7 @@ test('inline previews and kinds', () => {
   assert.strictEqual(store.inlinePath('conv', '../../etc/passwd'), null);
   assert.throws(() => store.inline('conv', 'exe', 'x'));
   assert.deepStrictEqual(['a.HTML', 'b.md', 'c.pdf', 'd.csv', 'e.py', 'f.bin'].map(kindOf), ['html', 'markdown', 'pdf', 'csv', 'code', null]);
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-chg-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-chg-'));
   fs.mkdirSync(path.join(root, 'node_modules'));
   fs.writeFileSync(path.join(root, 'node_modules', 'x.html'), '');
   fs.writeFileSync(path.join(root, 'a.html'), '');

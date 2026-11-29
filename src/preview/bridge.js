@@ -1,4 +1,4 @@
-// Runs inside preview frames. Tells Agora about text selections ("Ask about this") and the scroll
+// Runs inside preview frames. Tells Olympus about text selections ("Ask about this") and the scroll
 // position, and asks it to open links to other files in the same folder in the preview pane
 // instead of inside the frame.
 (function () {
@@ -9,10 +9,10 @@
   function report() {
     const sel = window.getSelection();
     const text = sel && sel.rangeCount ? sel.toString().trim() : '';
-    if (!text) { if (shown) { shown = false; post({ agora: 'selection', text: '' }); } return; }
+    if (!text) { if (shown) { shown = false; post({ olympus: 'selection', text: '' }); } return; }
     const r = sel.getRangeAt(0).getBoundingClientRect();
     shown = true;
-    post({ agora: 'selection', text: text.slice(0, 4000), rect: { x: r.left, y: r.top, w: r.width, h: r.height } });
+    post({ olympus: 'selection', text: text.slice(0, 4000), rect: { x: r.left, y: r.top, w: r.width, h: r.height } });
   }
 
   // Keep the reading position when the pane reloads this file.
@@ -21,11 +21,11 @@
   let timer = null;
   document.addEventListener('scroll', () => {
     if (timer) return;
-    timer = setTimeout(() => { timer = null; const s = scroller(); post({ agora: 'scroll', x: s.scrollLeft, y: s.scrollTop }); }, 120);
+    timer = setTimeout(() => { timer = null; const s = scroller(); post({ olympus: 'scroll', x: s.scrollLeft, y: s.scrollTop }); }, 120);
   }, true);
   for (const type of ['wheel', 'mousedown', 'keydown']) window.addEventListener(type, () => { moved = true; }, { capture: true, passive: true });
   window.addEventListener('message', (e) => {
-    if (e.source !== window.parent || !e.data || e.data.agora !== 'restore') return;
+    if (e.source !== window.parent || !e.data || e.data.olympus !== 'restore') return;
     const go = () => { if (!moved) scroller().scrollTo({ left: e.data.x, top: e.data.y, behavior: 'instant' }); };
     go();
     for (const ms of [150, 600]) setTimeout(go, ms);   // math and diagrams may still be growing the page
@@ -33,7 +33,7 @@
 
   document.addEventListener('mouseup', () => setTimeout(report, 0));
   document.addEventListener('keyup', (e) => { if (e.shiftKey || e.key === 'Shift') report(); });
-  document.addEventListener('scroll', () => { if (shown) { shown = false; post({ agora: 'selection', text: '' }); } }, true);
+  document.addEventListener('scroll', () => { if (shown) { shown = false; post({ olympus: 'selection', text: '' }); } }, true);
 
   document.addEventListener('click', (e) => {
     const a = e.target && e.target.closest && e.target.closest('a[href]');
@@ -44,6 +44,6 @@
     const here = new URL(location.href);
     if (url.pathname === here.pathname || url.pathname.replace(/^\/__view/, '') === here.pathname.replace(/^\/__view/, '')) return;
     e.preventDefault();
-    post({ agora: 'open', url: url.href });
+    post({ olympus: 'open', url: url.href });
   }, true);
 })();

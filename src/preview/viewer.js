@@ -1,7 +1,7 @@
 // Renders one file inside a preview frame: Markdown (with KaTeX math and Mermaid), code, CSV,
-// images and Mermaid diagrams. The file arrives as JSON in #agora-src; libraries are local.
+// images and Mermaid diagrams. The file arrives as JSON in #olympus-src; libraries are local.
 (function () {
-  const src = JSON.parse(document.getElementById('agora-src').textContent);
+  const src = JSON.parse(document.getElementById('olympus-src').textContent);
   const root = document.getElementById('root');
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -51,7 +51,7 @@
     if (!mermaidLoading) {
       mermaidLoading = new Promise((resolve, reject) => {
         const s = document.createElement('script');
-        s.src = 'agora-preview://lib/mermaid.js';
+        s.src = 'olympus-preview://lib/mermaid.js';
         s.onload = resolve;
         s.onerror = () => reject(new Error('Could not load Mermaid.'));
         document.head.appendChild(s);

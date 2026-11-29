@@ -1,5 +1,5 @@
 // What every Claude Code and Codex session on this computer is doing right now.
-//   Agora's own conversations: the event stream in tasks.js (exact).
+//   Olympus's own conversations: the event stream in tasks.js (exact).
 //   Sessions started elsewhere: read-only, from what the CLIs leave on disk.
 //     Claude Code: <claude home>/sessions/<pid>.json (busy / idle / waiting) plus the transcript
 //     Codex:       rollout files a running codex process holds open (found with lsof)
@@ -345,7 +345,7 @@ class LiveMonitor extends EventEmitter {
     this.timer = setTimeout(() => this.loop(), soon ? 0 : this.watching ? 1000 : 5000);
   }
 
-  // ---- Agora's conversations
+  // ---- Olympus's conversations
 
   ownActivity(id) {
     if (!this.own.has(id)) this.own.set(id, new Activity());
@@ -385,12 +385,12 @@ class LiveMonitor extends EventEmitter {
     this.found = { at: now, procs, codex };
   }
 
-  // Which of Agora's terminals (or Agora itself) a process runs under.
+  // Which of Olympus's terminals (or Olympus itself) a process runs under.
   owner(pid) {
     const terms = new Map([...this.terms.terms].map(([id, t]) => [t.proc.pid, id]));
     for (let p = pid, i = 0; p > 1 && i < 12; i++) {
       if (terms.has(p)) return { term: terms.get(p) };
-      if (p === process.pid) return { agora: true };
+      if (p === process.pid) return { olympus: true };
       p = this.found.procs.get(p)?.ppid;
     }
     return {};
@@ -446,7 +446,7 @@ class LiveMonitor extends EventEmitter {
       if (!a || !(t.live || BUSY.has(t.status))) continue;
       if (t.sessionId) ownSessions.add(t.sessionId);
       rows.push(this.row({
-        key: `agora:${t.id}`, source: 'agora', agent: t.agent, openId: t.id, title: t.title, cwd: t.cwd, projectId: t.projectId || null,
+        key: `olympus:${t.id}`, source: 'olympus', agent: t.agent, openId: t.id, title: t.title, cwd: t.cwd, projectId: t.projectId || null,
         card: t.card || null, turns: t.turns || 0,
       }, a, now));
     }
@@ -455,7 +455,7 @@ class LiveMonitor extends EventEmitter {
     const add = (agent, sid, pid, file, title, cwd, started, after) => {
       const key = `${agent}:${sid}`;
       const owner = this.owner(pid);
-      if (ownSessions.has(sid) || owner.agora || used.has(key)) return;
+      if (ownSessions.has(sid) || owner.olympus || used.has(key)) return;
       let a; let meta = null;
       try {
         a = file ? this.follow(file, agent) : null;

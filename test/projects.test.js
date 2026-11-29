@@ -10,7 +10,7 @@ const { claudeOptions, codexPolicy } = require('../src/main/sessions/policy');
 const fake = require('./fixtures/fake-session');
 
 function setup(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-projects-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-projects-'));
   const cwd = path.join(dir, 'Sample repo');
   fs.mkdirSync(cwd);
   const settings = { get: () => ({ taskRoot: path.join(dir, 'tasks-root'), maxParallel: 3 }) };

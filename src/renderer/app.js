@@ -6,7 +6,7 @@ import { createModelPicker } from './model-picker.js';
 import { esc, renderMarkdown } from './md.js';
 import { createSide, previewBlocks, kindOf, kindIcon, kindLabel, uiIcon, fileOnDisk } from './preview.js';
 
-const api = window.agora;
+const api = window.olympus;
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -124,13 +124,13 @@ function setView(v) {
 const live = createLive({
   el: $('#live-main'), badgeButton: $('.rail-btn[data-view="live"]'), tilde, agentLabel,
   isOpen: () => state.view === 'live',
-  // A session belongs to a project when it is one of Agora's in that project, or runs in the project's folder.
+  // A session belongs to a project when it is one of Olympus's in that project, or runs in the project's folder.
   projectOf: (r) => {
     if (r.projectId) return library.project(r.projectId) || null;
     const cwd = r.cwd || '';
     return (state.projects || []).find((p) => p.cwd && (cwd === p.cwd || cwd.startsWith(p.cwd.replace(/\/?$/, '/')))) || null;
   },
-  // Agora's own sessions open in place; others can only be read, so show their transcript.
+  // Olympus's own sessions open in place; others can only be read, so show their transcript.
   open: async (r) => {
     if (r.openId) { openSession(r.openId); return; }
     if (!r.file) { toast('This session has no messages yet.'); return; }
@@ -290,7 +290,7 @@ const SUGGESTIONS = [
 
 function loadNewDefaults() {
   const { defaultAgent, defaultAutonomy } = state.settings;
-  const agent = localStorage.getItem('agora.provider') || defaultAgent || 'claude';
+  const agent = localStorage.getItem('olympus.provider') || defaultAgent || 'claude';
   return {
     agent,
     ...rememberedModel(agent),
@@ -302,19 +302,19 @@ function loadNewDefaults() {
 function rememberedModel(agent) {
   const fallback = agent === 'codex' ? state.settings?.codexModel : state.settings?.claudeModel;
   return {
-    model: localStorage.getItem(`agora.model.${agent}`) ?? (fallback || ''),
-    effort: localStorage.getItem(`agora.effort.${agent}`) || '',
-    fast: localStorage.getItem(`agora.fast.${agent}`) === '1',
-    fastTier: localStorage.getItem(`agora.fastTier.${agent}`) || '',
+    model: localStorage.getItem(`olympus.model.${agent}`) ?? (fallback || ''),
+    effort: localStorage.getItem(`olympus.effort.${agent}`) || '',
+    fast: localStorage.getItem(`olympus.fast.${agent}`) === '1',
+    fastTier: localStorage.getItem(`olympus.fastTier.${agent}`) || '',
     ultracode: false,
   };
 }
 function rememberModel(v) {
-  localStorage.setItem('agora.provider', v.agent);
-  localStorage.setItem(`agora.model.${v.agent}`, v.model || '');
-  localStorage.setItem(`agora.effort.${v.agent}`, v.effort || '');
-  localStorage.setItem(`agora.fast.${v.agent}`, v.fast ? '1' : '');
-  localStorage.setItem(`agora.fastTier.${v.agent}`, v.fastTier || '');
+  localStorage.setItem('olympus.provider', v.agent);
+  localStorage.setItem(`olympus.model.${v.agent}`, v.model || '');
+  localStorage.setItem(`olympus.effort.${v.agent}`, v.effort || '');
+  localStorage.setItem(`olympus.fast.${v.agent}`, v.fast ? '1' : '');
+  localStorage.setItem(`olympus.fastTier.${v.agent}`, v.fastTier || '');
 }
 const picker = createModelPicker({ api, rememberedModel, getPlan: (agent) => state.usage?.[agent]?.plan });
 
@@ -389,7 +389,7 @@ const side = createSide({
   onAsk: (text, item) => quoteIntoComposer(text, item),
   toast, attempt,
 });
-document.addEventListener('agora:side', (e) => { $('#c-side')?.classList.toggle('on', e.detail.open); });
+document.addEventListener('olympus:side', (e) => { $('#c-side')?.classList.toggle('on', e.detail.open); });
 
 // The conversation on screen.
 let thread = null;
@@ -495,7 +495,7 @@ function renderConvMain() {
     const cwd = await attempt(() => api.tasks.release(t.id));
     if (cwd) openTerminal({ kind: t.agent, cwd, projectId: t.projectId, resumeId: t.sessionId, title: `${agentLabel(t.agent)} · ${t.title}` });
   };
-  $('#c-del').onclick = () => modal('Delete conversation?', `<p class="muted">Removes "${esc(t.title)}" from Agora. Files in <code>${esc(tilde(t.cwd))}</code> are kept.</p>`, {
+  $('#c-del').onclick = () => modal('Delete conversation?', `<p class="muted">Removes "${esc(t.title)}" from Olympus. Files in <code>${esc(tilde(t.cwd))}</code> are kept.</p>`, {
     okLabel: 'Delete', danger: true,
     onOk: async () => { await attempt(() => api.tasks.remove(t.id)); },
   });
@@ -1256,7 +1256,7 @@ function renderHistList() {
   const rows = filteredSessions();
   if (!state.hist.sessions.length) {
     const src = state.info?.sources;
-    list.innerHTML = `<div class="empty-note">No sessions found.<br><br>Agora reads what the CLIs save on disk:<br><code>${esc(tilde(src?.claude || '~/.claude/projects'))}</code><br><code>${esc(tilde(src?.codex || '~/.codex/sessions'))}</code><br><br>Chats in the Claude or ChatGPT apps live on their servers, so they never appear here.</div>`;
+    list.innerHTML = `<div class="empty-note">No sessions found.<br><br>Olympus reads what the CLIs save on disk:<br><code>${esc(tilde(src?.claude || '~/.claude/projects'))}</code><br><code>${esc(tilde(src?.codex || '~/.codex/sessions'))}</code><br><br>Chats in the Claude or ChatGPT apps live on their servers, so they never appear here.</div>`;
     return;
   }
   if (!rows.length) { list.innerHTML = '<div class="empty-note">No matches.</div>'; return; }
@@ -1290,15 +1290,15 @@ async function selectSession(file) {
       <div class="facts">${agentBadge(s.agent)}<span>${esc(tilde(s.cwd || 'unknown folder'))}</span>${s.gitBranch ? `<span>⎇ ${esc(s.gitBranch)}</span>` : ''}<span>${new Date(s.updatedAt).toLocaleString()}</span><span>${bytes(s.size)}</span></div>
       <div class="actions">
         <button class="btn primary small" id="h-resume" ${s.cwd ? '' : 'disabled'}>Resume in terminal</button>
-        <button class="btn small" id="h-task" ${s.cwd ? '' : 'disabled'}>Continue in Agora</button>
+        <button class="btn small" id="h-task" ${s.cwd ? '' : 'disabled'}>Continue in Olympus</button>
         <button class="btn small ghost" id="h-file">Show session file</button>
       </div>
     </div>
     <div class="transcript" id="h-tr"><div class="muted">Loading…</div></div>`;
   $('#h-resume').onclick = () => openTerminal({ kind: s.agent, cwd: s.cwd, resumeId: s.sessionId, title: `${agentLabel(s.agent)} · ${s.title}` });
   $('#h-file').onclick = () => api.reveal(s.file);
-  $('#h-task').onclick = () => modal('Continue in Agora', `
-      <p class="muted" style="margin-top:0">Picks up this conversation in <code>${esc(tilde(s.cwd))}</code> and keeps it going in Agora. Close any terminal still running it first.</p>
+  $('#h-task').onclick = () => modal('Continue in Olympus', `
+      <p class="muted" style="margin-top:0">Picks up this conversation in <code>${esc(tilde(s.cwd))}</code> and keeps it going in Olympus. Close any terminal still running it first.</p>
       <label class="field"><span>Project</span><select id="m-project">${library.options(null)}</select></label>
       <textarea id="m-prompt" rows="5" placeholder="What should happen next?"></textarea>
       <label class="field" style="margin-top:10px"><span>Permissions</span><select id="m-aut">${permissionOptions(state.settings.defaultAutonomy)}</select></label>`, {
@@ -1370,7 +1370,7 @@ async function renderSettings() {
     <h2>Agents</h2>
     ${status('Claude Code', info.agents?.claude)}
     ${status('Codex', info.agents?.codex)}
-    <p class="hint">Install the Claude Code and Codex CLIs, then sign in once in a terminal (<code>claude</code>, <code>codex login</code>). Agora reuses that sign-in and your subscription.</p>
+    <p class="hint">Install the Claude Code and Codex CLIs, then sign in once in a terminal (<code>claude</code>, <code>codex login</code>). Olympus reuses that sign-in and your subscription.</p>
     <label class="field"><span>Claude CLI path <span class="muted">(terminals and optionally sessions)</span></span><input class="input" data-k="claudePath" value="${esc(s.claudePath)}" placeholder="claude (from PATH)"></label>
     <label class="field"><span>Codex CLI path</span><input class="input" data-k="codexPath" value="${esc(s.codexPath)}" placeholder="codex (from PATH)"></label>
     <h2>Sessions</h2>
@@ -1382,14 +1382,14 @@ async function renderSettings() {
     <label class="field"><span>Default Codex model</span><input class="input" data-k="codexModel" value="${esc(s.codexModel)}" placeholder="CLI default"></label>
     <h2>Session activity</h2>
     <label class="field"><span>Put an idle agent to sleep after (minutes)</span><input class="input" type="number" min="1" max="1440" data-k="idleMinutes" value="${s.idleMinutes}" style="width:100px"><div class="hint">The agent process stops to save memory; your next message wakes it with the full conversation.</div></label>
-    <label class="field check"><input type="checkbox" data-k="notifications" ${s.notifications ? 'checked' : ''}> <span>Notify me when a conversation finishes or needs me (only while Agora is in the background)</span></label>
+    <label class="field check"><input type="checkbox" data-k="notifications" ${s.notifications ? 'checked' : ''}> <span>Notify me when a conversation finishes or needs me (only while Olympus is in the background)</span></label>
     <label class="field check"><input type="checkbox" data-k="sessionCards" ${s.sessionCards ? 'checked' : ''}> <span>Keep a short card for each session: its goal, progress and what is next for you</span></label>
     <p class="hint">After each turn a small model (Haiku for Claude, a small GPT model for Codex) reads an excerpt of the session and updates the card. This uses a little of that provider's plan. When off, you can still update a card by hand.</p>
-    <label class="field check"><input type="checkbox" data-k="claudeUseInstalled" ${s.claudeUseInstalled ? 'checked' : ''}> <span>Run Claude conversations on my installed <code>claude</code> instead of the runtime bundled with Agora</span></label>
+    <label class="field check"><input type="checkbox" data-k="claudeUseInstalled" ${s.claudeUseInstalled ? 'checked' : ''}> <span>Run Claude conversations on my installed <code>claude</code> instead of the runtime bundled with Olympus</span></label>
     <h2>Usage</h2>
-    <label class="field"><span>Ask the accounts for usage at most every (minutes)</span><input class="input" type="number" min="0" max="1440" data-k="usageCheckMinutes" value="${s.usageCheckMinutes ?? 60}" style="width:100px"><div class="hint">Readings that arrive during your conversations are free and always shown. Asking the accounts directly is kept rare (30 minutes at the least) so it does not look like scraping; 0 means only when you press Refresh. After an error or a "too many requests" answer Agora waits longer each time, up to 6 hours.</div></label>
+    <label class="field"><span>Ask the accounts for usage at most every (minutes)</span><input class="input" type="number" min="0" max="1440" data-k="usageCheckMinutes" value="${s.usageCheckMinutes ?? 60}" style="width:100px"><div class="hint">Readings that arrive during your conversations are free and always shown. Asking the accounts directly is kept rare (30 minutes at the least) so it does not look like scraping; 0 means only when you press Refresh. After an error or a "too many requests" answer Olympus waits longer each time, up to 6 hours.</div></label>
     <label class="field check"><input type="checkbox" data-k="claudeUsagePolling" ${s.claudeUsagePolling ? 'checked' : ''}> <span>Ask Anthropic for Claude plan usage with Claude Code's sign-in</span></label>
-    <p class="hint">Reads the sign-in Claude Code saved (macOS may ask once to allow access to the Keychain item "Claude Code-credentials") and asks Anthropic's usage endpoint, the same one Claude Code and Orca use. It is not a documented API and may change. When off, Agora still shows the limits Claude reports during your conversations. Codex usage comes from <code>codex app-server</code> with Codex's own sign-in.</p>
+    <p class="hint">Reads the sign-in Claude Code saved (macOS may ask once to allow access to the Keychain item "Claude Code-credentials") and asks Anthropic's usage endpoint, the same one Claude Code and Orca use. It is not a documented API and may change. When off, Olympus still shows the limits Claude reports during your conversations. Codex usage comes from <code>codex app-server</code> with Codex's own sign-in.</p>
     <h2>Session history sources</h2>
     <p class="hint"><code>${esc(info.sources?.claude || '')}</code><br><code>${esc(info.sources?.codex || '')}</code><br>Set <code>CLAUDE_CONFIG_DIR</code> or <code>CODEX_HOME</code> in your shell profile to change these.</p>
     <p class="hint">App data: <code>${esc(info.dataDir || '')}</code></p>
@@ -1400,7 +1400,7 @@ async function renderSettings() {
     const previous = state.settings;
     state.settings = await attempt(() => api.settings.set(patch)) || previous;
     const { defaultAgent, defaultAutonomy } = state.settings;
-    if (defaultAgent !== previous.defaultAgent) localStorage.removeItem('agora.provider');
+    if (defaultAgent !== previous.defaultAgent) localStorage.removeItem('olympus.provider');
     for (const draft of state.newSessions.values()) {
       if (defaultAgent !== previous.defaultAgent && !draft.model) draft.agent = defaultAgent;
       if (draft.autonomy === previous.defaultAutonomy) draft.autonomy = defaultAutonomy;

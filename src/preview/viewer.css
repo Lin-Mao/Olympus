@@ -1,4 +1,4 @@
-/* Document look for previews. Light by default and always in exported PDFs; inside Agora,
+/* Document look for previews. Light by default and always in exported PDFs; inside Olympus,
    viewerPage() adds .dark to <html> when the app is dark. */
 :root { color-scheme: light; --bg: #fff; --bg-2: #f7f8fa; --bg-3: #eef0f3; --line: #e3e6ea; --text: #1f2328; --text-2: #59636e; --text-3: #7d8491; --link: #0969da; --hover: #f2f6fd; --check: #f1f2f4; --banner: #fff6d6; }
 :root.dark { color-scheme: dark; --bg: #15171c; --bg-2: #1b1e24; --bg-3: #262a33; --line: #2f343e; --text: #e2e5ea; --text-2: #a9afba; --text-3: #7d8491; --link: #7ab4ff; --hover: #1e232c; --check: #1e2128; --banner: #3a3320; }

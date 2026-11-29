@@ -1,19 +1,19 @@
-# Agora
+# Olympus
 
 A local desktop workspace for Claude Code and Codex, built around long-running conversations.
 
 - **Sessions** let you talk to Claude or Codex and ask for changes in the same conversation. Choose a provider, type a message, and send. Projects and working folders are optional. The permission selector starts at **Ask me** unless you change the default in Settings.
 - **Preview pane**: what the agent makes opens next to the conversation, like Claude's artifacts: HTML pages (scripts run), Markdown with LaTeX math and Mermaid diagrams, PDF, SVG, images, CSV tables and highlighted code. Every change is kept as a version you can step back through. Select text in a preview and choose *Ask about this* to quote it into your next message; export any preview as PDF. HTML, SVG and Mermaid blocks in a chat reply open there too.
-- **Attachments**: drop files on the conversation, paste screenshots, or use ＋. They are kept with the session as read-only copies (`tasks/<id>/uploads/` in Agora's data folder), never written into the work folder, so a project or repository only ever gets the agent's own changes. The agent is given their full paths and read access. Deleting a session moves its uploads to the Trash.
+- **Attachments**: drop files on the conversation, paste screenshots, or use ＋. They are kept with the session as read-only copies (`tasks/<id>/uploads/` in Olympus's data folder), never written into the work folder, so a project or repository only ever gets the agent's own changes. The agent is given their full paths and read access. Deleting a session moves its uploads to the Trash.
 - **Terminals**: interactive Claude Code, Codex, or shell sessions side by side.
-- **Live**: every open Claude Code and Codex session on this computer, in Agora or any terminal: which need you, which are running a tool or waiting on the model, and the last 10 minutes as colored blocks.
+- **Live**: every open Claude Code and Codex session on this computer, in Olympus or any terminal: which need you, which are running a tool or waiting on the model, and the last 10 minutes as colored blocks.
 - **Session cards**: each session keeps a short note of its goal, its progress and what is next for you, shown in the sidebar, in Live and at the top of the conversation.
-- **History**: browse and search sessions the CLIs saved on disk (`~/.claude/projects`, `~/.codex/sessions`), resume one in a terminal, or continue it in Agora.
+- **History**: browse and search sessions the CLIs saved on disk (`~/.claude/projects`, `~/.codex/sessions`), resume one in a terminal, or continue it in Olympus.
 - **Usage**: the status bar shows how much of your Claude and Codex plan limits you have used, and when each window resets.
 
 Each conversation keeps one agent process for as long as you talk to it. Messages you send while it is working wait in a queue and go out when the turn ends. When the agent wants to run a command, change a file, or ask you something, a card appears in the conversation and it waits for your answer. An idle agent is put to sleep after 30 minutes and wakes with the full conversation on your next message.
 
-Agora uses the sign-ins you already have, so it runs on your existing subscriptions. It cannot read chats from the Claude or ChatGPT apps; those live on their servers.
+Olympus uses the sign-ins you already have, so it runs on your existing subscriptions. It cannot read chats from the Claude or ChatGPT apps; those live on their servers.
 
 ## Projects and sessions
 
@@ -22,7 +22,7 @@ Choose **New session** (⌘N or Ctrl+N) for a standalone session, or use **+** b
 - Use **+** beside **Projects** to create a project. Its optional folder becomes the default for new sessions and terminals.
 - Before your first message, **Add folder** selects the working folder. Use **×** to clear it, even inside a project. **Session options** also lets you choose a model, title, additional folders or an isolated Git worktree.
 - After the first message, **Add folder** gives the current session access to an additional folder on its next turn, subject to the selected permissions. The original working folder, attachments and preview files stay in place. Remove an additional folder with **×**. Earlier messages remain in the conversation.
-- Open **•••** beside a project to rename or pin it, edit its instructions, add notes, or import PDF and UTF-8 text files. Review the extracted text under each filename and trim it to fit the 64 KB project limit. PDF import reads selectable text only, without OCR or images. Files are snapshots. Re-import a file to update its copy. Agora sends instructions and knowledge to the selected model for each session in the project. Changes apply from the next message. Terminal processes only inherit the working folder.
+- Open **•••** beside a project to rename or pin it, edit its instructions, add notes, or import PDF and UTF-8 text files. Review the extracted text under each filename and trim it to fit the 64 KB project limit. PDF import reads selectable text only, without OCR or images. Files are snapshots. Re-import a file to update its copy. Olympus sends instructions and knowledge to the selected model for each session in the project. Changes apply from the next message. Terminal processes only inherit the working folder.
 - Open **•••** beside a session to rename, pin or move it. Moving a session keeps its history and working directory, including any previous messages that mention project information. Start a fresh session to keep histories separate. Terminal entries last until closed. Claude Code and Codex can also record their own history.
 - Existing sessions without a project appear under **Recents**. Earlier Chat sessions retain **Read only** access. Earlier Agent sessions retain their configured permissions. Deleting a project returns its sessions to Recents and keeps folders, files and Git branches on disk. Project settings and copies of imported text live in `projects.json` inside the app data directory.
 
@@ -30,7 +30,7 @@ Choose **New session** (⌘N or Ctrl+N) for a standalone session, or use **+** b
 
 Sessions that can edit the same working folder or additional folder take turns, even across projects. Read-only sessions can run alongside them. This check covers matching real paths in this app instance. It does not coordinate terminals, other programs, different directories that overlap, shared ports or databases.
 
-For independent changes in a Git repository, open **Session options** in a new session and select **Create an isolated Git worktree**. Pick the repository root and a new branch name. Agora runs `git worktree add -b` from the current HEAD, with a new folder beside the repository under `<repo>-worktrees/`. Uncommitted edits stay in the original folder. Review and merge the branches yourself. The worktree stays available after the session is removed.
+For independent changes in a Git repository, open **Session options** in a new session and select **Create an isolated Git worktree**. Pick the repository root and a new branch name. Olympus runs `git worktree add -b` from the current HEAD, with a new folder beside the repository under `<repo>-worktrees/`. Uncommitted edits stay in the original folder. Review and merge the branches yourself. The worktree stays available after the session is removed.
 
 ## Run
 
@@ -54,7 +54,7 @@ Requires Node 20+. Claude conversations run on the Claude Agent SDK and the Clau
 
 Change permissions in the message box. A session's permission applies only to that session. To change the default for future sessions, use **Settings → Default permissions**. Switching to or from **Read only** resumes the same conversation on the next turn with an updated tool list and sandbox. Finish the current turn before changing read-only access.
 
-**Read only** limits the model's actions. Agora still saves conversation history and copies attachments you supply. Terminals run independently with their own permissions.
+**Read only** limits the model's actions. Olympus still saves conversation history and copies attachments you supply. Terminals run independently with their own permissions.
 
 | Level | Claude | Codex |
 |---|---|---|
@@ -66,7 +66,7 @@ Change permissions in the message box. A session's permission applies only to th
 
 ## Session cards
 
-When a turn ends, a small model rewrites the session's card: Haiku for Claude sessions, a small GPT model from Codex's catalog for Codex sessions. It reads an excerpt (the first and latest messages, the last reply, the task list and the names of changed files), which goes only to the provider the session already uses. The call has no tools and is not saved to the CLI's history. It uses a little of your plan; turn it off in **Settings → Session activity** and use **Update** on a card when you want one. After an error Agora waits 10 minutes before trying that provider again. Sessions started outside Agora have no card yet.
+When a turn ends, a small model rewrites the session's card: Haiku for Claude sessions, a small GPT model from Codex's catalog for Codex sessions. It reads an excerpt (the first and latest messages, the last reply, the task list and the names of changed files), which goes only to the provider the session already uses. The call has no tools and is not saved to the CLI's history. It uses a little of your plan; turn it off in **Settings → Session activity** and use **Update** on a card when you want one. After an error Olympus waits 10 minutes before trying that provider again. Sessions started outside Olympus have no card yet.
 
 ## Usage readings
 
@@ -75,10 +75,10 @@ When a turn ends, a small model rewrites the session's card: Haiku for Claude se
 
 ## Data
 
-- Each conversation works in its own folder in `~/Agora/` (configurable), or in the folder selected for the session. Agora removes an automatically created folder if it is still empty when the session goes to sleep.
-- New automatic folders use a UTC date, two to five English keywords and four characters from the session ID, for example `2026-12-14-paper-analysis-a3f2`. The session title stays in its original language. Short English topics are processed locally. When needed, Macs with Swift and an available on-device Apple language model can translate or summarize the title or first line. Naming makes no extra Claude or Codex request. If no suitable label is available, Agora uses `session`. Renaming or resuming a session keeps its original path.
+- Each conversation works in its own folder in `~/Olympus/` (configurable), or in the folder selected for the session. Olympus removes an automatically created folder if it is still empty when the session goes to sleep.
+- New automatic folders use a UTC date, two to five English keywords and four characters from the session ID, for example `2026-12-14-paper-analysis-a3f2`. The session title stays in its original language. Short English topics are processed locally. When needed, Macs with Swift and an available on-device Apple language model can translate or summarize the title or first line. Naming makes no extra Claude or Codex request. If no suitable label is available, Olympus uses `session`. Renaming or resuming a session keeps its original path.
 - File versions for the preview: `tasks/<id>/versions/`, and attached files: `tasks/<id>/uploads/` (read-only), both inside Electron `userData`
-- Conversation records and event logs: Electron `userData` (`~/Library/Application Support/Agora` on macOS)
+- Conversation records and event logs: Electron `userData` (`~/Library/Application Support/Olympus` on macOS)
 
 ## Test
 
@@ -89,8 +89,8 @@ npx electron test/e2e/run.js --out=/tmp/x   # drives the whole app, saves screen
 npx electron test/e2e/preview.js --out=/tmp/y  # conversations, preview pane, versions, attachments, isolation
 ```
 
-The end-to-end tests set `AGORA_BACKGROUND=1`: the window is shown without activating Agora (no Dock icon, no notifications), so a test run never takes the keyboard from the app you are working in. New e2e entry points should set it too.
+The end-to-end tests set `OLYMPUS_BACKGROUND=1`: the window is shown without activating Olympus (no Dock icon, no notifications), so a test run never takes the keyboard from the app you are working in. New e2e entry points should set it too.
 
 ## Preview security
 
-Previews run in a sandboxed frame on the `agora-preview://` protocol, one origin per conversation, so a page made in one conversation cannot read another's files. Pages may load scripts, styles and fonts from a few public CDNs (jsDelivr, cdnjs, unpkg, esm.sh), but `fetch`/XHR only reach their own folder, images and frames stay local, and links open in your browser. Markdown, CSV, code and diagrams render with bundled libraries (marked, KaTeX, highlight.js, Mermaid) and need no network.
+Previews run in a sandboxed frame on the `olympus-preview://` protocol, one origin per conversation, so a page made in one conversation cannot read another's files. Pages may load scripts, styles and fonts from a few public CDNs (jsDelivr, cdnjs, unpkg, esm.sh), but `fetch`/XHR only reach their own folder, images and frames stay local, and links open in your browser. Markdown, CSV, code and diagrams render with bundled libraries (marked, KaTeX, highlight.js, Mermaid) and need no network.

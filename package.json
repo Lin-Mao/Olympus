@@ -1,6 +1,6 @@
 {
-  "name": "agora",
-  "productName": "Agora",
+  "name": "olympus",
+  "productName": "Olympus",
   "version": "0.2.0",
   "description": "Local desktop workspace for Claude Code and Codex: long-running sessions with in-place approvals, parallel terminals, session history, and plan usage.",
   "main": "src/main/main.js",

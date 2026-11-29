@@ -23,7 +23,7 @@ function plan(body) {
     const out = typeof result.content === 'string' ? result.content : (result.content || []).map((x) => x.text || '').join('');
     return { text: `Tool said: ${out.slice(0, 200)}` };
   }
-  // Agora's session card request (src/main/session-cards.js).
+  // Olympus's session card request (src/main/session-cards.js).
   if (text.startsWith('<conversation>')) return { text: JSON.stringify({ goal: 'Learn how <b>mixture of experts</b> works', progress: 'Explained routing and active experts', next: /run ls/.test(text) ? '' : 'Pick the next topic' }) };
   const userText = text.replace(/<[^>]+>[\s\S]*?<\/[^>]+>/g, '').trim();
   if (/run ls/i.test(userText) && hasTool('Bash')) return { tool: { name: 'Bash', input: { command: 'touch made-by-claude.txt && ls', description: 'Create a file and list files' } } };
@@ -48,7 +48,7 @@ function start(port = 0) {
     req.on('end', () => {
       let body = {};
       try { body = JSON.parse(raw || '{}'); } catch { /* not json */ }
-      log.push({ method: req.method, url: req.url, messages: (body.messages || []).length, stream: !!body.stream, tools: (body.tools || []).map((tool) => tool.name), effort: body.output_config?.effort || null, model: body.model || null, speed: body.speed || null, thinking: body.thinking?.type || null, system: (JSON.stringify(body.system || []).match(/Agora test context [A-Z]/g) || []).join() });
+      log.push({ method: req.method, url: req.url, messages: (body.messages || []).length, stream: !!body.stream, tools: (body.tools || []).map((tool) => tool.name), effort: body.output_config?.effort || null, model: body.model || null, speed: body.speed || null, thinking: body.thinking?.type || null, system: (JSON.stringify(body.system || []).match(/Olympus test context [A-Z]/g) || []).join() });
       if (req.url.startsWith('/api/oauth/usage')) {
         const iso = (h) => new Date(Date.now() + h * 3600e3).toISOString();
         res.writeHead(200, { 'content-type': 'application/json' });

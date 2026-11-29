@@ -18,8 +18,8 @@ async function until(fn, ms = 3000) {
   throw new Error('timed out waiting');
 }
 function manager(extra = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-tm-'));
-  const data = { taskRoot: path.join(dir, 'Agora'), maxParallel: 1, defaultAutonomy: 'ask', idleMinutes: 30, ...extra };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-tm-'));
+  const data = { taskRoot: path.join(dir, 'Olympus'), maxParallel: 1, defaultAutonomy: 'ask', idleMinutes: 30, ...extra };
   const settings = { get: () => ({ ...data }) };
   return new TaskManager(dir, settings, { sessionFactory: fake.createSession });
 }
@@ -205,7 +205,7 @@ class FakeRpc extends EventEmitter {
 
 test('a recent Fast-only catalog is refreshed immediately and still works offline', async () => {
   const { ModelCatalog } = require('../src/main/models');
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-models-'));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-models-'));
   const old = { id: 'sol', fast: { tier: 'priority', label: 'Fast' } };
   fs.writeFileSync(path.join(dataDir, 'model-catalog.json'), JSON.stringify({ codex: { at: Date.now(), models: [old] } }));
   const catalog = new ModelCatalog({ dataDir });

@@ -1,9 +1,9 @@
-// The agora-preview:// protocol: renders what a conversation produces inside an isolated frame.
+// The olympus-preview:// protocol: renders what a conversation produces inside an isolated frame.
 //
-//   agora-preview://<conversation id>/<path>?v=<n>    a file in the conversation's folder (or version n of it)
-//   agora-preview://<conversation id>/__view/<path>    a viewer page for Markdown, code, CSV, images, Mermaid
-//   agora-preview://<conversation id>/__inline/<name>  a preview made from a code block in a reply
-//   agora-preview://lib/<file>                         offline renderers (marked, KaTeX, highlight.js, Mermaid)
+//   olympus-preview://<conversation id>/<path>?v=<n>    a file in the conversation's folder (or version n of it)
+//   olympus-preview://<conversation id>/__view/<path>    a viewer page for Markdown, code, CSV, images, Mermaid
+//   olympus-preview://<conversation id>/__inline/<name>  a preview made from a code block in a reply
+//   olympus-preview://lib/<file>                         offline renderers (marked, KaTeX, highlight.js, Mermaid)
 //
 // Each conversation is its own origin, so a page one conversation made cannot read another's files.
 // Pages may load scripts and styles from a few public CDNs (as Claude artifacts can) but cannot send
@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const { kindOf, resolveInside } = require('./artifacts');
 
-const SCHEME = 'agora-preview';
+const SCHEME = 'olympus-preview';
 const ROOT = path.join(__dirname, '..', '..');
 const NM = path.join(ROOT, 'node_modules');
 const MAX_TEXT = 5 * 1024 * 1024;
@@ -67,7 +67,7 @@ function reply(body, type, extra = {}) {
 }
 const notFound = (msg = 'Not found') => new Response(msg, { status: 404, headers: { 'content-type': 'text/plain' } });
 
-// Let pages report text selections to Agora ("Ask about this").
+// Let pages report text selections to Olympus ("Ask about this").
 function withBridge(html) {
   const tag = `<script src="${LIB}/bridge.js"></script>`;
   return /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, `${tag}</body>`) : html + tag;
@@ -89,7 +89,7 @@ const THEME = `(() => {
   apply();
   dark.addEventListener('change', apply);
   // Chromium can hold that event back in a frame that is not drawing, so the pane says it too.
-  window.addEventListener('message', (e) => { if (e.source === window.parent && e.data && e.data.agora === 'theme') apply(); });
+  window.addEventListener('message', (e) => { if (e.source === window.parent && e.data && e.data.olympus === 'theme') apply(); });
 })();`;
 
 function viewerPage(id, rel, kind, file, v) {
@@ -120,7 +120,7 @@ function viewerPage(id, rel, kind, file, v) {
 ${css}<link rel="stylesheet" href="${LIB}/viewer.css">
 <script>${THEME}</script></head>
 <body class="kind-${kind}"><main id="root"></main>
-<script type="application/json" id="agora-src">${json}</script>
+<script type="application/json" id="olympus-src">${json}</script>
 ${libs.map((l) => `<script src="${LIB}/${l}"></script>`).join('')}${katex}
 <script src="${LIB}/viewer.js"></script><script src="${LIB}/bridge.js"></script></body></html>`;
 }
@@ -179,7 +179,7 @@ function guardFrames(wc, openExternal) {
   wc.on('will-frame-navigate', (e) => {
     if (e.isMainFrame) return;
     const url = e.url || '';
-    if (/^(agora-preview:|about:|chrome-extension:|blob:|data:)/.test(url)) return;
+    if (/^(olympus-preview:|about:|chrome-extension:|blob:|data:)/.test(url)) return;
     e.preventDefault();
     if (/^https?:\/\//i.test(url)) openExternal(url);
   });

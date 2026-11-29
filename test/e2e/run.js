@@ -1,7 +1,7 @@
 // End-to-end test: launches the real app, drives the UI, and saves screenshots.
 // Claude conversations run on the real Agent SDK against a fake Messages API (fake-anthropic.js);
 // Codex conversations talk to a fake `codex app-server` (bin/codex).
-// Run with:  npx electron test/e2e/run.js --out=/tmp/agora-e2e
+// Run with:  npx electron test/e2e/run.js --out=/tmp/olympus-e2e
 const { app, BrowserWindow } = require('electron');
 const fs = require('fs');
 const assert = require('node:assert/strict');
@@ -9,17 +9,17 @@ const os = require('os');
 const path = require('path');
 
 // Run in the background: never take keyboard focus or post notifications while you work.
-process.env.AGORA_BACKGROUND = '1';
-const outDir = path.resolve(process.argv.find((a) => a.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'agora-e2e'));
+process.env.OLYMPUS_BACKGROUND = '1';
+const outDir = path.resolve(process.argv.find((a) => a.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'olympus-e2e'));
 fs.mkdirSync(outDir, { recursive: true });
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-e2e-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-e2e-'));
 const bin = path.join(__dirname, 'bin');
 const userData = path.join(tmp, 'userData');
 const projCwd = path.join(tmp, 'MoE Project');
 fs.mkdirSync(projCwd, { recursive: true });
 fs.mkdirSync(userData, { recursive: true });
 fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
-  claudePath: path.join(bin, 'claude'), codexPath: path.join(bin, 'codex'), taskRoot: path.join(tmp, 'Agora'), notifications: false,
+  claudePath: path.join(bin, 'claude'), codexPath: path.join(bin, 'codex'), taskRoot: path.join(tmp, 'Olympus'), notifications: false,
 }));
 
 // Seed session history.
@@ -49,7 +49,7 @@ async function setup() {
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${api.port}`, ANTHROPIC_API_KEY: 'sk-ant-fake',
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1',
     HTTPS_PROXY: '', HTTP_PROXY: '', https_proxy: '', http_proxy: '', NO_PROXY: '127.0.0.1,localhost',
-    AGORA_CLAUDE_USAGE_URL: `http://127.0.0.1:${api.port}/api/oauth/usage`, AGORA_CLAUDE_USAGE_TOKEN: 'fake-oauth',
+    OLYMPUS_CLAUDE_USAGE_URL: `http://127.0.0.1:${api.port}/api/oauth/usage`, OLYMPUS_CLAUDE_USAGE_TOKEN: 'fake-oauth',
   });
 }
 
@@ -83,6 +83,10 @@ async function drive(win) {
   })()`);
   const IDLE = "!document.querySelector('#chat-timeline .working')";
   await sleep(1500);
+  assert.equal(app.getName(), 'Olympus');
+  assert.equal(await js('document.title'), 'Olympus');
+  assert.equal(await js("document.querySelector('.app-title').textContent.trim()"), 'Olympus');
+  assert.ok(await js("document.querySelector('img.brand')?.naturalWidth > 0"));
   assert.equal(await js("document.querySelector('#composer [data-level]').value"), 'ask');
   assert.ok(await js("!document.querySelector('[data-mode], #new-chat-btn, #new-task-btn') && !!document.querySelector('#composer [data-pick]')"));
   await shot('new-session');
@@ -117,7 +121,7 @@ async function drive(win) {
   await pickAgent('codex');
   await type('#chat-main [data-input]', '帮我分析这篇论文');
   await waitFor(`document.querySelector('#chat-timeline .ev.text')`);
-  const paper = await js("window.agora.tasks.list().then(rows => rows.find(t => t.title === '帮我分析这篇论文'))");
+  const paper = await js("window.olympus.tasks.list().then(rows => rows.find(t => t.title === '帮我分析这篇论文'))");
   assert.ok(paper.ownFolder);
   report.folder = path.basename(paper.cwd);
   assert.match(report.folder, /^\d{4}-\d{2}-\d{2}-(?:session|[a-z]+(?:-[a-z]+){1,4})-[a-f0-9]{4}$/);
@@ -132,7 +136,7 @@ async function drive(win) {
   await js(`document.querySelector('#composer [data-model]').click()`);
   await waitFor("document.querySelector('[data-speed] option[value=ultrafast]')");
   await js(`(() => {
-    localStorage.setItem('agora.speedAck.codex.ultrafast', '1');
+    localStorage.setItem('olympus.speedAck.codex.ultrafast', '1');
     const speed = document.querySelector('[data-speed]');
     speed.value = 'ultrafast';
     speed.dispatchEvent(new Event('change', { bubbles: true }));
@@ -162,7 +166,7 @@ async function drive(win) {
   await waitFor("document.querySelectorAll('#chat-timeline .ev.user[title]').length === 2");
   await key('Escape');
   await waitFor(IDLE);
-  assert.equal(await js(`window.agora.tasks.list().then(rows => rows.find(t => t.id === '${paper.id}').turns)`), 3);
+  assert.equal(await js(`window.olympus.tasks.list().then(rows => rows.find(t => t.id === '${paper.id}').turns)`), 3);
   report.steer = 'passed';
 
   // Files and progress live in the side pane's Files tab.
@@ -232,7 +236,7 @@ async function drive(win) {
   await shot('h2-pane-progress');
 
   // --- Usage bar and popover.
-  await js(`window.agora.usage.refresh()`);
+  await js(`window.olympus.usage.refresh()`);
   await sleep(800);
   report.usageBar = await js(`document.querySelector('#usage').textContent.replace(/\\s+/g, ' ').trim()`);
   await js(`document.querySelector('#usage .u-chip').click()`);
@@ -259,7 +263,7 @@ async function drive(win) {
   await shot('k-settings');
 
   // A past draft's Full access must not silently override the configured default.
-  await js("localStorage.setItem('agora.newConv', JSON.stringify({mode: 'task', autonomy: 'full'}))");
+  await js("localStorage.setItem('olympus.newConv', JSON.stringify({mode: 'task', autonomy: 'full'}))");
   await require('./projects')({ js, waitFor, shot, type, projCwd, win });
   report.projects = 'passed';
   report.errors = errors;

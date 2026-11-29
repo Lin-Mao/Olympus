@@ -2,7 +2,7 @@
 // history), and the conversation's files and progress. Each conversation remembers what it had open.
 import { esc } from './md.js';
 
-const SCHEME = 'agora-preview';
+const SCHEME = 'olympus-preview';
 const KIND_BY_EXT = {
   html: 'html', htm: 'html', md: 'markdown', markdown: 'markdown', svg: 'svg', mmd: 'mermaid', mermaid: 'mermaid', pdf: 'pdf',
   png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', bmp: 'image', csv: 'csv', tsv: 'csv',
@@ -73,7 +73,7 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
   // conversation id -> { visible, tab, items: [{ rel, kind, title }], cur, v, versions, source, wide, scroll }
   const convs = new Map();
   let id = null;
-  let width = Number(localStorage.getItem('agora.sideWidth')) || DEFAULT_WIDTH;
+  let width = Number(localStorage.getItem('olympus.sideWidth')) || DEFAULT_WIDTH;
   let filesTimer = null;
   let filesShown = '';
   let askBtn = null;
@@ -93,7 +93,7 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
     el.classList.toggle('open', show);
     resizer.classList.toggle('open', show);
     el.style.width = show ? `${s.wide ? Math.max(width, Math.round(window.innerWidth * 0.55)) : width}px` : '0px';
-    document.dispatchEvent(new CustomEvent('agora:side', { detail: { open: show } }));
+    document.dispatchEvent(new CustomEvent('olympus:side', { detail: { open: show } }));
   }
 
   function setConversation(newId) {
@@ -360,14 +360,14 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
     frame.title = it.title || it.rel;
     frame.dataset.url = url;
     frame.dataset.place = `${it.rel}|${s.source ? 'code' : 'preview'}`;
-    // Pages the agent wrote expect a white canvas; Agora's own viewer follows the theme.
+    // Pages the agent wrote expect a white canvas; Olympus's own viewer follows the theme.
     frame.className = `loading ${it.kind === 'html' && !s.source ? 'page' : ''}`;
     // PDFs need Chromium's viewer, which sandboxed frames cannot load; they run no page scripts anyway.
     if (it.kind !== 'pdf' || s.source) frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-modals allow-forms allow-downloads');
     const ready = () => {
       if (!frame.isConnected || !frame.classList.contains('loading')) return;
       const at = s.scroll.get(frame.dataset.place);
-      if (at) frame.contentWindow?.postMessage({ agora: 'restore', ...at }, '*');
+      if (at) frame.contentWindow?.postMessage({ olympus: 'restore', ...at }, '*');
       setTimeout(() => {
         frame.classList.remove('loading');
         box.classList.remove('busy');
@@ -382,7 +382,7 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
   }
 
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-    for (const f of $$('.pv-frame iframe')) f.contentWindow?.postMessage({ agora: 'theme' }, '*');
+    for (const f of $$('.pv-frame iframe')) f.contentWindow?.postMessage({ olympus: 'theme' }, '*');
   });
 
   // ---------- files ----------
@@ -466,10 +466,10 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
   window.addEventListener('message', (e) => {
     const frame = $('#pv-iframe');
     if (!frame || e.source !== frame.contentWindow || !e.data || typeof e.data !== 'object') return;
-    if (e.data.agora === 'scroll') {
+    if (e.data.olympus === 'scroll') {
       const { x, y } = e.data;
       if (Number.isFinite(x) && Number.isFinite(y) && !frame.classList.contains('loading')) st().scroll.set(frame.dataset.place, { x, y });
-    } else if (e.data.agora === 'selection') {
+    } else if (e.data.olympus === 'selection') {
       hideAsk();
       const text = String(e.data.text || '').trim();
       if (!text || !e.data.rect) return;
@@ -483,7 +483,7 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
       askBtn.onmousedown = (ev) => ev.preventDefault();
       askBtn.onclick = () => { const it = current(); hideAsk(); onAsk(text, it); };
       document.body.appendChild(askBtn);
-    } else if (e.data.agora === 'open' && typeof e.data.url === 'string') {
+    } else if (e.data.olympus === 'open' && typeof e.data.url === 'string') {
       let u;
       try { u = new URL(e.data.url); } catch { return; }
       if (u.protocol !== `${SCHEME}:` || u.hostname !== id) return;
@@ -499,7 +499,7 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
   resizer.title = 'Drag to resize, double-click to reset';
   resizer.addEventListener('dblclick', () => {
     width = DEFAULT_WIDTH;
-    localStorage.setItem('agora.sideWidth', String(width));
+    localStorage.setItem('olympus.sideWidth', String(width));
     if (id) st().wide = false;
     render();
   });
@@ -516,7 +516,7 @@ export function createSide({ api, el, resizer, getTask, getTodo, onAsk, toast, a
     };
     const up = () => {
       document.body.classList.remove('resizing');
-      localStorage.setItem('agora.sideWidth', String(width));
+      localStorage.setItem('olympus.sideWidth', String(width));
       window.removeEventListener('mousemove', move);
       window.removeEventListener('mouseup', up);
       render();

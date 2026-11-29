@@ -1,20 +1,20 @@
 // End-to-end test of conversations and the preview pane: launches the real app with scripted agent
 // sessions (test/fixtures/fake-session.js), drives the UI, checks what the preview frames render,
-// and saves screenshots. Run with:  npx electron test/e2e/preview.js --out=/tmp/agora-preview
+// and saves screenshots. Run with:  npx electron test/e2e/preview.js --out=/tmp/olympus-preview
 const { app, BrowserWindow, dialog, nativeTheme } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
 // Run in the background: never take keyboard focus or post notifications while you work.
-process.env.AGORA_BACKGROUND = '1';
-const outDir = path.resolve(process.argv.find((a) => a.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'agora-preview'));
+process.env.OLYMPUS_BACKGROUND = '1';
+const outDir = path.resolve(process.argv.find((a) => a.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'olympus-preview'));
 fs.mkdirSync(outDir, { recursive: true });
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-pv-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-pv-'));
 const userData = path.join(tmp, 'userData');
 fs.mkdirSync(userData, { recursive: true });
-fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ taskRoot: path.join(tmp, 'Agora'), defaultAutonomy: 'edits', claudeUsagePolling: false, sessionCards: false, notifications: false }));
-process.env.AGORA_SESSION_FACTORY = path.join(__dirname, '..', 'fixtures', 'fake-session.js');
+fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ taskRoot: path.join(tmp, 'Olympus'), defaultAutonomy: 'edits', claudeUsagePolling: false, sessionCards: false, notifications: false }));
+process.env.OLYMPUS_SESSION_FACTORY = path.join(__dirname, '..', 'fixtures', 'fake-session.js');
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude-home');
 process.env.CODEX_HOME = path.join(tmp, 'codex-home');
 app.setPath('userData', userData);
@@ -54,7 +54,7 @@ async function drive(win) {
     throw new Error(`timed out: ${expr}`);
   };
   // The preview frame (the newest, while one fades into the next), and code run inside it.
-  const frame = () => wc.mainFrame.framesInSubtree.filter((f) => f.parent === wc.mainFrame && f.url.startsWith('agora-preview://')).pop();
+  const frame = () => wc.mainFrame.framesInSubtree.filter((f) => f.parent === wc.mainFrame && f.url.startsWith('olympus-preview://')).pop();
   const settled = () => waitFor(`document.querySelectorAll('.pv-frame iframe').length === 1 && !document.querySelector('.pv-frame iframe.loading')`);
   const inFrame = async (code, ms = 15000) => {
     const end = Date.now() + ms;
@@ -197,7 +197,7 @@ async function drive(win) {
   const pdfPath = path.join(tmp, 'paper.pdf');
   fs.writeFileSync(pdfPath, await pdfWin.webContents.printToPDF({}));
   pdfWin.destroy();
-  await js(`window.agora.tasks.send(${JSON.stringify(chatId)}, 'summarize the paper', [{ name: 'paper.pdf', path: ${JSON.stringify(pdfPath)} }])`);
+  await js(`window.olympus.tasks.send(${JSON.stringify(chatId)}, 'summarize the paper', [{ name: 'paper.pdf', path: ${JSON.stringify(pdfPath)} }])`);
   await waitFor(`document.querySelector('#chat-timeline .file-chip')`);
   await idle();
   await js(`document.querySelector('#chat-timeline .file-chip').click()`);
@@ -221,7 +221,7 @@ async function drive(win) {
   await waitFor(`document.querySelector('#chat-timeline .ev > .artifact-card')`);
   await idle();
   r.isolation = await inFrame(`(async () => {
-    const other = await fetch('agora-preview://${chatId}/report.html').then(r => 'read ' + r.status).catch(() => 'blocked');
+    const other = await fetch('olympus-preview://${chatId}/report.html').then(r => 'read ' + r.status).catch(() => 'blocked');
     const net = await fetch('https://example.com/').then(r => 'reached ' + r.status).catch(() => 'blocked');
     const own = await fetch(location.href.split('?')[0]).then(r => 'own ' + r.status).catch(e => 'own failed ' + e.message);
     return [other, net, own].join(', ');
@@ -254,7 +254,7 @@ async function drive(win) {
   await js(`document.querySelector('#model-pop [data-level=high]').click()`);
   await waitFor(`document.querySelector('#composer [data-model] .mb-effort')?.textContent === 'High'`);
   const convId = await js(`document.querySelector('.session-row.selected')?.dataset.session`);
-  r.effortSaved = await js(`window.agora.tasks.list().then(l => l.find(t => t.id === ${JSON.stringify(convId)})?.effort)`);
+  r.effortSaved = await js(`window.olympus.tasks.list().then(l => l.find(t => t.id === ${JSON.stringify(convId)})?.effort)`);
   r.conversations = await js(`document.querySelectorAll('#session-list .session-row').length`);
   r.errors = errors;
   const assert = require('node:assert/strict');

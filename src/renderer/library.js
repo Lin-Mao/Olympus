@@ -3,7 +3,7 @@ import { esc } from './md.js';
 import { agentIcon } from './icons.js';
 import { cardLine, cardText } from './session-card.js';
 
-const api = window.agora;
+const api = window.olympus;
 const $ = (sel, root = document) => root.querySelector(sel);
 const icons = {
   session: '<path d="M21 11.5a9 9 0 0 1-13 8L3 21l1.5-5A9 9 0 1 1 21 11.5Z"/>',
@@ -131,7 +131,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       <div class="field"><div class="knowledge-head"><label for="project-notes">Knowledge</label><span class="size" id="knowledge-size"></span><button class="btn small" id="import-sources">+ Add PDF or text</button></div>
         <textarea rows="3" id="project-notes" placeholder="Add notes, background or references…">${esc(p.notes)}</textarea>
         <div id="project-sources"></div>
-        <p class="hint">Review and trim imported text below each filename. Notes and extracted text can total 64 KB. Agora sends them and your instructions to the selected model in each session in this project. Edits apply on the next message.</p>
+        <p class="hint">Review and trim imported text below each filename. Notes and extracted text can total 64 KB. Olympus sends them and your instructions to the selected model in each session in this project. Edits apply on the next message.</p>
       </div>
       <label class="field check"><input type="checkbox" id="project-pin" ${p.pinned ? 'checked' : ''}><span>Pin project</span></label>`, {
       okLabel: p.id ? 'Save changes' : 'Create project',

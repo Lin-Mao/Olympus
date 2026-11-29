@@ -94,7 +94,7 @@ async function runClaude(prompt, { env, executable, signal }) {
   const input = new InputQueue();
   input.push({ type: 'user', message: { role: 'user', content: prompt }, parent_tool_use_id: null, session_id: '' });
   const options = {
-    cwd: os.tmpdir(), env: { ...env, CLAUDE_AGENT_SDK_CLIENT_APP: 'agora' },
+    cwd: os.tmpdir(), env: { ...env, CLAUDE_AGENT_SDK_CLIENT_APP: 'olympus' },
     model: 'haiku', effort: 'low', systemPrompt: SYSTEM, maxTurns: 1,
     tools: [], settingSources: [], strictMcpConfig: true, persistSession: false,
   };

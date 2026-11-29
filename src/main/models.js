@@ -40,7 +40,7 @@ function mapClaude(list) {
     const isDefault = m.value === 'default';
     const names = claudeNames(m);
     out.push({
-      // "default" means Claude Code's own choice; Agora stores that as no model at all.
+      // "default" means Claude Code's own choice; Olympus stores that as no model at all.
       id: isDefault ? '' : m.value,
       name: names.name,
       short: names.short,
@@ -132,7 +132,7 @@ class ModelCatalog {
     const s = this.settings ? this.settings.get() : {};
     const { InputQueue } = require('./sessions/claude-session');
     const query = this.claudeQuery || (await import('@anthropic-ai/claude-agent-sdk')).query;
-    const options = { cwd: os.homedir(), env: { ...env, CLAUDE_AGENT_SDK_CLIENT_APP: 'agora' } };
+    const options = { cwd: os.homedir(), env: { ...env, CLAUDE_AGENT_SDK_CLIENT_APP: 'olympus' } };
     if (s.claudeUseInstalled && this.resolveAgents) {
       const bins = await this.resolveAgents(s);
       if (bins.claude) options.pathToClaudeCodeExecutable = bins.claude;

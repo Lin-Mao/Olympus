@@ -12,7 +12,7 @@ function on(channel, fn) {
   return () => ipcRenderer.removeListener(channel, listener);
 }
 
-contextBridge.exposeInMainWorld('agora', {
+contextBridge.exposeInMainWorld('olympus', {
   info: () => call('app:info'),
   settings: { get: () => call('settings:get'), set: (p) => call('settings:set', p) },
   pickFolder: (defaultPath) => call('dialog:folder', defaultPath),

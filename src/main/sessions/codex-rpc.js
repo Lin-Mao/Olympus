@@ -69,7 +69,7 @@ class CodexRpc extends EventEmitter {
   replyError(id, message, code = -32601) { this.write({ id, error: { code, message } }); }
 
   async initialize() {
-    await this.call('initialize', { clientInfo: { name: 'agora', title: 'Agora', version: '0.2.0' } }, 20000);
+    await this.call('initialize', { clientInfo: { name: 'olympus', title: 'Olympus', version: '0.2.0' } }, 20000);
     this.notify('initialized', {});
   }
 

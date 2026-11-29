@@ -16,8 +16,8 @@ async function until(fn, ms = 3000) {
 }
 const reply = (goal) => JSON.stringify({ goal, progress: 'Working', next: '' });
 function setup(run, extra = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agora-cards-'));
-  const data = { taskRoot: path.join(dir, 'Agora'), maxParallel: 3, defaultAutonomy: 'read', idleMinutes: 30, sessionCards: true, ...extra };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-cards-'));
+  const data = { taskRoot: path.join(dir, 'Olympus'), maxParallel: 3, defaultAutonomy: 'read', idleMinutes: 30, sessionCards: true, ...extra };
   const settings = { get: () => ({ ...data }) };
   const tm = new TaskManager(dir, settings, { sessionFactory: fake.createSession });
   return { dir, settings, tm, cards: new SessionCards({ tasks: tm, settings, run, settleMs: 60 }) };

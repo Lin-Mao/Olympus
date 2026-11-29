@@ -13,7 +13,8 @@ const { LiveMonitor } = require('./live');
 const { SessionCards } = require('./session-cards');
 const preview = require('./preview');
 
-app.setName('Agora');
+app.setName('Olympus');
+const appIcon = path.join(__dirname, '..', '..', 'assets', 'olympus.png');
 preview.registerScheme();
 
 let win = null;
@@ -30,16 +31,17 @@ nativeTheme.on('updated', () => {
   if (win && !win.isDestroyed()) win.setBackgroundColor(windowBg());
 });
 
-// AGORA_BACKGROUND=1 (the end-to-end tests): show the window without activating Agora, so a test
+// OLYMPUS_BACKGROUND=1 (the end-to-end tests): show the window without activating Olympus, so a test
 // run never takes the keyboard from whatever you are working in. No Dock icon either.
-const background = process.env.AGORA_BACKGROUND === '1';
+const background = process.env.OLYMPUS_BACKGROUND === '1';
 if (background && process.platform === 'darwin' && app.dock) app.dock.hide();
 
 function createWindow() {
   win = new BrowserWindow({
     show: !background,
     width: 1400, height: 900, minWidth: 900, minHeight: 560,
-    title: 'Agora',
+    title: 'Olympus',
+    icon: appIcon,
     backgroundColor: windowBg(),
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     webPreferences: {
@@ -69,6 +71,7 @@ function handle(channel, fn) {
 }
 
 app.whenReady().then(async () => {
+  if (!app.isPackaged && !background) app.dock?.setIcon(appIcon);
   const dataDir = app.getPath('userData');
   settings = new Settings(dataDir);
   tasks = new TaskManager(dataDir, settings, { trashItem: (p) => shell.trashItem(p) });
@@ -193,7 +196,7 @@ function updateBadge() {
   else app.setBadgeCount?.(n);
 }
 
-// Tell the person when a conversation needs them or finishes, unless they are looking at Agora.
+// Tell the person when a conversation needs them or finishes, unless they are looking at Olympus.
 function notify(t, kind) {
   if (!settings.get().notifications || !Notification.isSupported()) return;
   if (win && !win.isDestroyed() && win.isFocused()) return;

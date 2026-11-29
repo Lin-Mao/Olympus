@@ -197,7 +197,7 @@ class CodexSession extends EventEmitter {
         };
         break;
       default:
-        try { this.rpc.replyError(rpcId, `Agora does not handle ${method}.`); } catch { /* gone */ }
+        try { this.rpc.replyError(rpcId, `Olympus does not handle ${method}.`); } catch { /* gone */ }
         return;
     }
     this.pending.set(id, { rpcId, kind: request.kind, method, params });
