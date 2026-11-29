@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="430" viewBox="0 0 660 430">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FBF8F4"/>
+      <stop offset="1" stop-color="#EFE8DF"/>
+    </linearGradient>
+  </defs>
+  <!-- The window shows 640 by 400; the rest is spare, so no edge shows if Finder sizes it differently. -->
+  <rect width="660" height="430" fill="url(#paper)"/>
+  <!-- The icons sit at (170, 175) and (470, 175); see scripts/dmg-window.py. -->
+  <path d="M 280 175 H 360 M 346 161 L 361 175 L 346 189" fill="none" stroke="#242037" stroke-opacity=".5" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="320" y="340" text-anchor="middle" font-family="-apple-system, system-ui, sans-serif" font-size="15" font-weight="500" fill="#242037" fill-opacity=".72">Drag Olympus to Applications to install</text>
+</svg>

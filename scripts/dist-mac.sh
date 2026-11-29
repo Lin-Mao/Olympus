@@ -83,7 +83,19 @@ codesign --verify --deep --strict "$app"
 test "$(lipo -archs "$contents/MacOS/$name")" = arm64
 
 ln -s /Applications "$stage/volume/Applications"
-hdiutil create -quiet -volname "$name" -srcfolder "$stage/volume" -fs HFS+ -format UDZO "$stage/$filename"
+# The window people drag from: its size, icon positions and background (scripts/dmg-window.py).
+mkdir "$stage/volume/.background"
+cp assets/dmg/background.tiff "$stage/volume/.background/"
+cp assets/dmg/DS_Store "$stage/volume/.DS_Store"
+cp "$resources/olympus.icns" "$stage/volume/.VolumeIcon.icns"
+# The volume shows its own icon only if its root is marked, which needs a writable image first.
+hdiutil create -quiet -volname "$name" -srcfolder "$stage/volume" -fs HFS+ -format UDRW "$stage/writable.dmg"
+mkdir "$stage/mount"
+hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$stage/mount" "$stage/writable.dmg"
+trap 'hdiutil detach -quiet -force "$stage/mount" 2>/dev/null || true; rm -rf "$stage"' EXIT
+SetFile -a C "$stage/mount"
+hdiutil detach -quiet "$stage/mount"
+hdiutil convert -quiet "$stage/writable.dmg" -format UDZO -o "$stage/$filename"
 hdiutil verify -quiet "$stage/$filename"
 mkdir -p dist
 mv "$stage/$filename" "dist/$filename"

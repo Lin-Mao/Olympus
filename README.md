@@ -77,6 +77,8 @@ On an Apple Silicon Mac with arm64 Node.js and the Xcode Command Line Tools, run
 
 The sidebar uses `assets/olympus.svg`. To regenerate the Dock icon after changing the SVG, run `sips -s format png -z 1024 1024 assets/olympus.svg --out assets/olympus.png`. The build creates the multi-resolution macOS icon from this PNG.
 
+The installer window (size, icon positions, background) comes from `assets/dmg/`. After changing `background.svg`, run `npx electron scripts/dmg-background.cjs`; after changing the layout in `scripts/dmg-window.py`, run the command at the top of that file. If an older Olympus disk image is still mounted, eject it first: Finder looks for the background on the volume with the same name.
+
 ## How it talks to the agents
 
 | | Claude | Codex |
