@@ -56,7 +56,8 @@
 .card-refresh:disabled { cursor: default; color: var(--text-3); }
 .session-meta .claude { color: var(--accent-2); }
 .session-meta .codex { color: var(--codex); }
-.state-waiting, .state-queued { color: var(--warn); }
+.state-waiting { color: var(--warn); }
+.state-queued { color: var(--text-3); }
 .state-running { color: var(--ok); }
 .state-failed { color: var(--err); }
 .session-row:not(:hover, :focus-within, .selected) .library-action { opacity: 0; }

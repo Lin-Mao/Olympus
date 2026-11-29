@@ -36,14 +36,15 @@ nativeTheme.on('updated', () => {
   if (win && !win.isDestroyed()) win.setBackgroundColor(windowBg());
 });
 
-// OLYMPUS_BACKGROUND=1 (the end-to-end tests): show the window without activating Olympus, so a test
-// run never takes the keyboard from whatever you are working in. No Dock icon either.
+// Runs from source open behind the other windows without activating, so starting or restarting a
+// development copy never takes the keyboard from whatever you are working in. Click its Dock icon to
+// see it. OLYMPUS_BACKGROUND=1 (the end-to-end tests) also hides the Dock icon.
 const background = process.env.OLYMPUS_BACKGROUND === '1';
 if (background && process.platform === 'darwin' && app.dock) app.dock.hide();
 
-function createWindow() {
+function createWindow({ front = app.isPackaged && !background } = {}) {
   win = new BrowserWindow({
-    show: !background,
+    show: front,
     width: 1400, height: 900, minWidth: 900, minHeight: 560,
     title: app.getName(),
     icon: appIcon,
@@ -58,7 +59,10 @@ function createWindow() {
       plugins: true, // Chromium's PDF viewer, for PDF previews
     },
   });
-  if (background) win.once('ready-to-show', () => win.showInactive());
+  if (!front) win.once('ready-to-show', () => {
+    win.showInactive();
+    if (process.platform === 'darwin') win.blur(); // sends it to the back; ignored while hidden
+  });
   preview.guardFrames(win.webContents, (url) => shell.openExternal(url));
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   // Links in agent output open in the default browser, never inside the app.
@@ -212,7 +216,7 @@ app.whenReady().then(async () => {
   usage.start();
   live.start();
   win.on('focus', () => usage.autoRefresh());   // still limited to one check per interval
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow({ front: true }); });
 });
 
 function updateBadge() {
