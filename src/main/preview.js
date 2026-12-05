@@ -27,6 +27,9 @@ const LIBS = {
   'hljs-dark.css': path.join(NM, '@highlightjs/cdn-assets/styles/github-dark.min.css'),
   'viewer.js': path.join(ROOT, 'src/preview/viewer.js'),
   'viewer.css': path.join(ROOT, 'src/preview/viewer.css'),
+  'diagram-theme.js': path.join(ROOT, 'src/preview/diagram-theme.js'),
+  'diagram.html': path.join(ROOT, 'src/preview/diagram.html'),
+  'diagram.js': path.join(ROOT, 'src/preview/diagram.js'),
   'bridge.js': path.join(ROOT, 'src/preview/bridge.js'),
 };
 const KATEX_DIR = path.join(NM, 'katex/dist');
@@ -110,7 +113,8 @@ function viewerPage(id, rel, kind, file, v) {
   }
   const json = JSON.stringify(src).replace(/</g, '\\u003c');
   const libs = {
-    markdown: ['marked.js', 'hljs.js'],
+    markdown: ['marked.js', 'hljs.js', 'diagram-theme.js'],
+    mermaid: ['diagram-theme.js'],
     code: ['hljs.js'],
     text: [],
   }[kind] || [];

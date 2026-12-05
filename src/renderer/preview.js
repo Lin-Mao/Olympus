@@ -353,24 +353,21 @@ function agoText(ms) {
   return new Date(ms).toLocaleDateString();
 }
 
-// Fenced blocks in a reply that can be previewed: HTML, SVG, Mermaid (substantial ones only).
-export function previewBlocks(text) {
-  const out = [];
-  const re = /```([\w-]*)[^\n]*\n([\s\S]*?)```/g;
-  for (const m of String(text || '').matchAll(re)) {
-    const lang = (m[1] || '').toLowerCase();
-    const code = m[2] || '';
-    let kind = null;
-    if (lang === 'html' || lang === 'htm' || (!lang && /^\s*(<!doctype html|<html[\s>])/i.test(code))) kind = 'html';
-    else if (lang === 'svg' || ((lang === 'xml' || !lang) && /^\s*<svg[\s>]/i.test(code))) kind = 'svg';
-    else if (lang === 'mermaid' || lang === 'mmd') kind = 'mermaid';
-    if (kind && code.trim().length > 40) out.push({ kind, code, title: blockTitle(kind, code) });
-  }
-  return out;
+// What a fenced block in a reply can be shown as: 'html', 'svg', 'mermaid' or null.
+export function blockKind(lang, code) {
+  if (lang === 'html' || lang === 'htm' || (!lang && /^\s*(<!doctype html|<html[\s>])/i.test(code))) return 'html';
+  if (lang === 'svg' || ((lang === 'xml' || !lang) && /^\s*<svg[\s>]/i.test(code))) return 'svg';
+  return lang === 'mermaid' || lang === 'mmd' ? 'mermaid' : null;
 }
 
-function blockTitle(kind, code) {
+export function blockTitle(kind, code, fallback = { html: 'Web page', svg: 'Image', mermaid: 'Diagram' }[kind]) {
   const t = code.match(/<title>([^<]{1,80})<\/title>/i)?.[1] || code.match(/<h1[^>]*>([^<]{1,80})</i)?.[1];
-  if (t) return t.trim();
-  return { html: 'Web page', svg: 'Image', mermaid: 'Diagram' }[kind];
+  return t ? t.trim() : fallback;
+}
+
+// Web pages in a reply, substantial ones only: they get a card under it.
+export function pageBlocks(text) {
+  return [...String(text || '').matchAll(/```([\w-]*)[^\n]*\n([\s\S]*?)```/g)]
+    .filter(([, lang, code]) => blockKind(lang.toLowerCase(), code) === 'html' && code.trim().length > 40)
+    .map(([, , code]) => ({ kind: 'html', code, title: blockTitle('html', code) }));
 }
