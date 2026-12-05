@@ -8,7 +8,7 @@ const READABLE = 0.64;     // 14px text at this scale is 9px, as small as it sho
 const CUT_SCALE = 0.75;    // how large a diagram is drawn when only its top fits
 const TIMEOUT = 10000;   // a diagram that never finishes must not hold up the others
 const KEEP = 200;
-const dark = window.matchMedia?.('(prefers-color-scheme: dark)');
+const dark = globalThis.matchMedia?.('(prefers-color-scheme: dark)');
 
 const drawn = new Map();      // theme + code -> picture, or null when it cannot be drawn
 const shown = new Set();      // figures that follow the theme

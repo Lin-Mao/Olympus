@@ -285,6 +285,18 @@ label.field > span { display: block; font-size: 12px; color: var(--text-2); marg
 .figure:is(:hover, :focus-within) .figure-tools { opacity: 1; }
 .figure-tools button { border: 1px solid var(--line); border-radius: 6px; padding: 1px 8px; background: var(--bg-2); color: var(--text-2); font-size: 11.5px; cursor: pointer; }
 .figure-tools button:is(:hover, [aria-pressed=true]) { color: var(--text); border-color: var(--line-strong); }
+/* Files a reply talks about, where it does (thumbs.js). */
+.file-thumbs, .file-slot { display: flex; flex-wrap: wrap; gap: 8px; margin: .2em 0 1em; }
+.file-thumb { display: flex; align-items: center; gap: 12px; width: min(100%, 340px); padding: 6px; text-align: left; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-2); color: var(--text); cursor: pointer; }
+.file-thumb:hover { border-color: var(--line-strong); background: var(--bg-3); }
+.thumb-pic { position: relative; flex: none; display: grid; place-items: center; width: 132px; height: 78px; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.thumb-pic .ui-ico { width: 24px; height: 24px; }
+.thumb-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; background: var(--bg); }
+.page-block { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: .2em 0 1em; }
+.page-block pre.code { flex: 1 0 100%; min-width: 0; max-width: 100%; max-height: 420px; overflow: auto; margin: 0; }
+.page-block [hidden] { display: none; }
+.page-code { border: 1px solid var(--line); border-radius: 6px; padding: 1px 8px; background: var(--bg-2); color: var(--text-2); font-size: 11.5px; cursor: pointer; }
+.page-code:is(:hover, [aria-pressed=true]) { color: var(--text); border-color: var(--line-strong); }
 .diagram-drawer { position: fixed; left: -2000px; top: 0; width: 1000px; height: 800px; border: 0; visibility: hidden; }
 .md table { border-collapse: collapse; margin: 0 0 .8em; font-size: 12.5px; }
 .md th, .md td { border: 1px solid var(--line); padding: 4px 9px; text-align: left; }
@@ -480,7 +492,12 @@ label.field.check > span { display: inline; font-size: 13px; color: var(--text);
 .quote-remove { font-size: 16px; }
 /* Two rows at every width: what you do, then the session's settings and state. */
 .composer2 .tools { display: flex; align-items: center; gap: 4px; }
-.composer2 .tools [data-send] { margin-left: 4px; }
+.send-btn { flex: none; width: 28px; height: 28px; margin-left: 4px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: #fff; cursor: pointer; display: grid; place-items: center; }
+.send-btn .ui-ico { width: 15px; height: 15px; stroke-width: 2.3; }
+.send-btn:hover { background: color-mix(in srgb, var(--accent) 91%, #fff); }
+.send-btn:disabled { background: var(--bg-4); color: var(--text-3); cursor: default; }
+.send-btn.sending { animation: pulse 1.4s infinite; }
+.send-btn:focus-visible { outline: 2px solid var(--codex); outline-offset: 2px; }
 .composer-settings { display: flex; align-items: center; gap: 2px; border-top: 1px solid var(--line); margin: 8px calc(-1 * var(--pad-x)) calc(-1 * var(--pad-y)); padding: 4px max(4px, calc(var(--pad-x) - 5px)); }
 .composer-settings .model-btn { max-width: none; min-width: 0; min-height: 26px; padding: 2px 7px; font-size: 12px; }
 .composer-settings .mb-flag { flex: none; }
@@ -490,11 +507,13 @@ label.field.check > span { display: inline; font-size: 13px; color: var(--text);
 .level-pick:hover { background: var(--bg-3); }
 .level-pick svg { position: absolute; left: 7px; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; pointer-events: none; }
 .level-pick::after { content: '⌄'; position: absolute; right: 7px; margin-top: -5px; color: var(--text-3); font-size: 11px; pointer-events: none; }
-.steer-btn { display: inline-flex; gap: 6px; align-items: center; padding: 4px 6px; background: transparent; border: 0; color: var(--text-2); font-size: 12px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+/* Send to the running turn: the send arrow, outlined, with its key. */
+.steer-btn { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px 0 7px; border: 1px solid color-mix(in srgb, var(--accent-2) 40%, var(--line)); border-radius: 13px; background: transparent; color: var(--accent-2); font-size: 12px; cursor: pointer; white-space: nowrap; }
 .steer-btn[hidden] { display: none; }
-.steer-btn:disabled { color: var(--text-3); cursor: default; }
-.steer-btn:hover:not(:disabled) { background: var(--bg-4); color: var(--text); }
-.steer-btn kbd { font: inherit; font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; }
+.steer-btn:hover { background: color-mix(in srgb, var(--accent-2) 10%, transparent); }
+.steer-btn .ui-ico { width: 13px; height: 13px; stroke-width: 2.3; }
+.steer-btn kbd { font: inherit; letter-spacing: .04em; }
+.pending-item .steer-btn { height: 22px; }
 .composer2 .seg button { padding: 3px 10px; font-size: 12px; }
 .folder-btn { display: inline-flex; align-items: center; gap: 2px; max-width: 206px; min-width: 0; }
 .folder-btn .icon-btn svg { width: 16px; height: 16px; }

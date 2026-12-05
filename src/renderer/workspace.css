@@ -85,6 +85,7 @@ body.resizing iframe {pointer-events:none}
 
 @container group (max-width:470px) {
   .steer-btn kbd {display:none}
+  .steer-btn {padding:0 6px}
   .folder-btn {max-width:150px}
 }
 @container group (max-width:420px) {

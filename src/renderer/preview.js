@@ -45,6 +45,8 @@ const LINES = {
   history: '<path d="M4 12a8 8 0 1 0 2.5-5.8M4 4.5V9h4.5M12 8v4.5l3 1.7"/>',
   external: '<path d="M14 4h6v6m0-6-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
   branch: '<circle cx="6" cy="5" r="2.3"/><circle cx="18" cy="8" r="2.3"/><circle cx="6" cy="19" r="2.3"/><path d="M6 7.3v9.4M18 10.3c0 4.2-6.5 3.7-10.3 7"/>',
+  send: '<path d="M12 19V5m-6 6 6-6 6 6"/>',
+  queue: '<path d="M4 7h16M4 12h9M4 17h9M18 12v7m-3.5-3.5h7"/>',
   down: '<path d="M12 5v14m-6-6 6 6 6-6"/>',
   download: '<path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 20h14"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
@@ -366,7 +368,7 @@ export function blockTitle(kind, code, fallback = { html: 'Web page', svg: 'Imag
   return t ? t.trim() : fallback;
 }
 
-// Web pages in a reply, substantial ones only: they get a card under it.
+// Web pages in a reply, substantial ones only.
 export function pageBlocks(text) {
   return [...String(text || '').matchAll(/```([\w-]*)[^\n]*\n([\s\S]*?)```/g)]
     .filter(([, lang, code]) => blockKind(lang.toLowerCase(), code) === 'html' && code.trim().length > 40)

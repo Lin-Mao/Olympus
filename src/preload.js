@@ -115,6 +115,7 @@ contextBridge.exposeInMainWorld('olympus', {
   preview: {
     versions: (id, rel) => call('preview:versions', id, rel),
     inline: (id, kind, content) => call('preview:inline', id, kind, content),
+    thumb: (id, rel, v) => call('preview:thumb', id, rel, v),
     exportPdf: (id, rel, v) => call('preview:exportPdf', id, rel, v),
   },
   history: {

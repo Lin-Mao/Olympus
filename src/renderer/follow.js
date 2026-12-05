@@ -74,7 +74,7 @@ export function createFollow({ list, button, steps, view }) {
   function hold() { held = last = list.scrollTop; paint(); }
 
   list.addEventListener('scroll', remember, { passive: true });
-  list.addEventListener('click', (e) => { if (e.target.closest('.fold-line, .figure-tools')) moved(); });
+  list.addEventListener('click', (e) => { if (e.target.closest('.fold-line, .figure-tools, .page-code')) moved(); });
   button.onclick = toEnd;
   // The padding above is not a resize, so watch the outer box.
   new ResizeObserver(() => requestAnimationFrame(sync)).observe(list, { box: 'border-box' });

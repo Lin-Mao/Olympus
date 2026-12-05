@@ -54,7 +54,7 @@ async function setup() {
   });
 }
 
-app.on('browser-window-created', (_e, win) => {
+app.once('browser-window-created', (_e, win) => {   // later ones draw thumbnails
   if (process.argv.includes('--dark')) nativeTheme.themeSource = 'dark';
   win.webContents.on('console-message', (e) => {
     const level = e.level ?? e.params?.level;
@@ -195,7 +195,7 @@ async function drive(win) {
   await waitFor("!document.querySelector('[data-speed]') && !document.querySelector('#composer .mb-flag.fast')");
   await js("document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))");
   await type('#composer [data-input]', 'hold for steer');
-  await waitFor("document.querySelector('#composer [data-steer]:not([hidden]) kbd')");
+  await waitFor("document.querySelector('#c-stop') && document.querySelector('#composer [data-steer][hidden]')");   // shown once there is something to send
   const key = (key, modifiers = {}, draft = '') => js(`(() => {
     const input = document.querySelector('#composer [data-input]');
     input.value = ${JSON.stringify(draft)};

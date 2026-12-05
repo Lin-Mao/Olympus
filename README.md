@@ -38,7 +38,7 @@ Click a project name to resume its workspace. The arrow expands its sessions. Dr
 
 - **Files** follows the session folder by default. Use its folder selector to browse the project root or another checkout. Click a file for a temporary preview, double-click to keep it, or right-click to open beside another document. Drag a file to a chat to attach a read-only copy. Adding project knowledge opens a review step before saving.
 - **Changes** lists the session's recorded outputs, progress and attachments. It uses captured file versions, so an unreported write may only appear in Files.
-- Mermaid and SVG diagrams in a reply are drawn where they are written. Click one to open it large, or hover for its code. A diagram too tall to read at that size shows its top. Web pages and files keep their card at the end.
+- Mermaid and SVG diagrams in a reply are drawn where they are written. Click one to open it large, or hover for its code. A diagram too tall to read at that size shows its top. A file made in that turn gets a small picture where the answer first mentions it, as does a whole web page written into a reply. Files also keep their own card.
 - Previews from chat follow the session. **Pin to workspace** keeps a document visible across chats in that project. **Unpin** returns it to its original session. Files opened from the tree remain independent. Settings → General → Workspace controls automatic previews.
 - Use ⌘T for a new chat in the current project, ⌘W to close a tab, ⌘ShiftT to reopen it, ⌘P to find a file, ⌘F to find text in the conversation, ⌘B to toggle the sidebar and ⌘Option1–9 to select tabs. Use Ctrl instead of ⌘ on other platforms.
 - Tabs, layout, expanded folders and supported reading positions are saved locally. Unsent drafts and pending attachments stay in memory while switching workspaces. Native PDF pages and zoom can be kept while switching tabs in the same group, but are not restored on restart.
@@ -166,6 +166,7 @@ npm test                 # unit tests: parsers, history, sessions, queue, approv
 OLYMPUS_BACKGROUND=1 npx electron test/e2e/profile.js  # local activity, settings, single instance
 npx electron test/e2e/dev.js  # Dev data isolation and live updates in a temporary profile
 npm run test:sdk         # real Agent SDK + bundled Claude Code against a fake Messages API
+npx electron test/e2e/thumbs.js --out=/tmp/t   # small pictures of files in replies, drawn in isolation
 npx electron test/e2e/diagrams.js --out=/tmp/d   # diagrams in replies: drawing, code, themes, reading position
 npx electron test/e2e/find.js --out=/tmp/f   # ⌘F in a conversation: folded replies, live updates, split view
 npx electron test/e2e/follow.js --out=/tmp/w   # where a conversation scrolls as you send, read and get answers

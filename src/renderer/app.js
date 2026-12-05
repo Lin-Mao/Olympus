@@ -10,6 +10,7 @@ import { quoteSelection } from './quote.js';
 import { createSteps } from './steps.js';
 import { createFind } from './find.js';
 import { showDiagrams } from './diagrams.js';
+import { placeThumbs, fillSlots, showPages, isPage } from './thumbs.js';
 import { createFollow } from './follow.js';
 import { treeButton, fileList } from './worktree.js';
 import { agentIcon, agentMark, decorateIcons } from './icons.js';
@@ -485,9 +486,12 @@ function createChatPane(main, pane) {
     if (tab === next) paint(focus && workspace.activeChat() === selected);
   }
 
+  // files: what it made, path -> event. replies: its texts. placed: files with a small preview (thumbs.js).
+  const newTurn = () => ({ files: new Map(), replies: [], placed: new Set(), done: false });
+
   function makeThread(el, id) {
     if (!state.unfolded.has(id)) state.unfolded.set(id, new Map());
-    const th = { el, id, requests: new Map(), lastText: '' };
+    const th = { el, id, requests: new Map(), lastText: '', turn: newTurn() };
     th.steps = createSteps({ list: el, opened: state.unfolded.get(id), rel: (text) => rel(th, text) });
     th.follow = createFollow({ list: el, button: $('#to-end'), steps: th.steps, view: tab });
     return th;
@@ -671,8 +675,8 @@ function createChatPane(main, pane) {
           <span class="folder-btn" data-folder></span>
           <button class="icon-btn mem-trigger" data-memory title="Memory for this message" aria-label="Memory for this message">${uiIcon('memory')}</button>
           <span class="spacer"></span>
-          <button class="steer-btn" data-steer hidden></button>
-          <button class="btn primary" data-send>Send</button>
+          ${steerButton('data-steer', 'Send to the running task now')}
+          <button class="send-btn" data-send disabled></button>
         </div>
         <div class="composer-settings">
           <button class="model-btn" data-model aria-haspopup="listbox" title="Model, effort and speed"></button>
@@ -685,20 +689,38 @@ function createChatPane(main, pane) {
       </div>`;
   }
 
+  function steerButton(attr, label) {
+    const mac = state.info.platform === 'darwin';
+    const title = `${label} · ${mac ? '⌘' : 'Ctrl'} Enter`;
+    return `<button class="steer-btn" ${attr} hidden title="${title}" aria-label="${title}">${uiIcon('send')}<kbd>${mac ? '⌘↵' : 'Ctrl ↵'}</kbd></button>`;
+  }
+
   function composerKey() { return selected === 'new' ? draftKey(state.newConv.projectId) : selected; }
   function draftField() { return lastField?.isConnected ? lastField : $('#composer [data-input]'); }
 
-  function paintSteer(key) {
+  function paintActions(key) {
     const btn = $('#composer [data-steer]');
     if (!btn || composerKey() !== key) return;
     const task = state.tasks.get(key);
-    btn.hidden = task?.status !== 'running';
-    if (btn.hidden) return;
     const draft = editor.hasText() || !!state.attach.get(key)?.length;
-    const promote = !draft && task.pending?.length;
-    btn.disabled = sending.has(key) || (!draft && !promote);
-    btn.title = promote ? 'Send the first queued message to the running turn' : 'Add instructions to this turn without waiting for it to finish';
-    btn.innerHTML = `${promote ? 'Steer queued message' : 'Steer'} <kbd>${state.info.platform === 'darwin' ? '⌘' : 'Ctrl'} Enter</kbd>`;
+    paintSend($('#composer [data-send]'), task, draft, sending.has(key));
+    // ⌘↵ sends what you wrote to the running turn, or the first queued message when the box is empty.
+    // Only the one it would send shows the key.
+    const steer = task?.status === 'running' && !sending.has(key);
+    btn.hidden = !steer || !draft;
+    const next = $('#composer [data-promote]');
+    if (next) next.hidden = !steer || draft;
+  }
+
+  // An arrow sends now; the list joins the queue while a turn runs. Gray until there is something to send.
+  function paintSend(btn, task, draft, sendingNow) {
+    const queue = isBusy(task);
+    const label = sendingNow ? (task ? 'Sending…' : 'Starting…') : queue ? 'Queue · Enter' : 'Send · Enter';
+    btn.disabled = sendingNow || !draft;
+    btn.classList.toggle('sending', sendingNow);
+    btn.title = btn.ariaLabel = label;
+    const icon = queue ? 'queue' : 'send';
+    if (btn.dataset.icon !== icon) { btn.dataset.icon = icon; btn.innerHTML = uiIcon(icon); }
   }
 
   function mountComposer(t) {
@@ -712,7 +734,7 @@ function createChatPane(main, pane) {
     const draft = editor = mountDraft(root, state.drafts.get(key), value => {
       if (value) state.drafts.set(key, value);
       else state.drafts.delete(key);
-      paintSteer(key);
+      paintActions(key);
     });
 
     const session = t || nc;
@@ -870,7 +892,6 @@ function createChatPane(main, pane) {
       sending.add(key);
       if (t && (midTurn || !isBusy(current))) justSent.add(key);
       refreshComposer(key);
-      if (!t) sendBtn.textContent = 'Starting…';
       const memory = state.memoryPicks.get(key);
       const r = midTurn
         ? await attempt(() => api.tasks.steer(key, { turn: current.turns, text, attachments: payload, pendingId, memory }))
@@ -905,6 +926,7 @@ function createChatPane(main, pane) {
     };
     sendBtn.onclick = () => send();
     $('[data-steer]', root).onclick = () => send(true);
+    $('.pending', root).onclick = (e) => { if (e.target.closest('[data-promote]')) send(true); };
     input.onkeydown = $('.draft-parts', root).onkeydown = (e) => {
       if (!e.target.matches('textarea') || e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
       if (e.target.closest('.draft-quote') && !e.metaKey && !e.ctrlKey) return;
@@ -927,17 +949,15 @@ function createChatPane(main, pane) {
     const who = agentLabel(t ? t.agent : state.newConv.agent);
     const busy = isBusy(t);
     input.placeholder = busy ? 'Queue a message…' : `Message ${who}…`;
-    $('[data-send]', root).textContent = busy ? 'Queue' : 'Send';
-    input.disabled = $('[data-send]', root).disabled = $('[data-attach]', root).disabled = sending.has(key);
+    input.disabled = $('[data-attach]', root).disabled = sending.has(key);
     for (const control of $$('.draft-parts textarea, .draft-parts button, .att-chip button', root)) control.disabled = input.disabled;
-    paintSteer(key);
     paintContext(root, t);
     const pend = $('.pending', root);
     const items = t?.pending || [];
-    pend.innerHTML = items.length ? `<div class="pending-head">Queued (${items.length})</div>` + items.map((p) => `
+    pend.innerHTML = items.length ? `<div class="pending-head">Queued (${items.length})</div>` + items.map((p, i) => `
       <div class="pending-item" data-pid="${p.id}">
         <span class="ptext">${esc(p.text || '')}${p.files?.length ? ` <span class="muted">+${p.files.length} file${p.files.length > 1 ? 's' : ''}</span>` : ''}</span>
-        ${busy ? '' : '<button class="btn small" data-now>Send now</button>'}
+        ${!busy ? '<button class="btn small" data-now>Send now</button>' : i ? '' : steerButton('data-promote', 'Send this to the running task now')}
         <button class="x" title="Remove from queue">×</button>
       </div>`).join('') : '';
     $$('.pending-item', pend).forEach((el) => {
@@ -945,6 +965,7 @@ function createChatPane(main, pane) {
       const now = $('[data-now]', el);
       if (now) now.onclick = () => attempt(() => api.tasks.sendPendingNow(key, el.dataset.pid));
     });
+    paintActions(key);
   }
 
   // ---------- attachments ----------
@@ -982,7 +1003,7 @@ function createChatPane(main, pane) {
   function renderAttachChips(key) {
     const box = $('#composer .att-chips');
     if (!box || composerKey() !== key) return;
-    paintSteer(key);
+    paintActions(key);
     const list = state.attach.get(key) || [];
     const pastedSize = (text) => (lineCount(text) > 1 ? `${lineCount(text).toLocaleString()} lines` : `${text.length.toLocaleString()} characters`);
     box.innerHTML = list.map((a, i) => a.text ? `
@@ -1099,10 +1120,46 @@ function createChatPane(main, pane) {
       open: (block) => openBlock(th.id, block),
       resize: (figure, change) => { th.follow.resize(figure, change, live ? node : null); find.refresh(); },
     });
+    showPages(node.firstElementChild, {
+      open: (block) => openBlock(th.id, block), get: api.preview.thumb,
+      file: async (block) => ({ id: th.id, rel: (await api.preview.inline(th.id, block.kind, block.code)).rel }),
+    });
+    fillSlots(node.firstElementChild, (p) => {
+      const file = rel(th, p).replace(/^\.\//, '');
+      if (file.startsWith('/') || !kindOf(file)) return null;   // not in this session's folder
+      th.turn.placed.add(file);
+      return fileCard(th, th.turn, file);
+    }, (p) => {
+      const chip = div('', fileChip(th, p)).firstElementChild;
+      chip.onclick = () => api.openPath(p);
+      return chip;
+    });
+    th.turn.replies.push(node);
     return node;
   }
 
-  // Cards under a reply for the web pages it contains.
+  // A file this turn made: for thumbs.js.
+  function fileCard(th, turn, file) {
+    const title = file.split('/').pop();
+    const kind = kindOf(file);
+    return {
+      kind, title, get: api.preview.thumb,
+      file: () => ({ id: th.id, rel: file, v: turn.files.get(file)?.version }),
+      open: () => workspace.fromChat(th.id, { rel: file, kind, title }),
+    };
+  }
+
+  // Once a turn has its answer, show its files where the answer talks about them. Some files are only
+  // noticed after that, so this can run again for the same turn.
+  function showFiles(th, live) {
+    const { turn } = th;
+    const replies = turn.replies.filter((n) => n.parentElement === th.el);   // not the folded ones
+    if (!turn.done || !turn.files.size || !replies.length) return;
+    const place = () => placeThumbs(replies.map((n) => n.firstElementChild), turn.files, turn.placed, (file) => fileCard(th, turn, file));
+    if (live) th.follow.resize(replies.at(-1).firstElementChild.lastElementChild, place, replies.at(-1)); else place();
+  }
+
+  // Cards under a reply for the pieces of web pages it contains.
   function blockCards(th, blocks) {
     const wrap = div('block-cards', blocks.map((b, i) => `
       <button class="artifact-card" data-b="${i}">
@@ -1129,7 +1186,7 @@ function createChatPane(main, pane) {
     th.imported = !!ev.imported;
     switch (ev.kind) {
       case 'user':
-        if (ev.steered) role = 'steer'; else steps.startTurn(ev.t);
+        if (ev.steered) role = 'steer'; else { steps.startTurn(ev.t); th.turn = newTurn(); }
         node = div('ev user', `<div class="bubble">${ev.text ? renderMessage(ev.text) : ''}${ev.files?.length ? `<div class="bubble-files">${ev.files.map((f) => fileChip(th, f)).join('')}</div>` : ''}</div>`);
         if (ev.steered) node.title = 'Sent to the running turn';
         $$('.file-chip', node).forEach((b) => { b.onclick = () => openFileChip(th, b); });
@@ -1139,7 +1196,8 @@ function createChatPane(main, pane) {
         role = 'text';
         const blocks = pageBlocks(ev.text);
         if (blocks.length) {
-          node.appendChild(blockCards(th, blocks));
+          const pieces = blocks.filter((b) => !isPage(b.code));
+          if (pieces.length) node.appendChild(blockCards(th, pieces));
           if (live) openBlock(th.id, blocks[blocks.length - 1], true);
         }
         break;
@@ -1156,6 +1214,7 @@ function createChatPane(main, pane) {
       case 'tool_result':
         steps.result(ev); break;
       case 'artifact':
+        th.turn.files.set(ev.rel, ev);
         node = div('ev', `
           <button class="artifact-card">
             <span class="art-ico">${kindIcon(ev.fileKind)}</span>
@@ -1200,13 +1259,15 @@ function createChatPane(main, pane) {
       if (ev.imported) node.classList.add('imported');
       steps.add(node, role, ev);
     }
-    if (!live) { if (finished) steps.finish(ev.t); return; }
+    if (finished) th.turn.done = true;
+    if (!live) { if (finished) steps.finish(ev.t); if (finished || ev.kind === 'artifact') showFiles(th); return; }
     if (finished) th.follow.during(() => steps.finish(ev.t));
     if (ev.kind === 'user') {
       const own = justSent.delete(th.id);
       // A message for the running turn belongs to what is already on screen.
       if (ev.steered) { if (own) tab.reading = null; } else th.follow.sent(node, own);
     } else if (ev.kind !== 'result' || node) th.follow.added(node);
+    if (finished || ev.kind === 'artifact') showFiles(th, true);
     updateWorking(th);
     th.follow.sync();
     if (ev.kind === 'user') th.refreshMarks();
