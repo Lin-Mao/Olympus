@@ -40,7 +40,7 @@ function sse(res, events) {
 }
 
 let n = 0;
-function start(port = 0) {
+function start(port = 0, respondTo = plan) {
   const log = [];
   const server = http.createServer((req, res) => {
     let raw = '';
@@ -57,7 +57,7 @@ function start(port = 0) {
       }
       if (!req.url.startsWith('/v1/messages')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}'); return; }
       if (req.url.includes('count_tokens')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"input_tokens":100}'); return; }
-      const p = plan(body);
+      const p = respondTo(body);
       if (body.stream && /slowly/i.test(lastUser(body.messages || []).text)) { setTimeout(() => respond(p, body), 1800); return; }
       respond(p, body);
     });

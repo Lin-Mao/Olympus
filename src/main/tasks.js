@@ -13,6 +13,8 @@ const fs = require('fs');
 const path = require('path');
 const { getEnv, resolveAgents } = require('./env');
 const { createSession } = require('./sessions');
+const { MemoryStore } = require('./memory');
+const { memoryPlan, lookupMemory, collect, parseSuggestion, referenceRules, suggestionRules } = require('./memory-context');
 const { Projects, projectContext } = require('./projects');
 const { SessionPins, compareSessions } = require('../session-pins.mjs');
 const { worktreeMode } = require('./settings');
@@ -139,6 +141,7 @@ class TaskManager extends EventEmitter {
     this.turnInfo = new Map();  // id -> { start, writes: Map(tool id -> path), captured: Set(rel) }
     this.settings = settings;
     this.projects = new Projects(dataDir);
+    this.memory = new MemoryStore(dataDir, this.projects);
     this.createSession = sessionFactory || createSession;
     this.suggestTitle = suggestTitle;
     this.trashItem = trashItem || null;
@@ -258,6 +261,7 @@ class TaskManager extends EventEmitter {
     if (moved) {
       if (BUSY.has(t.status)) throw new Error('Wait for the current turn to finish before moving the session.');
       t.projectId = this.projects.get(patch.projectId)?.id || null;
+      delete t.lastMemory;
     }
     if (dirs) {
       t.addDirs = dirs;
@@ -291,9 +295,11 @@ class TaskManager extends EventEmitter {
 
   removeProject(id) {
     this.projects.remove(id);
+    this.memory.forgetScope(id);
     const members = [...this.tasks.values()].filter((t) => t.projectId === id);
     for (const t of members.sort(compareSessions)) {
       t.projectId = null;
+      delete t.lastMemory;
       this.pins.update(t, t.pinned, true);
       this.save(t, t.updatedAt || t.createdAt);
     }
@@ -413,29 +419,30 @@ class TaskManager extends EventEmitter {
     this.save(task);
     if (note) this.appendEvent(task, { kind: 'note', text: note });
     for (const ev of opts.importedEvents || []) this.appendEvent(task, { ...ev, imported: true });
-    this.send(id, prompt, attachments);
+    this.send(id, prompt, attachments, opts.memory);
     return task;
   }
 
   // Send a message. If the agent is busy it waits in the queue and goes out when the turn ends.
   // attachments: [{ name, path }] or [{ name, data (base64) }], copied into the folder right away.
-  send(id, text, attachments = []) {
+  send(id, text, attachments = [], memory) {
     const task = this.must(id);
     if (task.worktree?.removed || this.worktreeOps.has(id)) throw new Error('This worktree is unavailable.');
-    task.pending.push({ id: crypto.randomUUID(), ...this.message(task, text, attachments), t: Date.now() });
+    task.pending.push({ id: crypto.randomUUID(), ...this.message(task, text, attachments, memory), t: Date.now() });
     this.save(task, Date.now());
     if (!BUSY.has(task.status)) this.kick(id);
     return task;
   }
 
-  message(task, text, attachments) {
+  message(task, text, attachments, memory) {
     text = (text || '').trim();
     if (!text && !(attachments || []).length) throw new Error('Write a message first.');
-    return { text, files: saveUploads(this.uploadsDir(task.id), attachments) };
+    const picks = Object.entries(memory || {}).filter(([id, v]) => /^[a-f0-9-]{36}$/.test(id) && ['skip', 'include'].includes(v));
+    return { text, files: saveUploads(this.uploadsDir(task.id), attachments), ...(picks.length ? { memory: Object.fromEntries(picks) } : {}) };
   }
 
   // Address the exact turn the user saw. Never redirect a late steer to a later turn.
-  async steer(id, { turn: expected, text, attachments = [], pendingId }) {
+  async steer(id, { turn: expected, text, attachments = [], pendingId, memory }) {
     const task = this.must(id);
     const turn = this.turnInfo.get(id);
     if (!turn || task.turns !== expected || task.status !== 'running') throw new Error('No matching turn is running.');
@@ -444,12 +451,11 @@ class TaskManager extends EventEmitter {
     if (turn.delivery) throw new Error('Still sending the previous message.');
     const session = this.live.get(id)?.session;
     if (!session?.steer) throw new Error('This session cannot receive a message mid-turn.');
-    const msg = pendingId ? task.pending.find((p) => p.id === pendingId) : this.message(task, text, attachments);
+    const msg = pendingId ? task.pending.find((p) => p.id === pendingId) : this.message(task, text, attachments, memory);
     if (!msg) throw new Error('This message has already left the queue.');
     turn.pendingId = pendingId;
     try {
-      const prompt = withAttachmentNote(msg.text || 'Please look at the attached files.', msg.files, task);
-      turn.delivery = Promise.resolve().then(() => session.steer(prompt));
+      turn.delivery = this.deliver(task, msg, session, true);
       await turn.delivery;
       if (pendingId) task.pending = task.pending.filter((p) => p !== msg);
       this.appendEvent(task, { kind: 'user', text: msg.text, files: msg.files, steered: true });
@@ -576,6 +582,7 @@ class TaskManager extends EventEmitter {
     this.save(task);
     const turn = {
       start: fileCutoff(task, Date.now()), writes: new Map(), captured: new Set(), starting: true,
+      projectId: task.projectId, userText: msg.text, seq: task.seq,
       // Settings can change while this reply is still streaming.
       activity: {
         models: task.model || 'Default', effort: task.effort || 'default',
@@ -592,7 +599,69 @@ class TaskManager extends EventEmitter {
     if (this.turnInfo.get(task.id) !== turn) return; // stopped while the agent was starting
     turn.starting = false;
     this.clearIdle(task.id);
-    await session.send(withAttachmentNote(msg.text || 'Please look at the attached files.', msg.files, task));
+    await this.deliver(task, msg, session, false);
+  }
+
+  previewMemory(task, text, choices) {
+    if (this.settings.get().memoryMode === 'native') return { eligible: [], refs: [], tokens: 0, native: true };
+    const entry = this.live.get(task.id);
+    const sameSession = entry?.managedMemory && entry.projectId === task.projectId;
+    const plan = memoryPlan(this.memory, task, text, choices, sameSession ? entry.seen : undefined);
+    return { eligible: plan.eligible, refs: plan.refs, tokens: plan.tokens, last: task.lastMemory };
+  }
+
+  async deliver(task, msg, session, steer) {
+    const entry = this.live.get(task.id);
+    const prompt = withAttachmentNote(msg.text || 'Please look at the attached files.', msg.files, task);
+    const managed = this.settings.get().memoryMode !== 'native';
+    if (entry.managedMemory !== managed) throw Error('Memory mode changed. Send again in a new turn.');
+    const turn = this.turnInfo.get(task.id);
+    // A steer is still the same model turn. Exclusions carry over unless
+    // the user explicitly opts the entry back in.
+    const choices = { ...turn.excluded, ...msg.memory };
+    let plan;
+    if (managed) {
+      try {
+        plan = memoryPlan(this.memory, task, msg.text, choices, entry.seen);
+      } catch (error) {
+        if (msg.memory && Object.values(msg.memory).includes('include')) throw error;
+        this.emit('remembered', task.id, { error: 'Memory not attached. ' + error.message });
+      }
+    }
+    const text = prompt + (plan?.suffix || '');
+    const previous = turn.access;
+    // A provider may call the tool before the turn/start acknowledgement.
+    turn.access = plan && { index: plan.next, receipt: { refs: plan.refs, tokens: plan.tokens, turn: task.turns } };
+    try {
+      await (steer ? session.steer(text) : session.send(text));
+    } catch (error) {
+      turn.access = previous;
+      throw error;
+    }
+    if (plan && this.live.get(task.id) === entry) {
+      turn.excluded = Object.fromEntries(Object.entries(choices).filter(([, choice]) => choice === 'skip'));
+      entry.seen = plan.next;
+      task.lastMemory = turn.access.receipt;
+    }
+  }
+
+  readIndexedMemory(task, entry, args) {
+    const turn = this.turnInfo.get(task.id);
+    if (!turn?.access || task.status !== 'running' || this.live.get(task.id) !== entry ||
+        !entry.managedMemory || task.projectId !== entry.projectId || this.settings.get().memoryMode === 'native' ||
+        (turn.lookupCount || 0) >= 5) return null;
+    const { index, receipt } = turn.access;
+    let found;
+    try { found = lookupMemory(this.memory, task, index, args); }
+    catch { return null; } // Never expose a local filesystem error to the model.
+    if (!found) return null;
+    turn.lookupCount = (turn.lookupCount || 0) + 1;
+    index.get(found.ref.id).full = true;
+    const previous = receipt.refs.find(r => r.id === found.ref.id);
+    if (previous) previous.mode = 'lookup';
+    else receipt.refs.push(found.ref);
+    receipt.tokens += Math.ceil(Buffer.byteLength(found.text) / 3);
+    return found.text;
   }
 
   // ---------- artifacts ----------
@@ -670,15 +739,30 @@ class TaskManager extends EventEmitter {
     // Apply project edits and moves on the next turn without interrupting
     // running work or changing the conversation's sessionId or original cwd.
     const context = projectContext(this.projects.get(task.projectId));
-    if (cur && !cur.session.closed && cur.context === context) return cur.session;
+    const managedMemory = this.settings.get().memoryMode !== 'native';
+    let prefs;
+    // A damaged store disables extraction. The delivery path reports the
+    // read error and can continue the conversation without stored context.
+    if (managedMemory) {
+      try { prefs = this.memory.read(task.projectId || 'user').prefs; }
+      catch { prefs = null; }
+    }
+    turn.memoryEnabled = prefs?.enabled && task.autonomy !== 'read';
+    const memoryInstructions = turn.memoryEnabled && prefs.suggest ? suggestionRules : managedMemory ? referenceRules : '';
+    if (cur && !cur.session.closed && cur.context === context && cur.managedMemory === managedMemory &&
+        cur.memoryInstructions === memoryInstructions && cur.projectId === task.projectId) return cur.session;
     if (cur) this.closeSession(task.id);
     const env = await getEnv();
     const s = this.settings.get();
     const bins = await resolveAgents(s);
     if (this.turnInfo.get(task.id) !== turn) return;
     this.ensureFolder(task);
-    const session = this.createSession({ ...task, projectContext: context }, { env, bins, claudeExecutable: s.claudeUseInstalled ? bins.claude : null });
-    const entry = { session, context, idleTimer: null, closing: false };
+    const entry = { context, managedMemory, memoryInstructions, projectId: task.projectId, seen: new Map(), idleTimer: null, closing: false };
+    const session = this.createSession({ ...task, projectContext: context, managedMemory, memoryInstructions }, {
+      env, bins, claudeExecutable: s.claudeUseInstalled ? bins.claude : null,
+      readMemory: managedMemory ? args => this.readIndexedMemory(task, entry, args) : undefined,
+    });
+    entry.session = session;
     this.live.set(task.id, entry);
     this.wire(task.id, session, entry);
     try {
@@ -699,6 +783,12 @@ class TaskManager extends EventEmitter {
     session.on('session', (sid) => { const t = task(); if (t && t.sessionId !== sid) { t.sessionId = sid; this.save(t); } });
     session.on('event', (ev) => {
       const t = task(); if (!t) return;
+      const current = this.turnInfo.get(id);
+      if (entry.memoryInstructions === suggestionRules && current && (ev.kind === 'text' || ev.kind === 'result')) {
+        const proposal = parseSuggestion(ev);
+        if (proposal) current.suggestion = proposal;
+        if (ev.kind === 'text' && !ev.text) return;
+      }
       if (ev.kind === 'usage') {
         const options = this.turnInfo.get(id)?.activity;
         if (options) {
@@ -741,6 +831,12 @@ class TaskManager extends EventEmitter {
         if (this.turnInfo.get(id) !== turn) return;
       }
       t.openRequests = [];
+      if (turn && !isError && !interrupted && t.status === 'running' && this.settings.get().memoryMode !== 'native') {
+        try {
+          const change = collect(this.memory, t, turn);
+          if (change && change.result !== 'duplicate') this.emit('remembered', t.id, change);
+        } catch (err) { this.emit('remembered', t.id, { error: err.message }); }
+      }
       this.captureChanged(t);
       if (t.status === 'stopping' || interrupted) t.status = 'stopped';
       else t.status = isError ? 'failed' : 'done';
@@ -906,10 +1002,11 @@ class TaskManager extends EventEmitter {
     if (this.turnInfo.get(id) === turn && t.status === 'stopping') await e.session.interrupt();
   }
 
-  remove(id) {
+  remove(id, removeMemory = false) {
     const t = this.must(id);
     if (this.worktreeOps.has(id)) throw new Error('Wait for the worktree operation to finish.');
     if (BUSY.has(t.status) && t.status !== 'queued') throw new Error('Stop it before deleting.');
+    this.memory.detach(id, removeMemory);
     this.closeSession(id);
     this.queue = this.queue.filter((q) => q !== id);
     this.tasks.delete(id);

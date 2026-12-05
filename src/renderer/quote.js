@@ -1,5 +1,5 @@
 // Quote a selection into the composer in the same pane.
-import { quoteButton } from './preview.js';
+import { quoteButton, uiIcon } from './preview.js';
 
 const GAP = 8;
 
@@ -9,10 +9,10 @@ const tidy = (s) => s.replace(/ /g, ' ').replace(/[ \t]+$/gm, '').replace(/\n{3
 // The conversation the text is in gets an `olympus:quote` event with it, so with two side by side the
 // quote goes to the right message box (createChatPane in app.js).
 export function quoteSelection() {
-  let btn = null;
+  let btn = null, save = null;
   let dragging = false;
 
-  function hide() { btn?.remove(); btn = null; }
+  function hide() { btn?.remove(); save?.remove(); btn = save = null; }
 
   // The selected part of the timeline. Dragging past its end still counts up to there.
   function selected() {
@@ -25,7 +25,7 @@ export function quoteSelection() {
     const text = tidy(sel.toString());
     if (!text) return null;
     const box = list.getBoundingClientRect();
-    return { text, list, box, line: firstLine(range, box) };
+    return { text, list, box, line: firstLine(range, box), seq: Number((from.nodeType === Node.ELEMENT_NODE ? from : from.parentElement)?.closest('[data-event-seq]')?.dataset.eventSeq) || null };
   }
 
   // Where the first visible line of selected text is. Asks the text itself: a selected paragraph
@@ -61,20 +61,37 @@ export function quoteSelection() {
         window.getSelection().removeAllRanges();
         if (now) now.list.dispatchEvent(new CustomEvent('olympus:quote', { bubbles: true, detail: now.text }));
       };
-      document.body.appendChild(btn);
+      save = document.createElement('button');
+      save.className = 'ask-btn memory-save';
+      save.innerHTML = uiIcon('memory');
+      save.title = 'Save to memory';
+      save.setAttribute('aria-label', save.title);
+      save.onmousedown = ev => ev.preventDefault();
+      save.onclick = () => {
+        const now = selected();
+        hide();
+        window.getSelection().removeAllRanges();
+        if (now) now.list.dispatchEvent(new CustomEvent('olympus:remember', {
+          bubbles: true, detail: { text: now.text, seq: now.seq },
+        }));
+      };
+      document.body.append(btn, save);
     }
     // Above the first visible line, or below it when there is no room. Scrolled away: wait out of sight.
-    btn.hidden = !s.line;
+    btn.hidden = save.hidden = !s.line;
     if (btn.hidden) return;
     const { width, height } = btn.getBoundingClientRect();
     const r = s.line;
     const above = r.top - height - GAP;
+    const extra = save.offsetWidth + 4;
     btn.style.left = `${Math.max(s.box.left + GAP, Math.min(s.box.right - width - GAP, (r.left + r.right) / 2 - width / 2))}px`;
-    btn.style.top = `${above >= s.box.top + 2 ? above : Math.min(r.bottom + GAP, s.box.bottom - height - GAP)}px`;
+    const x = parseFloat(btn.style.left);
+    save.style.left = (x + width + extra <= s.box.right ? x + width + 4 : x - extra) + 'px';
+    save.style.top = btn.style.top = `${above >= s.box.top + 2 ? above : Math.min(r.bottom + GAP, s.box.bottom - height - GAP)}px`;
   }
 
   document.addEventListener('mousedown', (e) => {
-    if (btn?.contains(e.target)) return;
+    if (btn?.contains(e.target) || save?.contains(e.target)) return;
     dragging = e.button === 0;
     hide();
   });

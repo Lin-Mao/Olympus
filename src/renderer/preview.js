@@ -19,6 +19,7 @@ export function kindOf(name) {
 }
 // Line icons, drawn like the ones in the sidebar.
 const LINES = {
+  memory: '<path d="M4 5a2 2 0 0 1 2-2h13v18H6a2 2 0 0 1-2-2zm0 14a2 2 0 0 1 2-2h13M8 3v14m4-10h4m-4 4h3"/>',
   html: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M6.5 6.5h.01M9.5 6.5h.01"/>',
   markdown: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Zm0 0v5h5M9 13h6M9 17h4"/>',
   svg: '<circle cx="8.5" cy="8.5" r="5"/><rect x="10.5" y="10.5" width="10" height="10" rx="2"/>',

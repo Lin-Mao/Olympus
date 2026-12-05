@@ -1,5 +1,7 @@
 // A long-lived Codex conversation over `codex app-server` (JSON-RPC).
 // One app-server process per conversation; approvals and questions arrive as server requests.
+const { providerArgs } = require('../memory-context');
+const { codexTool, unavailable } = require('./memory-tool');
 const { EventEmitter } = require('events');
 const crypto = require('crypto');
 const { CodexRpc } = require('./codex-rpc');
@@ -68,9 +70,10 @@ class CodexMapper {
 }
 
 class CodexSession extends EventEmitter {
-  constructor(task, { bin, env, rpcFactory } = {}) {
+  constructor(task, { bin, env, rpcFactory, readMemory } = {}) {
     super();
     this.task = task;
+    this.readMemory = task.managedMemory && readMemory;
     this.bin = bin;
     this.env = env;
     this.rpcFactory = rpcFactory || ((b, o) => new CodexRpc(b, o));
@@ -84,7 +87,7 @@ class CodexSession extends EventEmitter {
 
   async start() {
     if (!this.bin) throw new Error('Could not find the codex CLI. Install Codex, or set its path in Settings.');
-    const rpc = this.rpc = this.rpcFactory(this.bin, { cwd: this.task.cwd, env: this.env });
+    const rpc = this.rpc = this.rpcFactory(this.bin, { cwd: this.task.cwd, env: this.env, args: ['app-server', ...providerArgs(this.task.managedMemory)] });
     rpc.on('notification', (m, p) => this.onNotification(m, p));
     rpc.on('request', (m, p, id) => this.onRequest(m, p, id));
     rpc.on('exit', ({ error }) => {
@@ -93,7 +96,7 @@ class CodexSession extends EventEmitter {
       if (this.turnActive) { this.turnActive = false; this.emit('turnEnd', { isError: true, text: error }); }
       this.emit('exit', { error });
     });
-    await rpc.initialize();
+    await rpc.initialize(this.readMemory ? { experimentalApi: true } : undefined);
     const p = codexPolicy(this.task);
     const params = {
       cwd: this.task.cwd, approvalPolicy: p.approvalPolicy, sandbox: p.sandbox, approvalsReviewer: p.approvalsReviewer,
@@ -101,9 +104,20 @@ class CodexSession extends EventEmitter {
     };
     if (this.task.model) params.model = this.task.model;
     this.resuming = !!this.task.sessionId;
-    const r = this.task.sessionId
-      ? await rpc.call('thread/resume', { ...params, threadId: this.task.sessionId, excludeTurns: true }, 30000)
-      : await rpc.call('thread/start', params, 30000);
+    let r;
+    if (this.resuming) {
+      // app-server restores the original dynamic tools from the rollout.
+      r = await rpc.call('thread/resume', { ...params, threadId: this.task.sessionId, excludeTurns: true }, 30000);
+    } else if (this.readMemory) {
+      try {
+        r = await rpc.call('thread/start', { ...params, dynamicTools: [codexTool] }, 30000);
+      } catch (err) {
+        // Retry only an explicit rejection of the optional tool schema.
+        if (![-32600, -32602].includes(err.code) || !/dynamic.?tools?|experimentalApi/i.test(err.message)) throw err;
+        this.emit('event', { kind: 'note', text: 'This Codex version supports automatic and selected memories only.' });
+        r = await rpc.call('thread/start', params, 30000);
+      }
+    } else r = await rpc.call('thread/start', params, 30000);
     this.threadId = r?.thread?.id || this.task.sessionId;
     this.model = r?.model;
     if (this.threadId) this.emit('session', this.threadId);
@@ -211,6 +225,13 @@ class CodexSession extends EventEmitter {
     const id = crypto.randomUUID();
     let request = null;
     switch (method) {
+      case 'item/tool/call': {
+        const valid = this.readMemory && !this.closed && this.turnActive && this.turnId && params.turnId === this.turnId &&
+          params.threadId === this.threadId && params.tool === codexTool.name && params.namespace == null;
+        const text = valid && this.readMemory(params.arguments);
+        this.rpc.reply(rpcId, { success: !!text, contentItems: [{ type: 'inputText', text: text || unavailable }] });
+        return;
+      }
       case 'item/commandExecution/requestApproval':
         request = { id, kind: 'approval', tool: 'Shell', summary: params.command || '', reason: params.reason || '', detail: { command: params.command, cwd: params.cwd }, canAlways: true };
         break;

@@ -12,6 +12,7 @@ const { getEnv, resolveAgents } = require('./env');
 const { UsageService } = require('./usage');
 const { ModelCatalog } = require('./models');
 const { LiveMonitor } = require('./live');
+const { registerMemory } = require('./memory-ipc');
 const { SessionCards } = require('./session-cards');
 const preview = require('./preview');
 const { browse, changes, fileStamp, retainTabs, releaseTabs, workspaceRoot } = require('./workspace-files');
@@ -29,6 +30,7 @@ const appIcon = path.join(__dirname, '..', '..', 'assets', 'olympus.png');
 preview.registerScheme();
 
 let win = null;
+let organizer;
 let settings; let tasks; let terms; let usage; let live; let models; let cards; let activity;
 
 function send(channel, ...args) {
@@ -103,6 +105,7 @@ app.whenReady().then(async () => {
   terms = new TerminalManager(settings, tasks.pins);
 
   models = new ModelCatalog({ dataDir, getEnv, resolveAgents, settings });
+  organizer = registerMemory({ tasks, models, getEnv, resolveAgents, handle, send, getWindow: () => win });
   cards = new SessionCards({ tasks, settings, getEnv, resolveAgents, models });
   usage = new UsageService({ settings, tasks, getEnv, resolveAgents, fetchImpl: (url, opts) => net.fetch(url, opts), stateFile: path.join(dataDir, 'usage-checks.json') });
 
@@ -145,7 +148,12 @@ app.whenReady().then(async () => {
   // Projects and local session metadata
   handle('projects:list', () => tasks.projects.items);
   handle('projects:save', (input) => tasks.projects.save(input));
-  handle('projects:remove', (id) => {
+  handle('projects:remove', async (id) => {
+    if (tasks.list().some(t => t.projectId === id && ['running','waiting','queued','stopping'].includes(t.status))) {
+      throw Error('Finish the project’s running conversations first.');
+    }
+    const file = tasks.memory.file(id);
+    if (fs.existsSync(file)) await shell.trashItem(file);
     tasks.removeProject(id);
     for (const info of terms.list()) if (info.projectId === id) info.projectId = null;
   });
@@ -170,7 +178,7 @@ app.whenReady().then(async () => {
     return ['isolate', 'queue', 'cancel'][response];
   }));
   handle('tasks:worktree', (id, action, token) => tasks.worktreeAction(id, action, token, terms.list()));
-  handle('tasks:send', (id, text, attachments) => tasks.send(id, text, attachments));
+  handle('tasks:send', (id, text, attachments, memory) => tasks.send(id, text, attachments, memory));
   handle('tasks:steer', (id, message) => tasks.steer(id, message));
 
   handle('workspace:browse', (id, options) => browse(tasks, id, options));
@@ -203,11 +211,11 @@ app.whenReady().then(async () => {
   handle('usage:refresh', () => usage.refresh());
   handle('usage:opened', () => usage.opened());
   handle('tasks:stop', (id) => tasks.stop(id));
-  handle('tasks:remove', async (id, keep = []) => {
+  handle('tasks:remove', async (id, keep = [], removeMemory = false) => {
     // The task log is the recovery source until its usage snapshot is durable.
     await activity.flush();
     retainTabs(tasks, id, keep);
-    try { tasks.remove(id); } catch (err) { releaseTabs(id); throw err; }
+    try { tasks.remove(id, removeMemory); } catch (err) { releaseTabs(id); throw err; }
   });
   handle('workspace:release', (id) => releaseTabs(id));
   handle('workspace:changes', (id) => changes(tasks, id));
@@ -282,6 +290,7 @@ let drained = false;
 app.on('before-quit', (event) => {
   if (drained) return;
   if (draining) { event.preventDefault(); return; }
+  organizer?.stop();
   if (cards) cards.stop();
   if (live) live.stop();
   if (usage) usage.stop();

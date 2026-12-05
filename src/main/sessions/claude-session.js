@@ -4,6 +4,8 @@
 const { EventEmitter } = require('events');
 const crypto = require('crypto');
 const { ClaudeParser, claudeToolSummary } = require('../parsers');
+const { managedEnv } = require('../memory-context');
+const { claudeName, claudeMemoryServer } = require('./memory-tool');
 const { claudeOptions, claudePermissionMode } = require('./policy');
 
 let sdkPromise = null;
@@ -37,9 +39,11 @@ class InputQueue {
 }
 
 class ClaudeSession extends EventEmitter {
-  constructor(task, { env, executable } = {}) {
+  constructor(task, { env, executable, readMemory } = {}) {
     super();
     this.task = task;
+    this.readMemory = task.managedMemory && readMemory;
+    this.memoryCalls = new Set();
     this.env = env;
     this.executable = executable || null; // null: the runtime bundled with the SDK
     this.input = new InputQueue();
@@ -53,11 +57,11 @@ class ClaudeSession extends EventEmitter {
   }
 
   async start() {
-    const { query } = await loadSdk();
+    const sdk = await loadSdk();
     const o = claudeOptions(this.task);
     const options = {
       cwd: this.task.cwd,
-      env: { ...this.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'olympus' },
+      env: { ...managedEnv(this.env, this.task.managedMemory), CLAUDE_AGENT_SDK_CLIENT_APP: 'olympus' },
       permissionMode: o.permissionMode,
       extraArgs: { 'replay-user-messages': null },
       allowDangerouslySkipPermissions: this.task.autonomy !== 'read',
@@ -71,13 +75,19 @@ class ClaudeSession extends EventEmitter {
     if (this.task.effort) options.effort = this.task.effort;
     // Fast and Ultracode are session flag settings.
     const flags = {};
+    if (this.task.managedMemory) flags.autoMemoryEnabled = false;
     if (this.task.fast) flags.fastMode = true;
     if (this.task.ultracode) flags.ultracode = true;
     if (Object.keys(flags).length) options.settings = flags;
     if (o.tools) options.tools = o.tools;
+    if (this.readMemory) {
+      options.mcpServers = {
+        olympus_memory: claudeMemoryServer(sdk, args => this.turnActive && !this.closed ? this.readMemory(args) : null),
+      };
+    }
     if (o.additionalDirectories.length) options.additionalDirectories = o.additionalDirectories;
     if (this.executable) options.pathToClaudeCodeExecutable = this.executable;
-    this.query = query({ prompt: this.input, options });
+    this.query = sdk.query({ prompt: this.input, options });
     this.loop = this.read();
   }
 
@@ -92,6 +102,13 @@ class ClaudeSession extends EventEmitter {
           this.emit('fast', { state: msg.fast_mode_state, reason: msg.fast_mode_disabled_reason || null });
         }
         for (const ev of this.parser.parseEvent(msg)) {
+          // The receipt contains the ID and revision. Do not duplicate the
+          // response body in events.jsonl or the session-card prompt.
+          if (this.readMemory && ev.kind === 'tool' && ev.name === claudeName) {
+            this.memoryCalls.add(ev.id);
+            continue;
+          }
+          if (ev.kind === 'tool_result' && this.memoryCalls.delete(ev.id)) continue;
           if (ev.kind === 'usage' && msg.uuid) ev.usageId = msg.uuid;
           if (ev.kind === 'session') { if (ev.sessionId) this.emit('session', ev.sessionId); continue; }
           if (ev.kind === 'rate_limit') { this.emit('rateLimit', ev.info); continue; }
@@ -135,6 +152,7 @@ class ClaudeSession extends EventEmitter {
   }
 
   canUseTool(toolName, input, opts = {}) {
+    if (this.readMemory && toolName === claudeName) return Promise.resolve({ behavior: 'allow', updatedInput: input });
     const { tools } = claudeOptions(this.task);
     if (tools && !tools.includes(toolName)) {
       return Promise.resolve({ behavior: 'deny', message: 'This session has read-only permission.' });

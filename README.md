@@ -125,7 +125,20 @@ Open **Settings → Profile** to see activity from Olympus conversations on this
 
 Olympus uses its existing conversation events. It skips imported transcripts and does not scan external CLI history for Profile. Older runs may have incomplete counts or missing settings. Unclassified input has no reliable cache split. A steering message can add usage to the same run.
 
-**Settings → Memory** links to project instructions, notes and sources. The CLIs manage their own memories separately.
+## Memory
+
+**Settings → Memory** manages personal preferences and separate project collections on this computer. A project keeps its memories across folder renames, conversations and worktrees. Choose **Project knowledge** to edit the project's instructions, notes and imported sources.
+
+- Use **Add memory**, or select a passage in chat and click the book beside **Quote**. Choose the scope and which providers may receive it. Personal entries can be used across projects. Each project can opt out of personal preferences.
+- In a writable project chat, a single-line message starting with `Remember:` or `记住：` requests a project memory. Use `/remember personal …` for a preference across projects. These requests save on successful completion and default to the current provider. Other suggestions wait for review. Model suggestions are optional and may not appear on every turn.
+- **Core** prioritizes the full entry at session start. **On demand** sends a short title and retrieves details by topic when relevant. Keep private information out of titles too. For a title without a body, the agent can request details by ID using a read-only tool, up to five additional entries per turn. Olympus checks access and the indexed revision again before returning any text.
+- The book in the composer previews what the provider may receive. **Include** attaches a specific entry. **Exclude** blocks new access to that entry for this turn, including subsequent steering messages. Last delivery marks details requested by the agent. Counts are estimates. Earlier messages may still contain text the model has already seen.
+- **Organize** checks for similar entries locally by default. The settings button also offers model-assisted review and optional idle checks. Model review sends selected, permitted entries to the configured provider and uses plan allowance. Only accepted changes take effect. Review the differences before merging. You can archive, restore older versions, undo the last change, or permanently remove an entry.
+- Markdown export includes active headings and text. Import creates suggestions for review. Local working files live under `memory/USER.md` and `memory/projects/<id>/MEMORY.md` in Olympus app data. They include private metadata, previous versions and pending suggestions. Keep these files private and use Export for sharing.
+
+Olympus starts managed chats with native automatic memory disabled. **Memory settings → Managed chats → CLI defaults** restores provider behavior for subsequent turns. External terminal settings and native files are unchanged. Deleting or excluding memories prevents future attachment but cannot remove information from past requests, existing conversation context or exports. Start a fresh chat for a clean context. Never save credentials.
+
+Codex threads created without the memory tool may need a new conversation for agent-initiated lookup. Automatic matching and explicit selection remain available. Run `node test/e2e/memory-lookup.js` with Codex installed to exercise the real clients against local simulated model responses using temporary homes.
 
 ## Usage readings
 

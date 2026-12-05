@@ -15,7 +15,7 @@ const icons = {
 };
 function icon(name) { return `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`; }
 
-export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, projectsChanged, renderTabs, openProject }) {
+export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, projectsChanged, renderTabs, openProject, openMemory }) {
   const list = $('#session-list');
   const search = $('#session-search');
   const folded = new Set();
@@ -262,8 +262,16 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     };
     renderFiles();
     if (p.id) {
-      $('.foot', m).insertAdjacentHTML('afterbegin', '<button class="btn ghost danger" id="remove-project">Delete project</button>');
-      $('#remove-project', m).onclick = () => modal('Delete project?', `<p>Delete “${esc(p.name)}” and its saved instructions and knowledge? Its sessions move to Recents. Files, worktrees and branches will stay on disk.</p>`, {
+      $('.foot', m).insertAdjacentHTML('afterbegin', '<button class="btn ghost danger" id="remove-project">Delete project</button><button class="btn ghost" id="project-memory">Memory</button>');
+      $('#project-memory', m).onclick = () => {
+        if (($('#project-name', m).value !== p.name || $('#project-folder', m).value !== (p.cwd || '') ||
+            $('#project-notes', m).value !== (p.notes || '') || $('#project-instructions', m).value !== (p.instructions || '') ||
+            $('#project-pin', m).checked !== !!p.pinned || JSON.stringify(sources) !== JSON.stringify(p.sources || [])) &&
+            !confirm('Discard unsaved project edits and open memory?')) return;
+        m.remove();
+        openMemory(p.id);
+      };
+      $('#remove-project', m).onclick = () => modal('Delete project?', `<p>Delete “${esc(p.name)}” and its saved instructions and knowledge? Saved project memories move to the Trash. Its sessions move to Recents. Files, worktrees and branches will stay on disk.</p>`, {
         okLabel: 'Delete project', danger: true,
         onOk: async () => {
           if (!await attempt(async () => { await api.projects.remove(p.id); return true; })) return false;

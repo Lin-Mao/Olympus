@@ -1,0 +1,245 @@
+// Isolated memory manager and per-message delivery. No personal projects, real accounts or foreground windows.
+process.env.OLYMPUS_BACKGROUND = '1';
+const { app, nativeTheme, dialog } = require('electron');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const { randomUUID } = require('node:crypto');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-memory-'));
+const out = process.argv.find(s => s.startsWith('--out='))?.slice(6) || tmp;
+fs.mkdirSync(out, { recursive: true });
+app.setPath('userData', tmp);
+const exportPath = path.join(tmp, 'export.md');
+dialog.showSaveDialog = async () => ({ canceled: false, filePath: exportPath });
+dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [exportPath] });
+Object.assign(process.env, {
+  OLYMPUS_SESSION_FACTORY: path.resolve(__dirname, '../fixtures/fake-session.js'),
+  CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'),
+  CODEX_HOME: path.join(tmp, 'codex'),
+});
+const projects = ['Olympus', 'Research'].map(name => {
+  const cwd = path.join(tmp, name);
+  fs.mkdirSync(path.join(cwd, 'Papers'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, 'Papers', 'paper.md'), '# ' + name + ' paper');
+  fs.writeFileSync(path.join(cwd, 'abstract.txt'), 'A short text');
+  fs.writeFileSync(path.join(cwd, '.secret'), 'hidden');
+  return { id: randomUUID(), name, cwd, sources: [] };
+});
+fs.writeFileSync(
+  path.join(tmp, 'settings.json'),
+  JSON.stringify({
+    taskRoot: path.join(tmp, 'sessions'),
+    defaultAutonomy: 'edits',
+    notifications: false,
+    sessionCards: false,
+    usageCheckMinutes: 0,
+    claudeUsagePolling: false,
+    claudePath: path.join(__dirname, 'bin/claude'),
+    codexPath: path.join(__dirname, 'bin/codex'),
+  })
+);
+fs.writeFileSync(path.join(tmp, 'projects.json'), JSON.stringify(projects));
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+app.once('browser-window-created', (_e, win) => {
+  const wc = win.webContents;
+  wc.setBackgroundThrottling(false);
+  const errors = [];
+  wc.on('console-message', e => {
+    if ((e.level ?? e.params?.level) === 'error') errors.push(e.message || e.params.message);
+  });
+  const js = code => wc.executeJavaScript(code);
+  const el = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
+  const click = selector => js(el(selector) + '.click()');
+  const exists = selector => js('!!' + el(selector));
+  const wait = async expr => {
+    for (let i = 0; i < 100; i++) {
+      if (await js('!!(' + expr + ')')) return;
+      await sleep(70);
+    }
+    throw Error('Timeout ' + expr);
+  };
+  const shot = async name => {
+    await sleep(250);
+    fs.writeFileSync(path.join(out, name + '.png'), (await wc.capturePage()).resize({ width: win.getContentSize()[0] }).toPNG());
+  };
+  const type = (selector, value, send = false) =>
+    js(`(() => {
+    const input = ${el(selector)};
+    input.value = ${JSON.stringify(value)};
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    if (${send}) input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  })()`);
+  const switchTo = i => click('[data-project="' + projects[i].id + '"] [data-action=workspace]');
+  const action = key => click('[data-do="' + key + '"]');
+  const waitUI = async selector => wait(el(selector) + ' && !' + el('#mm-main') + '.inert');
+  const task = '#composer [data-input]';
+  const settings = async () => {
+    await click('[data-view=settings]');
+    await wait(el('.settings-tabs [data-tab=Memory]'));
+    await click('.settings-tabs [data-tab=Memory]');
+    await waitUI('[data-do=add]');
+  };
+  const scope = JSON.stringify(projects[0].id);
+  const contents = () => js('window.olympus.memory.list(' + scope + ')');
+  async function run() {
+    nativeTheme.themeSource = 'light';
+    await wait(el(task));
+    await switchTo(0);
+    await wait(el(task));
+    await type(task, '记住：开发测试在后台运行，不抢占键盘焦点。', true);
+    await wait(el('#chat-timeline .ev.text') + ' && !' + el('#chat-timeline .working'));
+    await wait(el('[data-undo-memory]'));
+    const saved = await contents();
+    assert.equal(saved.items.length, 1);
+    assert.equal(saved.items[0].allowed, 'Claude');
+    await settings();
+    await action('add');
+    await type('[name=heading]', '工作区与文件预览');
+    await type('[name=content]', '新文件跟随来源会话。固定后，切换会话时继续显示。');
+    await action('core');
+    await click('[data-do=agent][data-value=Codex]');
+    await click('#mm-form button[type=submit]');
+    await waitUI('#mm-results .row');
+    assert.equal((await contents()).items[0].allowed, 'Both');
+    await action('edit');
+    await type('[name=heading]', '工作区预览规则');
+    await click('#mm-form button[type=submit]');
+    await waitUI('#mm-results .row');
+    await click('[data-value=History]');
+    await waitUI('[data-do=revert]');
+    await action('revert');
+    await action('restore-now');
+    await waitUI('#mm-results .row');
+    assert.equal((await contents()).items[0].heading, '工作区与文件预览');
+    const add = (heading, content, type, core, allowed) =>
+      js(`(async()=>{
+      const api=window.olympus.memory, scope=${scope};
+      const {stamp}=await api.list(scope);
+      await api.change(scope,stamp,${JSON.stringify({ op: 'add', heading, content, type, core, allowed })});
+    })()`);
+    await add('后台运行测试', '开发测试在后台运行，不抢占键盘焦点。窗口保持隐藏。', 'test', false, 'Claude');
+    await add('会话标题的更新时机', '只有主题明显偏移时才修改会话标题。', 'chat', false, 'Both');
+    await add('会话用量统计', '输入、缓存读取和输出分别展示，避免重复计数。', 'layers', true, 'Codex');
+    await add(
+      'Live 排队状态颜色',
+      'Queued 使用灰蓝色 #708DA6，避免与 Running 和 Needs you 混淆。其他界面沿用主题色。',
+      'design',
+      false,
+      'Both'
+    );
+    await wait('document.querySelectorAll("#mm-results .row").length===6');
+    await action('organize');
+    await waitUI('.review-item');
+    await wait("!document.querySelector('#toast.show')");
+    await shot('review');
+    await action('back');
+    await waitUI('#mm-results .row');
+    await shot('library');
+    nativeTheme.themeSource = 'dark';
+    await click('[data-value=Context]');
+    await shot('context-dark');
+    await action('review');
+    await click('[data-review]');
+    await action('batch');
+    await waitUI('#mm-results .row');
+    await action('undo');
+    await waitUI('[data-do=review]');
+    await action('settings');
+    await action('export');
+    await sleep(180);
+    assert.match(fs.readFileSync(exportPath, 'utf8'), /708DA6/);
+    assert.doesNotMatch(fs.readFileSync(exportPath, 'utf8'), /olympus-meta|olympus-entry/);
+    await action('back');
+    await js(
+      "(()=>{const s=document.querySelector('#mm-project');s.value='" +
+        projects[1].id +
+        "';s.dispatchEvent(new Event('change',{bubbles:true}))})()"
+    );
+    await waitUI('#mm-results .empty');
+    await action('import');
+    await waitUI('.review-item');
+    assert.equal(await js("document.querySelectorAll('.review-item').length"), 6);
+    await action('back');
+    assert.ok(await exists('#mm-results .empty'));
+    await action('personal');
+    await waitUI('.empty');
+    await js(
+      "(()=>{const s=document.querySelector('#mm-project'); s.value=" +
+        scope +
+        "; s.dispatchEvent(new Event('change',{bubbles:true}))})()"
+    );
+    await waitUI('#mm-results .row');
+    win.setSize(820, 720);
+    await sleep(180);
+    await action('pick');
+    assert.ok(await js("document.querySelector('#mm-browser').scrollWidth<=document.querySelector('#mm-browser').clientWidth+1"));
+    await action('backList');
+    win.setSize(1400, 900);
+    await sleep(150);
+    await type('#mm-search', 'Queued');
+    await wait('document.querySelectorAll("#mm-results .row").length===1');
+    assert.match(await js(el('#mm-results .row') + '.innerText'), /Live/);
+    await action('more');
+    await action('archive');
+    await waitUI('[data-do=undo]');
+    await action('undo');
+    await waitUI('#mm-results .row');
+    await action('knowledge');
+    await wait(el('#project-memory'));
+    await click('#project-memory');
+    await waitUI('#mm-results .row');
+    await switchTo(0);
+    await wait(el(task));
+    await type(task, 'Live 排队状态颜色');
+    await click('#composer [data-memory]');
+    await wait(el('[data-pick-memory]'));
+    assert.equal(await js('document.querySelectorAll(".mem-pick").length'), 5);
+    await wait("!document.querySelector('#toast.show')");
+    await shot('message');
+    const first = (await contents()).items[0];
+    await js(
+      `(()=>{const s=document.querySelector('[data-pick-memory="${first.id}"]');s.value="skip";s.dispatchEvent(new Event("change",{bubbles:true}))})()`
+    );
+    await wait(el('.mem-plan') + '.textContent.includes("Excluded")');
+    await click('.modal [data-ok]');
+    await click('#composer [data-send]');
+    await wait('document.querySelectorAll("#chat-timeline .ev.user").length===2 && !' + el('#chat-timeline .working'));
+    const sent = require('../fixtures/fake-session').created.at(-1).sent.at(-1);
+    assert.doesNotMatch(sent, /708DA6|会话用量统计/);
+    assert.match(sent, /新文件跟随/);
+    await js(
+      `(()=>{const r=document.createRange();r.selectNodeContents(document.querySelectorAll('#chat-timeline .bubble')[1]);getSelection().removeAllRanges();getSelection().addRange(r)})()`
+    );
+    await wait(el('.memory-save'));
+    await click('.memory-save');
+    await wait(el('[data-memory-text]'));
+    await type('[data-memory-text]', 'Use clear colors for Live.');
+    await click('.modal [data-ok]');
+    await wait(el('[data-memory-error]') + '.textContent.includes("title")');
+    await type('.modal [data-title]', 'Live color accessibility');
+    await click('.modal [data-ok]');
+    await wait('!' + el('.modal'));
+    assert.equal((await contents()).items[0].content, 'Use clear colors for Live.');
+    const loaded = new Promise(resolve => wc.once('did-finish-load', resolve));
+    wc.reload();
+    await loaded;
+    await wait(el(task));
+    await settings();
+    await waitUI('#mm-results .row');
+    assert.equal((await contents()).items[0].content, 'Use clear colors for Live.');
+    assert.deepEqual(errors, []);
+    console.log('Memory settings, versions, provider filtering, review, undo, context, selection and reload passed.');
+  }
+  wc.once('did-finish-load', () =>
+    run()
+      .then(() => app.exit(0))
+      .catch(async e => {
+        console.error(e, errors);
+        await shot('failure').catch(() => {});
+        app.exit(1);
+      })
+  );
+});
+require('../../src/main/main.js');

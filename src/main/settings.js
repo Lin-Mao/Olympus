@@ -16,6 +16,7 @@ const DEFAULTS = {
   idleMinutes: 60,           // close an idle agent session after this long; it resumes on the next message
   notifications: true,       // system notification when a conversation finishes or needs you
   documentPreview: 'beside', // beside | tab | off
+  memoryMode: 'olympus',      // or 'native' to use the CLI defaults
   sessionCards: true,        // a small model sums up the last request and reply when a turn ends
   claudeUsagePolling: true,  // read Claude plan usage with Claude Code's sign-in
   usageCheckMinutes: 10,     // while sessions work, ask the accounts for usage at most this often (0 = only on Refresh)

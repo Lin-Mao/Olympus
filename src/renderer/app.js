@@ -1,4 +1,5 @@
 import { createLibrary } from './library.js';
+import { mountMemory, memoryDialog, saveSelection } from './memory-ui.js';
 import { mountProfile } from './profile.js';
 import { createLive, lasted } from './live.js';
 import { turnMarks } from './turn-marks.js';
@@ -31,6 +32,8 @@ const state = {
   conv: { selected: 'new' },
   newSessions: new Map(),
   newConv: null,              // provider, permissions and folder for the next new conversation
+  memoryPicks: new Map(),
+  memoryNotices: new Map(),
   drafts: new Map(),          // composer key -> ordered quotes, replies and trailing text
   trees: new Map(),           // conversation id -> { state, files } of its worktree (worktree.js)
   unfolded: new Map(),        // conversation id -> folded lines you opened or closed (steps.js)
@@ -113,7 +116,7 @@ function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false } = {}) {
 
 // ---------- views ----------
 
-const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, projectsChanged, renderTabs, openProject: id => workspace.project(id) });
+const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, projectsChanged, renderTabs, openMemory, openProject: id => workspace.project(id) });
 
 function currentProject() {
   if (state.view === 'terminals') return $('#term-project').value || null;
@@ -193,6 +196,7 @@ function projectsChanged() {
       const key = draftKey(pid);
       for (const file of state.attach.get(key) || []) if (file.thumb) URL.revokeObjectURL(file.thumb);
       state.attach.delete(key);
+      state.memoryPicks.delete(key);
       state.drafts.delete(key);
     }
     if (!draft.customCwd) draft.cwd = p?.cwd || '';
@@ -212,6 +216,7 @@ function chooseProject(pid) {
     state.newConv = stored;
     toast('Restored the draft for this project.');
   } else {
+    state.memoryPicks.delete(key);
     for (const map of [state.drafts, state.attach]) {
       if (map.has(key)) { map.set(next, map.get(key)); map.delete(key); }
     }
@@ -574,14 +579,27 @@ function createChatPane(main, pane) {
       const saved = await attempt(() => api.tasks.update(t.id, { archived: !t.archived }));
       if (saved) toast(saved.archived ? 'Archived. Find it at the bottom of the sidebar.' : 'Back in the session list.');
     };
-    $('#c-del').onclick = () => modal('Delete conversation?', `
+    $('#c-del').onclick = () => {
+      const confirmation = modal('Delete conversation?', `
       <p>“${esc(t.title)}” and its saved file versions will be deleted from Olympus. This cannot be undone.</p>
-      <p class="muted">Attachments go to the Trash.${t.worktree?.removed ? '' : ` Files in <code>${esc(tilde(t.cwd))}</code> are kept.`} ${agentLabel(t.agent)}’s own transcript stays in History.${t.archived ? '' : ' To only clear it from the sidebar, archive it instead.'}</p>`, {
-      okLabel: 'Delete', danger: true,
-      onOk: async () => { await attempt(() => api.tasks.remove(t.id, workspace.keep(t.id))); },
-    });
+      <p class="muted">Attachments go to the Trash.${t.worktree?.removed ? '' : ` Files in <code>${esc(tilde(t.cwd))}</code> are kept.`} ${agentLabel(t.agent)}’s own transcript stays in History.${t.archived ? '' : ' To only clear it from the sidebar, archive it instead.'}</p>
+      <div data-affected></div>`, {
+        okLabel: 'Delete', danger: true,
+        onOk: async back => (await attempt(async () => {
+          await api.tasks.remove(t.id, workspace.keep(t.id), !!$('[data-forget]', back)?.checked);
+          return true;
+        })) === true,
+      });
+      attempt(() => api.memory.affected(t.id)).then(rows => {
+        if (!rows?.length || !confirmation.isConnected) return;
+        $('[data-affected]', confirmation).innerHTML = `<label class="field check">
+          <input type="checkbox" data-forget><span>Also delete these saved memories (${rows.length})</span></label>
+          <ul class="memory-affected">${rows.map(r => '<li>' + esc(r.heading) + '</li>').join('')}</ul>`;
+      });
+    };
 
     thread = makeThread($('#chat-timeline'), t.id);
+    thread.el.dataset.memoryTask = t.id;
     thread.updateTokens = mountSessionTokens($('#session-tokens'));
     thread.updateTokens(t);
     thread.refreshMarks = turnMarks(thread.el, $('#turn-marks'));
@@ -640,6 +658,7 @@ function createChatPane(main, pane) {
   function composerHtml(isNew) {
     return `
       <div class="composer2" id="composer">
+        <div class="mem-notice" hidden></div>
         <div class="pending"></div>
         <div class="att-chips"></div>
         <div class="extra-folders"></div>
@@ -650,6 +669,7 @@ function createChatPane(main, pane) {
         <div class="tools">
           <button class="icon-btn" data-attach title="Attach files. You can also drop or paste them.">＋</button>
           <span class="folder-btn" data-folder></span>
+          <button class="icon-btn mem-trigger" data-memory title="Memory for this message" aria-label="Memory for this message">${uiIcon('memory')}</button>
           <span class="spacer"></span>
           <button class="steer-btn" data-steer hidden></button>
           <button class="btn primary" data-send>Send</button>
@@ -696,6 +716,37 @@ function createChatPane(main, pane) {
     });
 
     const session = t || nc;
+    const notice = state.memoryNotices.get(key);
+    if (notice) {
+      const box = $('.mem-notice', root);
+      const pending = notice.result === 'pending';
+      const hide = () => { box.hidden = true; state.memoryNotices.delete(key); };
+      box.hidden = false;
+      box.innerHTML = `<span>${pending ? 'Memory suggestion' : 'Memory saved'}</span>
+        <button data-view-memory>${pending ? 'Review' : 'View'}</button>
+        ${pending ? '' : '<button data-undo-memory>Undo</button>'}
+        <button data-hide-memory aria-label="Dismiss">×</button>`;
+      $('[data-view-memory]', box).onclick = () => { hide(); openMemory(notice.scope); };
+      $('[data-hide-memory]', box).onclick = hide;
+      if (!pending) $('[data-undo-memory]', box).onclick = async () => {
+        const changed = await attempt(() => api.memory.change(notice.scope, notice.stamp, { op: 'undo' }));
+        if (changed) { hide(); toast('Memory save undone'); }
+      };
+    }
+    const mem = $('[data-memory]', root);
+    mem.dataset.scope = session.projectId || 'user';
+    mem.classList.toggle('has-choice', state.memoryPicks.has(key));
+    mem.onclick = () => {
+      mem.classList.remove('has-update');
+      memoryDialog({
+        task:session, choices:state.memoryPicks.get(key), draft:draft.text(), modal, manage:openMemory, toast,
+        apply: picks => {
+          if (Object.keys(picks).length) state.memoryPicks.set(key,picks);
+          else state.memoryPicks.delete(key);
+          mem.classList.toggle('has-choice',state.memoryPicks.has(key));
+        },
+      });
+    };
     const level = $('[data-level]', root);
     const busy = isBusy(t);
     level.value = session.autonomy;
@@ -820,16 +871,21 @@ function createChatPane(main, pane) {
       if (t && (midTurn || !isBusy(current))) justSent.add(key);
       refreshComposer(key);
       if (!t) sendBtn.textContent = 'Starting…';
+      const memory = state.memoryPicks.get(key);
       const r = midTurn
-        ? await attempt(() => api.tasks.steer(key, { turn: current.turns, text, attachments: payload, pendingId }))
-        : t ? await attempt(() => api.tasks.send(t.id, text, payload))
-        : await attempt(() => api.tasks.create({ ...nc, prompt: text, attachments: payload }));
+        ? await attempt(() => api.tasks.steer(key, { turn: current.turns, text, attachments: payload, pendingId, memory }))
+        : t ? await attempt(() => api.tasks.send(t.id, text, payload, memory))
+        : await attempt(() => api.tasks.create({ ...nc, prompt: text, attachments: payload, memory }));
       sending.delete(key);
       if (!r || r.status === 'queued') justSent.delete(key);   // it waits above the message box
       refreshComposer(key);
       // A status update can replace the composer while the IPC request is in flight.
       const active = composerKey() === key && $('#composer [data-input]');
       if (!r) { if (active) active.focus(); return; }
+      if (!pendingId) {
+        state.memoryPicks.delete(key);
+        if (active) $('#composer [data-memory]')?.classList.remove('has-choice');
+      }
       state.drafts.delete(key);
       for (const a of atts) if (a.thumb) URL.revokeObjectURL(a.thumb);
       const remaining = (state.attach.get(key) || []).filter((a) => !atts.includes(a));
@@ -1001,6 +1057,10 @@ function createChatPane(main, pane) {
   })();
 
   // Append a quote after any replies in this pane's draft.
+  main.addEventListener('olympus:remember', e => {
+    const task = state.tasks.get(selected);
+    if (task) saveSelection({ task, ...e.detail, modal, toast, project: library.project(task.projectId) });
+  });
   main.addEventListener('olympus:quote', (e) => quoteIntoComposer(e.detail));
   function quoteIntoComposer(text, item) {
     const input = $('#composer [data-input]');
@@ -1136,6 +1196,7 @@ function createChatPane(main, pane) {
         return;
     }
     if (node) {
+      if (ev.seq && ['text', 'user', 'result'].includes(ev.kind)) node.dataset.eventSeq = ev.seq;
       if (ev.imported) node.classList.add('imported');
       steps.add(node, role, ev);
     }
@@ -1345,6 +1406,8 @@ api.tasks.onRemoved((id) => {
   for (const a of state.attach.get(id) || []) if (a.thumb) URL.revokeObjectURL(a.thumb);
   state.trees.delete(id);
   state.attach.delete(id);
+  state.memoryPicks.delete(id);
+  state.memoryNotices.delete(id);
   state.drafts.delete(id);
   state.unfolded.delete(id);
   workspace.forget(id);
@@ -1623,18 +1686,56 @@ const settingsIcons = {
   Sessions: '<path d="M6 16 3 19V6q0-3 3-3h10q3 0 3 3v7q0 3-3 3zm4 4h8l3 2V9"/>',
 };
 
-function renderProjectMemory() {
-  const list = $('#settings-projects');
-  if (!list) return;
-  list.innerHTML = state.projects.map(p => `
-    <button class="memory-project" data-project="${esc(p.id)}">
-      <span>${esc(p.name)}</span><span>Edit project knowledge ›</span>
-    </button>`).join('') || '<p class="hint">Create a project to share instructions and notes across its conversations.</p>';
-  list.onclick = e => {
-    const project = library.project(e.target.closest('[data-project]')?.dataset.project);
-    if (project) library.editProject(project);
-  };
+let manager, requestedScope;
+function openMemory(scope) {
+  requestedScope = scope || 'user';
+  settingsTab = 'Memory';
+  setView('settings');
 }
+function openMemorySource(id, seq) {
+  openSession(id);
+  if (!seq) return;
+  let frames = 0;
+  const findSource = () => {
+    if (state.view !== 'chat' || frames++ > 100) return;
+    const node = $$('.chat-timeline [data-event-seq]').find(el =>
+      el.dataset.eventSeq === String(seq) && el.closest('.chat-timeline').dataset.memoryTask === id);
+    if (!node) { requestAnimationFrame(findSource); return; }
+    for (let p = node.parentElement; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true;
+    node.scrollIntoView({block:'center'});
+    node.dataset.memoryJump = 'true';
+    setTimeout(() => delete node.dataset.memoryJump, 2200);
+  };
+  requestAnimationFrame(findSource);
+}
+function renderProjectMemory() {
+  const area = $('#mm-browser');
+  if (!area) return;
+  manager = mountMemory(area, {
+    state, toast, ago, editProject:library.editProject, openSession:openMemorySource,
+    initial:requestedScope || state.projectId || manager?.scope || state.projects[0]?.id || 'user',
+  });
+  requestedScope = null;
+}
+
+api.memory.onChange(scope => {
+  if (state.view === 'settings' && settingsTab === 'Memory') manager?.changed(scope);
+  for (const [key, notice] of state.memoryNotices) if (notice.scope === scope) {
+    state.memoryNotices.delete(key);
+    for (const list of $$('.chat-timeline')) if (list.dataset.memoryTask === key) {
+      const box = $('.mem-notice', list.closest('main'));
+      if (box) box.hidden = true;
+    }
+  }
+  for (const b of $$('.mem-trigger')) if (scope === 'user' || scope === b.dataset.scope) b.classList.add('has-update');
+});
+api.memory.onSaved((id, change) => {
+  if (change.error) { toast(change.error,true); return; }
+  state.memoryNotices.set(id, change);
+  const task = state.tasks.get(id);
+  const label = change.result === 'pending' ? 'Memory suggestion ready for review' : 'Memory saved';
+  toast(label + (task ? ' · ' + task.title : ''));
+});
 
 async function renderSettings() {
   const s = state.settings = await api.settings.get();
@@ -1648,12 +1749,7 @@ async function renderSettings() {
         <svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>${tab}</button>`).join('')}
     </nav>
     <section id="settings-Profile" class="profile" hidden></section>
-    <section id="settings-Memory" hidden>
-      <h2>Project knowledge</h2>
-      <p>Claude and Codex use each project's instructions, notes and sources in that project only.</p>
-      <p class="hint">This list does not manage memories saved separately by the CLIs.</p>
-      <div id="settings-projects"></div>
-    </section>
+    <section id="settings-Memory" hidden><div id="mm-browser"><div id="mm-main"></div></div></section>
     <section id="settings-General" hidden>
       <h2>Notifications</h2>
       <label class="field check"><input type="checkbox" data-k="notifications" ${s.notifications ? 'checked' : ''}> <span>Notify me when a conversation finishes or needs me (only while Olympus is in the background)</span></label>

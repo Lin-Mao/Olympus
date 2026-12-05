@@ -313,6 +313,46 @@ test('codex: resume uses thread/resume', async () => {
   assert.strictEqual(r.sandbox, 'read-only');
 });
 
+test('Codex memory requests are restricted to the registered tool on the active thread and turn', async () => {
+  const rpc = new FakeRpc();
+  let calls = 0;
+  const s = new CodexSession({ agent:'codex', cwd:'/w', autonomy:'read', managedMemory:true }, {
+    bin:'codex', env:{}, rpcFactory:()=>rpc, readMemory: () => { calls++; return 'example'; },
+  });
+  await s.start();
+  const tool = rpc.calls.find(([key])=>key==='thread/start')[1].dynamicTools[0];
+  assert.equal(tool.name, 'olympus_memory_read');
+  await s.send('test');
+  const call = args => {
+    rpc.emit('request','item/tool/call',{threadId:'thr-1',turnId:'turn-1',namespace:null,tool:tool.name,arguments:{id:'test'},...args},10);
+    return rpc.replies.at(-1)[1].success;
+  };
+  assert.equal(call({threadId:'other'}),false);
+  assert.equal(call({turnId:'other'}),false);
+  assert.equal(call({namespace:'other'}),false);
+  assert.equal(call({tool:'unrelated'}),false);
+  assert.equal(call({}),true);
+  rpc.emit('notification','turn/completed',{threadId:'thr-1',turn:{id:'turn-1',status:'completed'}});
+  assert.equal(call({}),false);
+  assert.equal(calls,1);
+});
+
+test('older Codex rejects the optional dynamic tool without preventing chat', async () => {
+  const rpc = new FakeRpc();
+  const orig=rpc.call.bind(rpc);
+  rpc.call=async (method,params) => {
+    if (params.dynamicTools) throw Object.assign(Error('dynamicTools requires experimentalApi'),{code:-32600});
+    return orig(method,params);
+  };
+  const s=new CodexSession({agent:'codex',cwd:'/w',autonomy:'edits',managedMemory:true}, {bin:'codex',env:{},rpcFactory:()=>rpc,readMemory:()=>null});
+  const notes=[];
+  s.on('event',e=>notes.push(e));
+  await s.start();
+  assert.equal(s.threadId,'thr-1');
+  assert.equal(notes[0].kind,'note');
+  assert.equal(rpc.calls.find(([key])=>key==='thread/start')[1].dynamicTools,undefined);
+});
+
 test('codex: a resumed thread exposes the boundary before its first local request', async () => {
   const rpc = new FakeRpc();
   const s = new CodexSession({ agent: 'codex', autonomy: 'read', cwd: '/c', sessionId: 'old' }, { bin: 'codex', env: {}, rpcFactory: () => rpc });
