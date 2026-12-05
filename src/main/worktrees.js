@@ -1,13 +1,16 @@
 // All paths for review/merge/removal come from a workspace Olympus created, never from the renderer.
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const exec = require('node:util').promisify(require('node:child_process').execFile);
 const { getEnv } = require('./env');
 
-async function git(cwd, ...args) {
+const git = (cwd, ...args) => gitWith({}, cwd, ...args);
+async function gitWith(extra, cwd, ...args) {
   const env = { ...await getEnv(), GIT_TERMINAL_PROMPT: '0', GIT_MERGE_AUTOEDIT: 'no' };
   for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR']) delete env[name];
+  Object.assign(env, extra);
   const result = await exec('git', ['-c', 'core.quotepath=false', ...args], {
     cwd, env, timeout: 90000, maxBuffer: 8 * 1024 * 1024,
   });
@@ -86,6 +89,66 @@ async function pendingFiles(root) {
   });
 }
 
+// Every file that differs from `since`, edits first in the order of the diff, then new files Git does
+// not track yet: { path, added, removed } (null for binary files) or { path, untracked: true }.
+async function changedFiles(root, since) {
+  const [edits, others] = await Promise.all([
+    git(root, '--no-optional-locks', 'diff', '--numstat', '--no-renames', '--no-ext-diff', '-z', since, '--'),
+    git(root, 'ls-files', '--others', '--exclude-standard', '-z'),
+  ]);
+  const count = (n) => (n === '-' ? null : Number(n));
+  return [
+    ...edits.split('\0').filter(Boolean).map((row) => {
+      const [added, removed, ...name] = row.split('\t');
+      return { path: name.join('\t'), added: count(added), removed: count(removed) };
+    }),
+    ...others.split('\0').filter(Boolean).map((name) => ({ path: name, untracked: true })),
+  ];
+}
+
+// Files that would conflict if this checkout were merged into `target` now, edits included. Nothing
+// is touched: uncommitted edits go through a private copy of the index into a commit no branch has.
+// New untracked files are left out (they can be large); merging checks those itself.
+async function conflictsWith(root, target, tip, since, edited) {
+  if (since === target) return [];   // the other side has not moved
+  let tmp;
+  try {
+    let commit = tip;
+    if (edited) {
+      tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-index-'));
+      const index = path.join(tmp, 'index');
+      fs.copyFileSync(await git(root, 'rev-parse', '--path-format=absolute', '--git-path', 'index'), index);
+      const env = { GIT_INDEX_FILE: index };
+      for (const who of ['AUTHOR', 'COMMITTER']) Object.assign(env, { [`GIT_${who}_NAME`]: 'Olympus', [`GIT_${who}_EMAIL`]: 'olympus@localhost' });
+      await gitWith(env, root, 'add', '--update', '--', ':/');
+      const tree = await gitWith(env, root, 'write-tree');
+      commit = await gitWith(env, root, '-c', 'commit.gpgSign=false', 'commit-tree', tree, '-p', tip, '-m', 'Olympus conflict check');
+    }
+    await git(root, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', target, commit);
+    return [];
+  } catch (err) {
+    if (err.code !== 1 || !err.stdout) return [];   // could not tell; merging checks again
+    return [...new Set(err.stdout.split('\0').slice(1).filter(Boolean))];
+  } finally {
+    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+// What the button and the sidebar show, without the diff itself:
+//   none | changed (not committed) | ready (committed, not merged) | conflict | merged
+async function worktreeState(w) {
+  await checkWorktree(w);
+  const { root, target, base } = w;
+  const [tip, changes] = await Promise.all([head(root), status(root)]);
+  let destination = null;
+  if (target) try { destination = await git(root, 'rev-parse', '--verify', '--quiet', `refs/heads/${target}`); } catch { /* deleted */ }
+  const since = destination ? await git(root, 'merge-base', destination, tip) : base;
+  if (since === tip && !changes) return { state: tip === base ? 'none' : 'merged', files: 0 };
+  const files = (await changedFiles(root, since)).length;
+  if (destination && (await conflictsWith(root, destination, tip, since, !!changes)).length) return { state: 'conflict', files };
+  return { state: changes ? 'changed' : 'ready', files };
+}
+
 async function reviewWorktree(w, paths) {
   await checkWorktree(w);
   const { source, root, target, base } = w;
@@ -94,22 +157,26 @@ async function reviewWorktree(w, paths) {
   const since = targetOK ? await git(root, 'merge-base', destination, tip) : base;
   let diff;
   try {
-    diff = await git(root, 'diff', '--no-color', '--no-ext-diff', '--no-textconv', since, '--');
+    diff = await git(root, 'diff', '--no-color', '--no-renames', '--no-ext-diff', '--no-textconv', since, '--');
   } catch (err) {
     if (err.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw err;
     diff = err.stdout;
   }
   const merged = since === tip && targetOK;
+  const [files, conflicts] = await Promise.all([
+    changedFiles(root, since), targetOK ? conflictsWith(root, destination, tip, since, !!changes) : [],
+  ]);
   const blocked = !targetOK ? 'The original folder must still be on its original named branch.'
-    : await status(source) ? 'Commit or stash changes in the original folder before merging.'
-    : merged && !changes ? 'No changes to merge.' : '';
+    : merged && !changes ? 'No changes to merge.'
+    : conflicts.length ? `There are conflicts with ${target}. Ask this session to merge ${target} and resolve them, then review again.`
+    : await status(source) ? 'Commit or stash changes in the original folder before merging.' : '';
   const [pending, index] = changes ? await Promise.all([
     pendingFiles(root), git(root, 'diff', '--cached', '--raw', '--no-abbrev', '-z'),
   ]) : [[], ''];
   if (paths) for (const [name] of pending) paths.push(name);
   const token = crypto.createHash('sha256').update(JSON.stringify([tip, destination, checkedOut, changes, diff, pending, index])).digest('hex');
   const limit = 180000;
-  return { token, tip, destination, merged, blocked, changes,
+  return { token, tip, destination, merged, blocked, changes, files, conflicts, untouched: tip === base && !changes,
     diff: diff.length > limit ? diff.slice(0, limit) + '\n… Preview truncated' : diff };
 }
 
@@ -169,4 +236,4 @@ async function changeWorktree(w, action, token, trashItem) {
   return 'Merged ' + branch + ' into ' + target + '. The worktree is still available.';
 }
 
-module.exports = { sourceInfo, status, addWorktree, reviewWorktree, changeWorktree };
+module.exports = { sourceInfo, status, addWorktree, worktreeState, reviewWorktree, changeWorktree };

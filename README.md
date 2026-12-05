@@ -15,11 +15,15 @@ A local desktop workspace for Claude Code and Codex, built around long-running c
 
 Each conversation keeps one agent process for as long as you talk to it. Messages you send while it is working wait in a queue and go out when the turn ends. When the agent wants to run a command, change a file, or ask you something, a card appears in the conversation and it waits for your answer. An idle agent is put to sleep after an hour and wakes with the full conversation on your next message.
 
+Sending a message moves it to the top of the conversation and leaves room below for the work. When that no longer fits, the view follows the current step. A reply taller than the screen stops at its start. Scroll up to stop following; the round ↓ button goes back to the end and shows a dot when something new has arrived.
+
 Olympus uses the sign-ins you already have, so it runs on your existing subscriptions. It cannot read chats from the Claude or ChatGPT apps; those live on their servers.
 
 ## Projects and sessions
 
 Choose **New session** (⌘N or Ctrl+N) for a standalone session, or use **+** beside a project to start there. **Terminals**, **History** and **Settings** are at the bottom of the sidebar. Search the sidebar by title, project, provider or folder with ⌘K or Ctrl+K. **History** also searches the contents of saved CLI transcripts.
+
+The icons at the top right of a session continue it in a terminal, archive it or delete it. **Archive** moves it to **Archived** at the bottom of the sidebar and ends its idle agent process. Nothing is deleted, and it returns to the list when you send a message or use the same button again. **Delete** removes the conversation and its saved file versions from Olympus for good, and moves attachments to the Trash. Both keep your working files and the transcript the CLI saved.
 
 - Use **+** beside **Projects** to create a project. Its optional folder becomes the default for new sessions and terminals.
 - Before your first message, **Add folder** (the folder icon in the message box) selects the working folder. Use **×** to clear it, even inside a project. **Session options** also lets you choose a model, title, additional folders or an isolated Git worktree.
@@ -50,7 +54,9 @@ Choose **Settings → Sessions → Worktree mode** or override it for one new se
 
 Worktrees start at the current commit. By default, Olympus places them under `<repo>-worktrees/` beside the repository. To keep them inside a repository, add `/.local/` to its Git ignore rules and create `.local/worktrees/` at the repository root. Olympus uses that directory when both folders are real directories and Git ignores the worktree location.
 
-**Review changes** shows tracked differences and lists untracked files by name. Confirm a local merge only after reviewing the files. **Commit & merge** includes all listed changes. **Discard** moves the checkout to Trash and keeps the conversation for reference. Unmerged branches are retained. Deleting a conversation leaves its worktree on disk.
+The branch button at the top of a worktree session shows what is left to do: **files changed** (not committed), **Ready to merge**, **Conflicts**, **Merged ✓**, or just the icon when nothing changed. Sessions with unmerged work also carry a branch mark in the sidebar. Git reads this on your machine when a turn ends, a session opens or you return to the window.
+
+Click it to **Review changes**: whether it can be merged, and each changed file, which opens to its differences. New, untracked files are listed by name. Confirm a local merge only after reviewing the files. **Commit & merge** includes all listed changes. **Discard** moves the checkout to Trash and keeps the conversation for reference. Unmerged branches are retained. Once everything is merged, **Clean up** does the same to free disk space. Deleting a conversation leaves its worktree on disk.
 
 Read-only sessions can run alongside writers. Scheduling compares matching real paths across projects in this app instance. Parent and child directories, terminals, other programs, ports and databases can still overlap.
 
@@ -136,6 +142,7 @@ After "too many requests" Olympus waits as long as the service asks (5 minutes a
 npm test                 # unit tests: parsers, history, sessions, queue, approvals, usage
 npx electron test/e2e/dev.js  # Dev data isolation and live updates in a temporary profile
 npm run test:sdk         # real Agent SDK + bundled Claude Code against a fake Messages API
+npx electron test/e2e/follow.js --out=/tmp/w   # where a conversation scrolls as you send, read and get answers
 npx electron test/e2e/run.js --out=/tmp/x   # drives the whole app, saves screenshots
 npx electron test/e2e/workspace.js --out=/tmp/workspace  # tabs, file tree, pinning and session switching
 npx electron test/e2e/titles.js  # scripted topic changes, visible titles and alias search

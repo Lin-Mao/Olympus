@@ -2,6 +2,8 @@
 import { esc } from './md.js';
 import { agentMark } from './icons.js';
 import { cardText } from './session-card.js';
+import { treeMark } from './worktree.js';
+import { compareSessions } from '../session-pins.mjs';
 
 const api = window.olympus;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -17,6 +19,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
   const list = $('#session-list');
   const search = $('#session-search');
   const folded = new Set();
+  let showArchived = false;
   const project = (id) => state.projects.find((p) => p.id === id);
   const pinnedFirst = (a, b) => Number(!!b.pinned) - Number(!!a.pinned);
   const projects = () => [...state.projects].sort((a, b) => pinnedFirst(a, b) || a.name.localeCompare(b.name));
@@ -44,13 +47,15 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       : !terminal ? esc(when.replace('just now', 'now').replace(' ago', ''))
       : t.status === 'exited' ? 'Exited' : t.agent === 'shell' ? '' : icon('terminal');
     const tip = [t.title, cardText(t.card), status || (terminal ? 'Terminal' : when)].filter(Boolean).join('\n\n');
-    return `<div class="session-row ${active === t.id ? 'selected' : ''}" data-session="${t.id}">
+    const pin = t.pinned ? 'Unpin' : 'Pin to top';
+    return `<div class="session-row${t.pinned ? ' pinned' : ''}${active === t.id ? ' selected' : ''}" data-session="${t.id}">
       <button class="session-open" data-action="open" title="${esc(tip)}">
         ${t.agent === 'shell' ? icon('terminal') : agentMark(t.agent)}
         <span class="session-title">${esc(t.title)}</span>
-        ${t.pinned ? icon('pin') : ''}
-        <span class="session-end">${end}</span>
+        ${treeMark(state.trees.get(t.id))}
       </button>
+      <button class="library-action" data-action="pin" title="${pin}" aria-label="${pin} · ${esc(t.title)}" aria-pressed="${!!t.pinned}">${icon('pin')}</button>
+      <span class="session-end" data-action="open">${end}</span>
       <button class="library-action" data-action="edit" title="Rename, pin or move session" aria-label="Edit session">•••</button>
     </div>`;
   }
@@ -58,12 +63,14 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
   function render() {
     const q = search.value.toLowerCase().trim();
     const groups = new Map([[null, []]]);
+    const archived = [];
     const sessions = [...state.tasks.values(), ...Array.from(state.terms.values(), ({ info }) =>
       ({ ...info, terminal: true, agent: info.kind, status: info.exited ? 'exited' : 'live' }))];
-    sessions.sort((a, b) => pinnedFirst(a, b) || (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
+    sessions.sort(compareSessions);
     for (const t of sessions) {
       const p = project(t.projectId);
       if (q && ![t.title, ...(t.titleAliases || []), t.agent, t.terminal ? 'terminal' : 'session', t.cwd, ...(t.addDirs || []), p?.name, t.card?.goal, t.card?.progress].some((v) => v?.toLowerCase().includes(q))) continue;
+      if (t.archived) { archived.push(t); continue; }
       const key = p?.id || null;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(t);
@@ -94,8 +101,33 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     const recent = groups.get(null);
     if (recent.length || !q) html += '<div class="library-section">Recents</div>' + (recent.map(row).join('') ||
       '<div class="empty-note">Sessions without a project appear here.</div>');
-    if (q && !shown && !recent.length) html += '<div class="empty-note">No matching projects or sessions.</div>';
+    if (archived.length) {
+      const open = showArchived || !!q;
+      html += `<button class="archived-toggle" data-action="archived" aria-expanded="${open}"><span class="chevron">›</span>Archived<span class="count">${archived.length}</span></button>`
+        + (open ? archived.map(row).join('') : '');
+    }
+    if (q && !shown && !recent.length && !archived.length) html += '<div class="empty-note">No matching projects or sessions.</div>';
     list.innerHTML = html;
+  }
+
+  async function updateSession(t, patch) {
+    const terminal = state.terms.get(t.id);
+    const updated = await attempt(() => terminal
+      ? api.terms.update(t.id, { title: t.title, projectId: t.projectId, ...patch })
+      : api.tasks.update(t.id, patch));
+    if (!updated) return null;
+    if (terminal) {
+      terminal.info = updated;
+      if (state.activeTerm === t.id) $('#term-project').value = updated.projectId || '';
+      renderTabs();
+    } else state.tasks.set(t.id, updated);
+    return updated;
+  }
+
+  async function togglePin(t, keyboard) {
+    if (!await updateSession(t, { pinned: !t.pinned })) return;
+    render();
+    if (keyboard) $(`[data-session="${t.id}"] [data-action="pin"]`, list)?.focus();
   }
 
   function editSession(t) {
@@ -107,19 +139,13 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       <label class="field check"><input type="checkbox" id="session-pin" ${t.pinned ? 'checked' : ''}><span>Pin to the top of this group</span></label>`, {
       okLabel: 'Save',
       onOk: async (m) => {
-        const manager = terminal ? api.terms : api.tasks;
         // A card may rename the session while this dialog is open. Saving only
         // a pin or project change must not turn the old label into a manual title.
         const title = $('#session-title', m).value.trim();
-        const updated = await attempt(() => manager.update(t.id, {
-          ...(terminal || title !== t.title ? { title } : {}), pinned: $('#session-pin', m).checked, projectId: $('#session-project', m).value || null,
-        }));
+        const updated = await updateSession(t, {
+          ...(title !== t.title ? { title } : {}), pinned: $('#session-pin', m).checked, projectId: $('#session-project', m).value || null,
+        });
         if (!updated) return false;
-        if (terminal) {
-          terminal.info = updated;
-          if (state.activeTerm === t.id) $('#term-project').value = updated.projectId || '';
-          renderTabs();
-        } else state.tasks.set(t.id, updated);
         reveal(updated.projectId);
       },
     });
@@ -223,8 +249,12 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
         if (search.value) { search.value = ''; folded.add(pid); }
         else if (folded.has(pid)) folded.delete(pid); else folded.add(pid);
         return render();
+      case 'archived':
+        if (search.value) { search.value = ''; showArchived = false; } else showArchived = !showArchived;
+        return render();
       case 'open': return openSession(id);
       case 'new': return newSession(pid);
+      case 'pin': return togglePin(state.tasks.get(id) || state.terms.get(id).info, e.detail === 0);
       case 'edit': return editSession(state.tasks.get(id) || state.terms.get(id).info);
     }
   };

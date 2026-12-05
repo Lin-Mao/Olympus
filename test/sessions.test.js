@@ -493,3 +493,30 @@ test('Codex thread snapshots recover missing data, deduplicate and carry exact r
   assert.deepStrictEqual(usage(230, 250), [1430, null]);
   assert.deepStrictEqual(usage(10, 5), [1440, null]);
 });
+
+test('only activity in a conversation moves its time and place in the list', async () => {
+  const tm = manager({ maxParallel: 2 });
+  const old = tm.create({ prompt: 'hello' });
+  await until(() => tm.get(old.id).status === 'done' && tm.get(old.id).context);
+  const recent = tm.create({ prompt: 'hello again' });
+  await until(() => tm.get(recent.id).status === 'done' && tm.get(recent.id).context);
+  const at = tm.get(old.id).updatedAt;
+  const order = () => tm.list().map((t) => t.id);
+  await sleep(20);
+  await tm.configure(old.id, { model: 'opus' });
+  tm.update(old.id, { title: 'Renamed', pinned: true });
+  tm.closeSession(old.id);   // what falling asleep does
+  assert.strictEqual(tm.get(old.id).live, false);
+  assert.strictEqual(tm.get(old.id).updatedAt, at);
+  assert.deepStrictEqual(order(), [recent.id, old.id]);
+  // A session saved by a version that counted falling asleep is put right when it is loaded.
+  const file = path.join(tm.dir, old.id, 'task.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), updatedAt: at + 30 * 60000 }));
+  const again = new TaskManager(path.dirname(tm.dir), tm.settings, { sessionFactory: fake.createSession });
+  assert.ok(Math.abs(again.get(old.id).updatedAt - at) < 1000);
+  // A new message counts.
+  tm.send(old.id, 'one more');
+  assert.ok(tm.get(old.id).updatedAt > at);
+  assert.deepStrictEqual(order(), [old.id, recent.id]);
+  await until(() => tm.get(old.id).status === 'done');
+});

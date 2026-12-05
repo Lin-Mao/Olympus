@@ -6,6 +6,8 @@
 //   "script ..."   -> makes chart.svg without a tool call (like a shell command would)
 //   "docs ..."     -> makes notes.md (math, Mermaid, a table), data.csv and figure.svg
 //   "draw ..."     -> replies with an HTML code block
+//   "long ..."     -> answers with more than a screen of text
+//   "work ..."     -> several steps with notes between them, one stage per next()
 //   anything else  -> answers right away
 const { EventEmitter } = require('events');
 const crypto = require('crypto');
@@ -88,9 +90,31 @@ class FakeSession extends EventEmitter {
         require('fs').writeFileSync(require('path').join(this.task.cwd, 'chart.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
         reply();
       }, 20);
+    } else if (/^long/i.test(text)) {
+      this.turn.replyText = Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1} of ${text}.`).join('\n\n');
+      setTimeout(reply, 30);
+    } else if (/^work/i.test(text)) {
+      this.work(turn, reply, /fail/i.test(text));
     } else {
       setTimeout(reply, /^slow/i.test(text) ? 600 : 30);
     }
+  }
+  // Steps with progress notes between them; `next()` moves on, so a test can look at each stage.
+  work(turn, reply, fail) {
+    const ev = (e) => this.emit('event', e);
+    const run = (id, name, summary, detail) => ev({ kind: 'tool', id, name, summary, detail });
+    const done = (id, isError = false) => ev({ kind: 'tool_result', id, text: isError ? 'exit 1' : 'fine', isError });
+    const note = (t) => ev({ kind: 'text', text: t });
+    const file = (n) => require('path').join(this.task.cwd, n);
+    const stages = [
+      () => { note('I will look at the layout first.'); run('1', 'Read', file('app.js'), { file_path: file('app.js') }); },
+      () => { done('1'); run('2', 'Bash', 'cd /w && npm test', { command: 'cd /w && npm test', description: 'Run the unit tests' }); },
+      () => { done('2', true); run('3', 'Edit', file('app.js'), { file_path: file('app.js') }); done('3'); run('4', 'Shell', `/bin/zsh -lc 'npm test'`); },
+      () => { done('4'); note('The tests pass. Next I will check that tabs come back after a restart.'); run('5', 'Bash', 'npm run e2e', { command: 'npm run e2e', description: 'Check tabs after a restart' }); },
+      ...(fail ? [] : [() => { done('5'); turn.replyText = 'Split view works, and each side keeps its own tabs.'; reply(); }]),
+    ];
+    this.next = () => stages.shift()?.();
+    this.next();
   }
   respond(id, r) {
     const fn = this.pending.get(id);

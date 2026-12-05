@@ -96,7 +96,7 @@ app.whenReady().then(async () => {
   settings = new Settings(dataDir, dev?.defaults);
   tasks = new TaskManager(dataDir, settings, { trashItem: (p) => shell.trashItem(p) });
   preview.register({ tasks, artifacts: tasks.artifacts });
-  terms = new TerminalManager(settings);
+  terms = new TerminalManager(settings, tasks.pins);
 
   models = new ModelCatalog({ dataDir, getEnv, resolveAgents, settings });
   cards = new SessionCards({ tasks, settings, getEnv, resolveAgents, models });

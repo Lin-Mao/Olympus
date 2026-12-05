@@ -75,6 +75,7 @@ app.once('browser-window-created', (_e, win) => {
     for (const theme of ['light', 'dark']) {
       nativeTheme.themeSource = theme;
       await shot('live-queue-' + theme);
+      assert.equal(await js("return getComputedStyle($('.live-legend .queued')).backgroundColor"), 'rgb(112, 141, 166)');
       assert.deepEqual(await js(`const c = getComputedStyle($('.live-strip .queued'));
         return [c.backgroundColor, c.height, getComputedStyle($('.live-state .queued')).borderTopColor];`),
       ['rgb(112, 141, 166)', '13px', 'rgb(112, 141, 166)']);

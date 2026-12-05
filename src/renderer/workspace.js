@@ -85,7 +85,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       const tab = w.current(i);
       if (!w.current(1 - i) && w.group(i).length === 1) {
         if (tab.chat === 'new') {
-          const other = [...state.tasks.values()].find(t => (t.projectId || null) === pid);
+          const other = [...state.tasks.values()].find(t => !t.archived && (t.projectId || null) === pid);
           if (other) select(other.id, pid, 1 - i);
           else { toggleFiles(true); explorer.search(); toast('Choose a file to view beside this chat.'); }
         }
@@ -122,7 +122,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     if (!w) return;
     try {
       localStorage.setItem(STORAGE, JSON.stringify({ pid, spaces: [...spaces] }, (key, val) =>
-        ['closed', 'versions', 'bust', 'stamp', 'autoTurn', 'suppressed'].includes(key) ? undefined : val));
+        ['closed', 'versions', 'bust', 'stamp', 'autoTurn', 'suppressed', 'pin', 'news'].includes(key) ? undefined : val));
     } catch { /* Unavailable storage must not block a chat. */ }
   }
   function save() { clearTimeout(saveTimer); saveTimer = setTimeout(persist, 180); }

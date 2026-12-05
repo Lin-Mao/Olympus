@@ -13,8 +13,9 @@ const path = require('path');
 const { getEnv, resolveAgents } = require('./env');
 const { createSession } = require('./sessions');
 const { Projects, projectContext } = require('./projects');
+const { SessionPins, compareSessions } = require('../session-pins.mjs');
 const { worktreeMode } = require('./settings');
-const { sourceInfo, status, addWorktree, reviewWorktree, changeWorktree } = require('./worktrees');
+const { sourceInfo, status, addWorktree, worktreeState, reviewWorktree, changeWorktree } = require('./worktrees');
 const { normalizeLevel } = require('./sessions/policy');
 const { ArtifactStore, isDocument, relInside, changedSince, kindOf } = require('./artifacts');
 const { saveUploads, withAttachmentNote, safeName, PREFIX: UPLOADS } = require('./attachments');
@@ -139,6 +140,7 @@ class TaskManager extends EventEmitter {
     this.suggestTitle = suggestTitle;
     this.trashItem = trashItem || null;
     this.tasks = new Map();     // id -> record
+    this.pins = new SessionPins();
     this.live = new Map();      // id -> { session, idleTimer }
     this.queue = [];            // task ids waiting for a free slot
     this.worktreeOps = new Map(); // session -> paths reserved during merge or cleanup
@@ -155,7 +157,7 @@ class TaskManager extends EventEmitter {
         t.openRequests = [];
         t.pending = t.pending || [];
         t.live = false;
-        t.pinned = !!t.pinned;
+        this.pins.restore(t);
         if (!this.projects.items.some((p) => p.id === t.projectId)) t.projectId = null;
         // A legacy Chat may have a dormant write permission saved for a mode switch.
         t.autonomy = t.mode === 'chat' || t.autonomy === 'chat' ? 'read' : normalizeLevel(t.autonomy);
@@ -172,6 +174,9 @@ class TaskManager extends EventEmitter {
         if (t.costUsd && t.reported?.costUsd === undefined) {   // running totals used to be added up
           for (const e of events) if (e.kind === 'usage') addTotal(t, 'costUsd', e.costUsd);
         }
+        // Going to sleep used to count as activity. Go by what last happened in the conversation.
+        const last = Math.max(0, ...[events.at(-1), ...t.pending].map((e) => e?.t || 0));
+        if (last) t.updatedAt = last;
         if (t.ownFolder) removeIfEmpty(t.cwd);
         this.tasks.set(t.id, t);
       } catch { /* ignore broken entries */ }
@@ -187,7 +192,10 @@ class TaskManager extends EventEmitter {
     } catch { return []; }
   }
 
-  save(task, at = Date.now()) {
+  // updatedAt is when something last happened in the conversation: it is the time shown in the sidebar
+  // and the order of the list. Only activity moves it (appendEvent, or `at`), not every save, so going
+  // to sleep, a new model or a pin leaves it alone.
+  save(task, at = task.updatedAt || Date.now()) {
     task.updatedAt = at;
     task.live = this.live.has(task.id);
     fs.mkdirSync(path.join(this.dir, task.id), { recursive: true });
@@ -195,19 +203,18 @@ class TaskManager extends EventEmitter {
     this.emit('task', task);
   }
 
-  // The session card is background work: it must not move the session up the list.
   setCard(id, card, decision) {
     const t = this.must(id);
     if (card && card.turn !== t.turns) return null;
-    const at = t.updatedAt;
     if (decision && this.settings.get().sessionCards) applyTitle(t, decision);
     if (card) t.card = card;
-    this.save(t, at);
+    this.save(t);
     return t;
   }
 
   appendEvent(task, ev) {
     ev.t = ev.t || Date.now();
+    task.updatedAt = ev.t;
     task.seq = (task.seq || 0) + 1;
     ev.seq = task.seq;   // lets the UI drop events it already has
     fs.appendFileSync(path.join(this.dir, task.id, 'events.jsonl'), JSON.stringify(ev) + '\n');
@@ -222,11 +229,13 @@ class TaskManager extends EventEmitter {
 
   update(id, patch) {
     const t = this.must(id);
+    if (patch.archived !== undefined) return this.setArchived(t, !!patch.archived);
     const title = patch.title === undefined ? t.title : patch.title.trim();
     if (!title || title.length > 200) throw new Error('Enter a session title of up to 200 characters.');
     if (patch.addDirs !== undefined && BUSY.has(t.status)) throw new Error('Wait for the current turn to finish before changing folders.');
     const dirs = patch.addDirs === undefined ? null : sessionFolders(t.cwd, patch.addDirs);
-    if (patch.projectId !== undefined && patch.projectId !== t.projectId) {
+    const moved = patch.projectId !== undefined && patch.projectId !== t.projectId;
+    if (moved) {
       if (BUSY.has(t.status)) throw new Error('Wait for the current turn to finish before moving the session.');
       t.projectId = this.projects.get(patch.projectId)?.id || null;
     }
@@ -241,18 +250,32 @@ class TaskManager extends EventEmitter {
       delete t.titleTurn;
       delete t.titleAliases;
     }
-    if (patch.pinned !== undefined) t.pinned = !!patch.pinned;
-    this.save(t);
+    this.pins.update(t, patch.pinned, moved);
+    // Editing sidebar metadata is not conversation activity.
+    this.save(t, dirs ? undefined : t.updatedAt || t.createdAt);
+    return t;
+  }
+
+  // Archiving only takes a session out of the list and ends its idle process. Everything it has stays,
+  // and the next message brings it back (kick). It is not activity, so the time stays too.
+  setArchived(t, archived) {
+    if (archived && (BUSY.has(t.status) || this.worktreeOps.has(t.id))) throw new Error('Wait for the current turn to finish before archiving.');
+    const at = t.updatedAt;
+    if (archived) {
+      t.archived = true;
+      this.closeSession(t.id, { keepFolder: true });
+    } else delete t.archived;
+    this.save(t, at);
     return t;
   }
 
   removeProject(id) {
     this.projects.remove(id);
-    for (const t of this.tasks.values()) {
-      if (t.projectId === id) {
-        t.projectId = null;
-        this.save(t);
-      }
+    const members = [...this.tasks.values()].filter((t) => t.projectId === id);
+    for (const t of members.sort(compareSessions)) {
+      t.projectId = null;
+      this.pins.update(t, t.pinned, true);
+      this.save(t, t.updatedAt || t.createdAt);
     }
   }
 
@@ -380,7 +403,7 @@ class TaskManager extends EventEmitter {
     const task = this.must(id);
     if (task.worktree?.removed || this.worktreeOps.has(id)) throw new Error('This worktree is unavailable.');
     task.pending.push({ id: crypto.randomUUID(), ...this.message(task, text, attachments), t: Date.now() });
-    this.save(task);
+    this.save(task, Date.now());
     if (!BUSY.has(task.status)) this.kick(id);
     return task;
   }
@@ -461,6 +484,7 @@ class TaskManager extends EventEmitter {
     const task = this.must(id);
     const w = task.worktree;
     if (!w || w.removed) throw new Error('No managed worktree for this session.');
+    if (action === 'state') return this.worktreeOps.has(id) ? null : worktreeState(w);
     if (action === 'review') return reviewWorktree(w);
     if (!['merge', 'commit-merge', 'discard'].includes(action)) throw new Error('Unknown worktree action.');
     if (BUSY.has(task.status) || task.pending.length) throw new Error('Finish the session and its queued messages first.');
@@ -493,6 +517,7 @@ class TaskManager extends EventEmitter {
   kick(id) {
     const task = this.tasks.get(id);
     if (!task || !task.pending.length || (BUSY.has(task.status) && task.status !== 'queued')) return;
+    delete task.archived;
     const wait = this.waitReason(task);
     if (wait) {
       if (!this.queue.includes(id)) this.queue.push(id);
@@ -687,7 +712,7 @@ class TaskManager extends EventEmitter {
       if (t.status === 'stopping' || interrupted) t.status = 'stopped';
       else t.status = isError ? 'failed' : 'done';
       t.error = t.status === 'failed' ? (text || 'The agent reported an error.') : null;
-      this.save(t);
+      this.save(t, Date.now());
       if (t.status === 'done' || t.status === 'failed') this.emit('attention', t, t.status);
       if (t.status === 'done' && t.pending.length) setTimeout(() => this.kick(id), 50);
       else this.scheduleIdle(id);
@@ -823,7 +848,7 @@ class TaskManager extends EventEmitter {
     if (!BUSY.has(t.status)) return;
     const e = this.live.get(id);
     t.status = 'stopping';
-    this.save(t);
+    this.save(t, Date.now());
     if (!e || this.turnInfo.get(id)?.starting) {
       this.turnInfo.delete(id);
       this.closeSession(id);

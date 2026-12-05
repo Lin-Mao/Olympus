@@ -1,0 +1,111 @@
+// Where a conversation is scrolled to. Sending a message moves it to the top, with room left below
+// for the work to fill. Once that no longer fits on screen the view follows the end instead, so the
+// current step stays visible. A reply taller than the screen stops at its start. Scrolling up stops
+// all of this; the round button, or scrolling back down, starts it again.
+const END = 30;          // this close to the end counts as being there
+export const TOP = 14;   // space above a message or reply that was scrolled to
+
+// list: the timeline. button: goes back to the end. steps: see steps.js.
+// view: kept by the caller because the conversation is drawn again whenever its state changes:
+//   { pin: key of the message to keep at the top, reading: where you are when not following, news }
+export function createFollow({ list, button, steps, view }) {
+  const padding = parseFloat(getComputedStyle(list).paddingBottom) || 0;
+  let last = list.scrollTop;   // to tell scrolling from content growing
+  let ready = false;           // false while the conversation is being drawn
+  let held = null;             // scroll position set here for view.reading, not by you
+
+  const atEnd = () => list.scrollHeight - list.scrollTop - list.clientHeight < END;
+  const find = (key) => key && list.querySelector(`:scope > [data-key="${key}"]`);
+
+  // Leave exactly enough room that the end of the list puts the pinned message at the top.
+  function room() {
+    const pin = find(view.pin);
+    const end = list.lastElementChild;
+    const used = pin ? end.getBoundingClientRect().bottom - pin.getBoundingClientRect().top + parseFloat(getComputedStyle(end).marginBottom) : 0;
+    const space = pin ? Math.max(0, list.clientHeight - TOP - used - padding) : 0;
+    list.style.paddingBottom = space ? `${padding + space}px` : '';
+  }
+
+  function paint() {
+    button.hidden = !view.reading;
+    button.classList.toggle('news', !!view.news);
+    button.classList.toggle('needs', !!list.querySelector('.ev.req.open'));
+    button.title = button.ariaLabel = view.news ? 'New below · go to the end' : 'Go to the end';
+  }
+
+  function toEnd() {
+    view.reading = null;
+    view.news = false;
+    held = null;
+    room();
+    list.scrollTop = list.scrollHeight;
+    last = list.scrollTop;
+    paint();
+  }
+
+  // After anything changed: stay at the end, or leave the view where you are reading.
+  function sync() {
+    if (!ready || !list.clientHeight) return;
+    remember();   // you may have scrolled since the last scroll event
+    if (view.reading) { room(); paint(); } else toEnd();
+  }
+
+  // Note where you are, unless it is where this file put you.
+  function remember() {
+    if (!ready || !list.clientHeight) return;
+    const top = list.scrollTop;
+    const moved = Math.abs(top - last) > 1;
+    last = top;
+    if (held !== null && Math.abs(top - held) < 2) return;
+    held = null;
+    if (atEnd()) { view.reading = null; view.news = false; } else if (view.reading || moved) view.reading = steps.anchor();
+    paint();
+  }
+
+  function hold() { held = last = list.scrollTop; paint(); }
+
+  list.addEventListener('scroll', remember, { passive: true });
+  // Opening or closing a line is reading too, if it pushes the end out of view.
+  list.addEventListener('click', (e) => {
+    if (!e.target.closest('.fold-line')) return;
+    room();
+    held = null;
+    if (atEnd()) view.reading = null; else view.reading = steps.anchor();
+    last = list.scrollTop;
+    paint();
+  });
+  button.onclick = toEnd;
+  // The padding above is not a resize, so watch the outer box.
+  new ResizeObserver(() => requestAnimationFrame(sync)).observe(list, { box: 'border-box' });
+
+  return {
+    sync, remember,
+    // A message you sent. `own`: just now, so go there even if you were reading further up.
+    sent(node, own) {
+      if (view.reading && !own) { view.news = true; return; }
+      view.pin = node.dataset.key;
+      toEnd();
+    },
+    // Something new in the list. Long text is shown from its start.
+    added(node) {
+      if (view.reading) { view.news = true; return; }
+      if (!node?.matches('.text') || node.offsetHeight + TOP + padding <= list.clientHeight) return;
+      room();
+      list.scrollTop += node.getBoundingClientRect().top - list.getBoundingClientRect().top - TOP;
+      view.reading = { key: node.dataset.key, top: TOP };
+      hold();
+    },
+    // Folding the steps of a turn moves everything: keep the line you are on in place.
+    during(change) {
+      change();
+      room();
+      if (view.reading && steps.restore(view.reading)) hold();
+    },
+    // Drawn again: back to where you were.
+    restore() {
+      ready = true;
+      room();
+      if (view.reading && steps.restore(view.reading)) hold(); else toEnd();
+    },
+  };
+}

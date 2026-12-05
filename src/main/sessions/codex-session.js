@@ -10,6 +10,12 @@ function joinText(parts) {
   return (Array.isArray(parts) ? parts : []).map((p) => (typeof p === 'string' ? p : p?.text || '')).filter(Boolean).join('\n');
 }
 
+// Codex says which commands only read, list or search; the rest are 'unknown'.
+function commandActions(item) {
+  const actions = (item.commandActions || []).map(({ type, name, path, query }) => ({ type, name, path, query }));
+  return actions.length ? { actions } : {};
+}
+
 // Turn app-server notifications into the common event shape used by the UI.
 class CodexMapper {
   constructor() { this.lastMessage = ''; this.changes = new Map(); }
@@ -17,7 +23,7 @@ class CodexMapper {
     const item = p.item || {};
     if (method === 'item/started') {
       switch (item.type) {
-        case 'commandExecution': return [{ kind: 'tool', id: item.id, name: 'Shell', summary: item.command || '' }];
+        case 'commandExecution': return [{ kind: 'tool', id: item.id, name: 'Shell', summary: item.command || '', ...commandActions(item) }];
         case 'mcpToolCall': return [{ kind: 'tool', id: item.id, name: `${item.server || 'mcp'}.${item.tool || ''}`, summary: '', detail: item.arguments }];
         case 'webSearch': return [{ kind: 'tool', id: item.id, name: 'WebSearch', summary: item.query || '' }];
         case 'fileChange': this.changes.set(item.id, item.changes || []); return [];

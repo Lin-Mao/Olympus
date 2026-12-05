@@ -1,6 +1,6 @@
 // Thin marks beside a conversation, one for each message you sent: hover to read how it starts,
 // click to go there. The one you are reading is darker.
-const TOP = 14;   // space left above a message after a jump
+import { TOP } from './follow.js';
 
 // list: the scrolling timeline. nav: the empty column beside it. Returns refresh(), to call when
 // messages are added.
