@@ -17,6 +17,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
   const list = $('#session-list');
   const search = $('#session-search');
   const folded = new Set();
+  let showArchived = false;
   const project = (id) => state.projects.find((p) => p.id === id);
   const pinnedFirst = (a, b) => Number(!!b.pinned) - Number(!!a.pinned);
   const projects = () => [...state.projects].sort((a, b) => pinnedFirst(a, b) || a.name.localeCompare(b.name));
@@ -58,12 +59,14 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
   function render() {
     const q = search.value.toLowerCase().trim();
     const groups = new Map([[null, []]]);
+    const archived = [];
     const sessions = [...state.tasks.values(), ...Array.from(state.terms.values(), ({ info }) =>
       ({ ...info, terminal: true, agent: info.kind, status: info.exited ? 'exited' : 'live' }))];
     sessions.sort((a, b) => pinnedFirst(a, b) || (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
     for (const t of sessions) {
       const p = project(t.projectId);
       if (q && ![t.title, ...(t.titleAliases || []), t.agent, t.terminal ? 'terminal' : 'session', t.cwd, ...(t.addDirs || []), p?.name, t.card?.goal, t.card?.progress].some((v) => v?.toLowerCase().includes(q))) continue;
+      if (t.archived) { archived.push(t); continue; }
       const key = p?.id || null;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(t);
@@ -94,7 +97,12 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     const recent = groups.get(null);
     if (recent.length || !q) html += '<div class="library-section">Recents</div>' + (recent.map(row).join('') ||
       '<div class="empty-note">Sessions without a project appear here.</div>');
-    if (q && !shown && !recent.length) html += '<div class="empty-note">No matching projects or sessions.</div>';
+    if (archived.length) {
+      const open = showArchived || !!q;
+      html += `<button class="archived-toggle" data-action="archived" aria-expanded="${open}"><span class="chevron">›</span>Archived<span class="count">${archived.length}</span></button>`
+        + (open ? archived.map(row).join('') : '');
+    }
+    if (q && !shown && !recent.length && !archived.length) html += '<div class="empty-note">No matching projects or sessions.</div>';
     list.innerHTML = html;
   }
 
@@ -222,6 +230,9 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       case 'fold':
         if (search.value) { search.value = ''; folded.add(pid); }
         else if (folded.has(pid)) folded.delete(pid); else folded.add(pid);
+        return render();
+      case 'archived':
+        if (search.value) { search.value = ''; showArchived = false; } else showArchived = !showArchived;
         return render();
       case 'open': return openSession(id);
       case 'new': return newSession(pid);

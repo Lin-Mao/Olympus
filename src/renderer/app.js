@@ -7,7 +7,7 @@ import { agentIcon, agentMark, decorateIcons } from './icons.js';
 import { createModelPicker } from './model-picker.js';
 import { esc, renderMarkdown, renderMessage } from './md.js';
 import { createWorkspace } from './workspace.js';
-import { previewBlocks, kindOf, kindIcon, kindLabel, fileOnDisk } from './preview.js';
+import { previewBlocks, kindOf, kindIcon, kindLabel, uiIcon, fileOnDisk } from './preview.js';
 
 const api = window.olympus;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -521,13 +521,17 @@ function createChatPane(main, pane) {
     const cost = !t.costUsd ? '' : t.costUsd < 0.01 ? '&lt;$0.01' : `$${t.costUsd.toFixed(2)}`;
     const tokens = (t.inputTokens || t.outputTokens) ? `${tokensText(t.inputTokens || 0)} in · ${tokensText(t.outputTokens || 0)} out` : '';
     const folderName = t.cwd.split('/').filter(Boolean).pop() || t.cwd;
+    const action = (id, icon, label, on) => `<button class="icon-btn" id="${id}" title="${label}" aria-label="${label}" ${on ? '' : 'disabled'}>${uiIcon(icon)}</button>`;
     main.innerHTML = `
       <div class="chat-head">
         <h1 title="${esc(t.title)}">${esc(t.title)}</h1>
         ${t.status === 'waiting' ? '<span class="status-pill waiting">needs you</span>' : ''}
         ${busy ? '<button class="btn small danger" id="c-stop" title="Stop this turn (Esc)">Stop</button>' : ''}
-        <button class="btn small ghost" id="c-term" ${t.sessionId && !busy && !t.worktree?.removed ? '' : 'disabled'} title="Continue this conversation in a terminal">Terminal</button>
-        <button class="btn small ghost" id="c-del" ${busy && t.status !== 'queued' ? 'disabled' : ''}>Delete</button>
+        <span class="chat-actions">
+          ${action('c-term', 'terminal', 'Continue in a terminal', t.sessionId && !busy && !t.worktree?.removed)}
+          ${t.archived ? action('c-archive', 'restore', 'Move back to the session list', true) : action('c-archive', 'archive', 'Archive', !busy)}
+          ${action('c-del', 'trash', 'Delete…', !busy || t.status === 'queued')}
+        </span>
       </div>
       <div class="chat-facts">
         ${agentMark(t.agent, agentLabel(t.agent) + (t.model ? ' · ' + esc(t.model) : ''))}
@@ -553,7 +557,13 @@ function createChatPane(main, pane) {
       const cwd = await attempt(() => api.tasks.release(t.id));
       if (cwd) openTerminal({ kind: t.agent, cwd, projectId: t.projectId, resumeId: t.sessionId, title: `${agentLabel(t.agent)} · ${t.title}` });
     };
-    $('#c-del').onclick = () => modal('Delete conversation?', `<p class="muted">Removes "${esc(t.title)}" from Olympus. ${t.worktree?.removed ? '' : `Files in <code>${esc(tilde(t.cwd))}</code> are kept.`}</p>`, {
+    $('#c-archive').onclick = async () => {
+      const saved = await attempt(() => api.tasks.update(t.id, { archived: !t.archived }));
+      if (saved) toast(saved.archived ? 'Archived. Find it at the bottom of the sidebar.' : 'Back in the session list.');
+    };
+    $('#c-del').onclick = () => modal('Delete conversation?', `
+      <p>“${esc(t.title)}” and its saved file versions will be deleted from Olympus. This cannot be undone.</p>
+      <p class="muted">Attachments go to the Trash.${t.worktree?.removed ? '' : ` Files in <code>${esc(tilde(t.cwd))}</code> are kept.`} ${agentLabel(t.agent)}’s own transcript stays in History.${t.archived ? '' : ' To only clear it from the sidebar, archive it instead.'}</p>`, {
       okLabel: 'Delete', danger: true,
       onOk: async () => { await attempt(() => api.tasks.remove(t.id, workspace.keep(t.id))); },
     });
@@ -1237,7 +1247,7 @@ api.tasks.onUpdate((t) => {
   state.tasks.set(t.id, t);
   // Re-render the header only when something it shows changes; otherwise patch the live parts.
   const changed = !prev || prev.status !== t.status || prev.sessionId !== t.sessionId || prev.title !== t.title || prev.projectId !== t.projectId
-    || prev.worktree?.removed !== t.worktree?.removed
+    || prev.worktree?.removed !== t.worktree?.removed || prev.archived !== t.archived
     || prev.autonomy !== t.autonomy || prev.effort !== t.effort || prev.fast !== t.fast || prev.fastTier !== t.fastTier || prev.ultracode !== t.ultracode
     || JSON.stringify(prev.fastState || null) !== JSON.stringify(t.fastState || null) || prev.live !== t.live || prev.model !== t.model || prev.addDirs.join('\n') !== t.addDirs.join('\n');
   workspace.taskUpdate(t, prev, changed);

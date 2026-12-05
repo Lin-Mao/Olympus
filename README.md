@@ -21,6 +21,8 @@ Olympus uses the sign-ins you already have, so it runs on your existing subscrip
 
 Choose **New session** (⌘N or Ctrl+N) for a standalone session, or use **+** beside a project to start there. **Terminals**, **History** and **Settings** are at the bottom of the sidebar. Search the sidebar by title, project, provider or folder with ⌘K or Ctrl+K. **History** also searches the contents of saved CLI transcripts.
 
+The icons at the top right of a session continue it in a terminal, archive it or delete it. **Archive** moves it to **Archived** at the bottom of the sidebar and ends its idle agent process. Nothing is deleted, and it returns to the list when you send a message or use the same button again. **Delete** removes the conversation and its saved file versions from Olympus for good, and moves attachments to the Trash. Both keep your working files and the transcript the CLI saved.
+
 - Use **+** beside **Projects** to create a project. Its optional folder becomes the default for new sessions and terminals.
 - Before your first message, **Add folder** (the folder icon in the message box) selects the working folder. Use **×** to clear it, even inside a project. **Session options** also lets you choose a model, title, additional folders or an isolated Git worktree.
 - After the first message, **Add folder** gives the current session access to an additional folder on its next turn, subject to the selected permissions. The original working folder, attachments and preview files stay in place. Remove an additional folder with **×**. Earlier messages remain in the conversation.
