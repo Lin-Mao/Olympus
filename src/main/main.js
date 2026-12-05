@@ -14,6 +14,7 @@ const { ModelCatalog } = require('./models');
 const { LiveMonitor } = require('./live');
 const { SessionCards } = require('./session-cards');
 const preview = require('./preview');
+const { Thumbs } = require('./thumbs');
 const { browse, changes, fileStamp, retainTabs, releaseTabs, workspaceRoot } = require('./workspace-files');
 
 const dev = !app.isPackaged && process.argv.includes('--olympus-dev') ? require('../../scripts/dev.cjs') : null;
@@ -179,6 +180,8 @@ app.whenReady().then(async () => {
   // Preview pane
   handle('preview:versions', (id, rel) => tasks.artifactVersions(id, rel));
   handle('preview:inline', (id, kind, content) => tasks.inlineArtifact(id, kind, content));
+  const thumbs = new Thumbs({ tasks, artifacts: tasks.artifacts });
+  handle('preview:thumb', (id, rel, v) => thumbs.get(id, rel, v));
   handle('preview:exportPdf', (id, rel, v) => preview.exportPdf(win, { tasks, artifacts: tasks.artifacts }, id, rel, v));
   handle('tasks:respond', (id, requestId, response) => tasks.respond(id, requestId, response));
   handle('tasks:setAutonomy', (id, level) => tasks.setAutonomy(id, level));

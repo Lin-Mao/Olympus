@@ -22,7 +22,7 @@ function readText(root) {
   const parts = [];   // text nodes with where each starts in `text`
   // The code behind a diagram is there, but hidden.
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
-    (n) => (n.hidden || n.className === 'figure-tools' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
+    (n) => (n.hidden || n.matches?.('.figure-tools, .file-thumbs, .file-slot, .page-block > button') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
     if (n.nodeName === 'BR') text += '\n';
     if (n.nodeType !== Node.TEXT_NODE) continue;
