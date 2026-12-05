@@ -6,7 +6,7 @@ if (process.argv.includes('--olympus-dev')) {
     const badge = document.createElement('span');
     badge.className = 'badge codex';
     badge.textContent = 'DEV';
-    document.querySelector('.app-title')?.append(badge);
+    document.querySelector('.library-head')?.append(badge);
   });
 
   // Keep the current view, inputs and scroll position while editing styles.

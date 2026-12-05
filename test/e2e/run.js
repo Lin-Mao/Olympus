@@ -87,8 +87,14 @@ async function drive(win) {
   await sleep(1500);
   assert.equal(app.getName(), 'Olympus');
   assert.equal(await js('document.title'), 'Olympus');
-  assert.equal(await js("document.querySelector('.app-title').textContent.trim()"), 'Olympus');
-  assert.ok(await js("document.querySelector('img.brand')?.naturalWidth > 0"));
+  assert.ok(await js("document.querySelector('.library-head > #new-session:first-child') && !document.querySelector('.library-head > .badge')"));
+  assert.ok(await js(`(() => {
+    const head = document.querySelector('.library-head');
+    return head.querySelector('#new-session').getBoundingClientRect().top - head.getBoundingClientRect().top === 36
+      && getComputedStyle(head).webkitAppRegion === 'drag'
+      && getComputedStyle(head.querySelector('#new-session')).webkitAppRegion === 'no-drag'
+      && getComputedStyle(head.querySelector('.library-search')).webkitAppRegion === 'no-drag';
+  })()`));
   assert.equal(await js("document.querySelector('#composer [data-level]').value"), 'ask');
   assert.ok(await js("!document.querySelector('[data-mode], #new-chat-btn, #new-task-btn') && !!document.querySelector('#composer [data-pick]')"));
   await shot('new-session');
