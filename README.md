@@ -15,6 +15,8 @@ A local desktop workspace for Claude Code and Codex, built around long-running c
 
 Each conversation keeps one agent process for as long as you talk to it. Messages you send while it is working wait in a queue and go out when the turn ends. When the agent wants to run a command, change a file, or ask you something, a card appears in the conversation and it waits for your answer. An idle agent is put to sleep after an hour and wakes with the full conversation on your next message.
 
+Sending a message moves it to the top of the conversation and leaves room below for the work. When that no longer fits, the view follows the current step. A reply taller than the screen stops at its start. Scroll up to stop following; the round ↓ button goes back to the end and shows a dot when something new has arrived.
+
 Olympus uses the sign-ins you already have, so it runs on your existing subscriptions. It cannot read chats from the Claude or ChatGPT apps; those live on their servers.
 
 ## Projects and sessions
@@ -138,6 +140,7 @@ After "too many requests" Olympus waits as long as the service asks (5 minutes a
 npm test                 # unit tests: parsers, history, sessions, queue, approvals, usage
 npx electron test/e2e/dev.js  # Dev data isolation and live updates in a temporary profile
 npm run test:sdk         # real Agent SDK + bundled Claude Code against a fake Messages API
+npx electron test/e2e/follow.js --out=/tmp/w   # where a conversation scrolls as you send, read and get answers
 npx electron test/e2e/run.js --out=/tmp/x   # drives the whole app, saves screenshots
 npx electron test/e2e/workspace.js --out=/tmp/workspace  # tabs, file tree, pinning and session switching
 npx electron test/e2e/titles.js  # scripted topic changes, visible titles and alias search

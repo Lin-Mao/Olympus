@@ -122,7 +122,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     if (!w) return;
     try {
       localStorage.setItem(STORAGE, JSON.stringify({ pid, spaces: [...spaces] }, (key, val) =>
-        ['closed', 'versions', 'bust', 'stamp', 'autoTurn', 'suppressed'].includes(key) ? undefined : val));
+        ['closed', 'versions', 'bust', 'stamp', 'autoTurn', 'suppressed', 'pin', 'news'].includes(key) ? undefined : val));
     } catch { /* Unavailable storage must not block a chat. */ }
   }
   function save() { clearTimeout(saveTimer); saveTimer = setTimeout(persist, 180); }

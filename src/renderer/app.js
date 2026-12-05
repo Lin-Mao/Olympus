@@ -3,6 +3,7 @@ import { createLive, lasted } from './live.js';
 import { turnMarks } from './turn-marks.js';
 import { quoteSelection } from './quote.js';
 import { createSteps } from './steps.js';
+import { createFollow } from './follow.js';
 import { cardHtml } from './session-card.js';
 import { agentIcon, agentMark, decorateIcons } from './icons.js';
 import { createModelPicker } from './model-picker.js';
@@ -398,6 +399,7 @@ function permissionOptions(selected) {
 }
 
 const sending = new Set();
+const justSent = new Set();    // conversations whose next message should be scrolled to (follow.js)
 const cardsLoading = new Set();
 function draftKey(pid) { return 'new:' + (pid || ''); }
 const workspace = createWorkspace({
@@ -443,23 +445,15 @@ function createChatPane(main, pane) {
     if (pane) for (const el of main.querySelectorAll('[id]')) el.id = 'right-' + el.id;
   }
 
-  function rememberScroll() {
-    if (thread && tab && thread.el.clientHeight) {
-      const el = thread.el;
-      const end = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
-      tab.reading = end ? null : thread.steps.anchor();
-    }
-  }
   function paint(focus) {
     takeFocus = focus;
     renderConvMain();
     takeFocus = false;
-    if (thread?.steps.restore(tab?.reading)) thread.refreshMarks();
-    if (thread) thread.el.onscroll = rememberScroll;
+    if (thread) { thread.follow.restore(); thread.refreshMarks(); }
   }
   async function show(next, force, focus) {
     if (!force && next === tab) return;
-    rememberScroll();
+    thread?.follow.remember();
     tab = next;
     thread = null;
     selected = next?.chat;
@@ -473,6 +467,7 @@ function createChatPane(main, pane) {
     if (!state.unfolded.has(id)) state.unfolded.set(id, new Map());
     const th = { el, id, requests: new Map(), lastText: '' };
     th.steps = createSteps({ list: el, opened: state.unfolded.get(id), rel: (text) => rel(th, text) });
+    th.follow = createFollow({ list: el, button: $('#to-end'), steps: th.steps, view: tab });
     return th;
   }
 
@@ -550,7 +545,7 @@ function createChatPane(main, pane) {
         ${t.live || busy || t.worktree?.removed ? '' : '<span title="The agent process stopped to save memory. Your next message continues the conversation.">○ Asleep</span>'}
       </div>
       <div id="chat-card"></div>
-      <div class="timeline-wrap"><div class="timeline chat-timeline" id="chat-timeline"></div><nav class="turn-marks" id="turn-marks" aria-label="Your messages" hidden></nav></div>
+      <div class="timeline-wrap"><div class="timeline chat-timeline" id="chat-timeline"></div><nav class="turn-marks" id="turn-marks" aria-label="Your messages" hidden></nav><button class="to-end" id="to-end" hidden>${uiIcon('down')}</button></div>
       ${t.worktree?.removed ? '<p class="muted worktree-archived">The worktree was moved to Trash. This conversation is available for reference.</p>' : composerHtml(false)}`;
     scopeIds();
     renderCard(t);
@@ -813,6 +808,7 @@ function createChatPane(main, pane) {
       if (!t && nc.autonomy === 'full' && !confirm('Full access turns off all permission checks and the sandbox. Start anyway?')) return;
       const payload = atts.map(({ name, path, data }) => (path ? { name, path } : { name, data }));
       sending.add(key);
+      if (t && (midTurn || !isBusy(current))) justSent.add(key);
       refreshComposer(key);
       if (!t) sendBtn.textContent = 'Starting…';
       const r = midTurn
@@ -820,6 +816,7 @@ function createChatPane(main, pane) {
         : t ? await attempt(() => api.tasks.send(t.id, text, payload))
         : await attempt(() => api.tasks.create({ ...nc, prompt: text, attachments: payload }));
       sending.delete(key);
+      if (!r || r.status === 'queued') justSent.delete(key);   // it waits above the message box
       refreshComposer(key);
       // A status update can replace the composer while the IPC request is in flight.
       const active = composerKey() === key && $('#composer [data-input]');
@@ -992,8 +989,6 @@ function createChatPane(main, pane) {
     // The last turn of a continued CLI session has no end of its own.
     if (th.imported) { th.imported = false; th.steps.finish(); }
     updateWorking(th);
-    el.scrollTop = el.scrollHeight;
-    th.refreshMarks();
   }
 
   function fileChip(th, f) {
@@ -1026,7 +1021,6 @@ function createChatPane(main, pane) {
   function appendEvent(th, ev, live = true) {
     const el = th.el;
     if (!el?.isConnected) return;
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
     const steps = th.steps;
     let node = null;
     let role = 'keep';   // what becomes of it when the turn ends (steps.js)
@@ -1107,14 +1101,16 @@ function createChatPane(main, pane) {
       if (ev.imported) node.classList.add('imported');
       steps.add(node, role, ev);
     }
-    if (finished) {
-      const reading = live && !nearBottom && steps.anchor();
-      steps.finish(ev.t);
-      if (reading) steps.restore(reading);
-    }
-    if (live) updateWorking(th);
-    if (live && nearBottom) el.scrollTop = el.scrollHeight;
-    if (live && ev.kind === 'user') th.refreshMarks();
+    if (!live) { if (finished) steps.finish(ev.t); return; }
+    if (finished) th.follow.during(() => steps.finish(ev.t));
+    if (ev.kind === 'user') {
+      const own = justSent.delete(th.id);
+      // A message for the running turn belongs to what is already on screen.
+      if (ev.steered) { if (own) tab.reading = null; } else th.follow.sent(node, own);
+    } else if (ev.kind !== 'result' || node) th.follow.added(node);
+    updateWorking(th);
+    th.follow.sync();
+    if (ev.kind === 'user') th.refreshMarks();
   }
 
   function div(cls, html) { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; return d; }
@@ -1212,7 +1208,7 @@ function createChatPane(main, pane) {
     const running = isBusy(t);
     let w = $('.working', el);
     clearTimeout(th.tick);
-    if (!running) { w?.remove(); th.steps.settle(true); return; }
+    if (!running) { w?.remove(); th.steps.settle(true); th.follow.sync(); return; }
     if (!w) { w = div('working', ''); el.appendChild(w); }
     const now = th.steps.now();
     const time = now.start && Date.now() - now.start >= 1000 ? lasted(Date.now() - now.start) : '';
@@ -1221,7 +1217,7 @@ function createChatPane(main, pane) {
       : t.status === 'stopping' ? '<span class="dot running"></span>Stopping…'
       : `<span class="dot running"></span><span class="doing ${now.code ? 'code' : ''}">${esc(now.label || `${agentLabel(t.agent)} is working…`)}</span>`
         + `<span class="so-far">${[now.count ? `${now.count} step${now.count === 1 ? '' : 's'}` : '', time].filter(Boolean).map((x) => ` · ${x}`).join('')}</span>`;
-    if (w.innerHTML !== html) w.innerHTML = html;
+    if (w.innerHTML !== html) { w.innerHTML = html; th.follow.sync(); }
     // Count the time on while it works.
     if (t.status === 'running') th.tick = setTimeout(() => updateWorking(th), 1000);
   }
@@ -1251,7 +1247,7 @@ function createChatPane(main, pane) {
       if (thread?.id !== t.id) return;
       if (changed) {
         const active = main.contains(document.activeElement);
-        rememberScroll();
+        thread.follow.remember();
         paint(active);
       } else { renderCard(t); updateWorking(thread); refreshComposer(t.id); refreshRequestCards(thread); }
     },

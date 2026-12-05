@@ -6,6 +6,7 @@
 //   "script ..."   -> makes chart.svg without a tool call (like a shell command would)
 //   "docs ..."     -> makes notes.md (math, Mermaid, a table), data.csv and figure.svg
 //   "draw ..."     -> replies with an HTML code block
+//   "long ..."     -> answers with more than a screen of text
 //   "work ..."     -> several steps with notes between them, one stage per next()
 //   anything else  -> answers right away
 const { EventEmitter } = require('events');
@@ -89,6 +90,9 @@ class FakeSession extends EventEmitter {
         require('fs').writeFileSync(require('path').join(this.task.cwd, 'chart.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
         reply();
       }, 20);
+    } else if (/^long/i.test(text)) {
+      this.turn.replyText = Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1} of ${text}.`).join('\n\n');
+      setTimeout(reply, 30);
     } else if (/^work/i.test(text)) {
       this.work(turn, reply, /fail/i.test(text));
     } else {
