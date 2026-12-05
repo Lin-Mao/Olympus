@@ -13,6 +13,7 @@ const path = require('path');
 const { getEnv, resolveAgents } = require('./env');
 const { createSession } = require('./sessions');
 const { Projects, projectContext } = require('./projects');
+const { SessionPins, compareSessions } = require('../session-pins.mjs');
 const { worktreeMode } = require('./settings');
 const { sourceInfo, status, addWorktree, reviewWorktree, changeWorktree } = require('./worktrees');
 const { normalizeLevel } = require('./sessions/policy');
@@ -107,6 +108,7 @@ class TaskManager extends EventEmitter {
     this.suggestTitle = suggestTitle;
     this.trashItem = trashItem || null;
     this.tasks = new Map();     // id -> record
+    this.pins = new SessionPins();
     this.live = new Map();      // id -> { session, idleTimer }
     this.queue = [];            // task ids waiting for a free slot
     this.worktreeOps = new Map(); // session -> paths reserved during merge or cleanup
@@ -122,7 +124,7 @@ class TaskManager extends EventEmitter {
         t.openRequests = [];
         t.pending = t.pending || [];
         t.live = false;
-        t.pinned = !!t.pinned;
+        this.pins.restore(t);
         if (!this.projects.items.some((p) => p.id === t.projectId)) t.projectId = null;
         // A legacy Chat may have a dormant write permission saved for a mode switch.
         t.autonomy = t.mode === 'chat' || t.autonomy === 'chat' ? 'read' : normalizeLevel(t.autonomy);
@@ -193,7 +195,8 @@ class TaskManager extends EventEmitter {
     if (!title || title.length > 200) throw new Error('Enter a session title of up to 200 characters.');
     if (patch.addDirs !== undefined && BUSY.has(t.status)) throw new Error('Wait for the current turn to finish before changing folders.');
     const dirs = patch.addDirs === undefined ? null : sessionFolders(t.cwd, patch.addDirs);
-    if (patch.projectId !== undefined && patch.projectId !== t.projectId) {
+    const moved = patch.projectId !== undefined && patch.projectId !== t.projectId;
+    if (moved) {
       if (BUSY.has(t.status)) throw new Error('Wait for the current turn to finish before moving the session.');
       t.projectId = this.projects.get(patch.projectId)?.id || null;
     }
@@ -208,18 +211,19 @@ class TaskManager extends EventEmitter {
       delete t.titleTurn;
       delete t.titleAliases;
     }
-    if (patch.pinned !== undefined) t.pinned = !!patch.pinned;
-    this.save(t);
+    this.pins.update(t, patch.pinned, moved);
+    // Editing sidebar metadata is not conversation activity.
+    this.save(t, dirs ? undefined : t.updatedAt || t.createdAt);
     return t;
   }
 
   removeProject(id) {
     this.projects.remove(id);
-    for (const t of this.tasks.values()) {
-      if (t.projectId === id) {
-        t.projectId = null;
-        this.save(t);
-      }
+    const members = [...this.tasks.values()].filter((t) => t.projectId === id);
+    for (const t of members.sort(compareSessions)) {
+      t.projectId = null;
+      this.pins.update(t, t.pinned, true);
+      this.save(t, t.updatedAt || t.createdAt);
     }
   }
 

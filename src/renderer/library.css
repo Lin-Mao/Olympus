@@ -40,11 +40,15 @@
 #rail .session-open { flex: 1; gap: 8px; padding: 6px 4px 6px 8px; text-align: left; font-size: 13px; }
 #rail .session-open svg { color: var(--text-2); width: 14px; height: 14px; }
 .session-row { position: relative; }
+.session-row.pinned + .session-row:not(.pinned) { margin-top: 9px; }
+.session-row.pinned + .session-row:not(.pinned)::before { content: ""; position: absolute; top: -5px; left: 8px; right: 8px; border-top: 1px solid var(--line); }
 .session-row .session-title { flex: 1; }
-.session-end { flex: none; display: flex; align-items: center; justify-content: flex-end; min-width: 22px; font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.session-end { flex: none; display: flex; align-items: center; justify-content: flex-end; min-width: 26px; padding-right: 4px; font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; cursor: pointer; }
 .session-dot { width: 8px; height: 8px; margin-right: 3px; border-radius: 50%; background: currentColor; }
-/* The menu takes the place of the time, so the title keeps its width. */
-#rail .session-row .library-action { position: absolute; right: 5px; }
+/* Keep the timestamp's width so the pin stays put even beside a long date. */
+#rail .session-row.pinned [data-action=pin] { color: var(--accent-2); }
+.session-row [data-action=edit], .session-row:not(:hover, :has(:focus-visible)) [aria-pressed=false] { position: absolute; right: 5px; }
+.session-row:not(:hover, :has(:focus-visible)) :is([data-action=edit], [aria-pressed=false]) { opacity: 0; pointer-events: none; }
 .session-row:is(:hover, :has(:focus-visible)) .session-end { visibility: hidden; }
 .session-card { display: flex; gap: 16px; align-items: flex-start; padding: 8px 22px; border-bottom: 1px solid var(--line); background: var(--bg-2); font-size: 12.5px; }
 .session-card.no-card { padding-block: 4px; background: none; }
@@ -59,7 +63,6 @@
 .state-queued { color: var(--text-3); }
 .state-running { color: var(--ok); }
 .state-failed { color: var(--err); }
-.session-row:not(:hover, :has(:focus-visible)) .library-action { opacity: 0; }
 .knowledge-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
 .session-project, :is(#ch-project, #right-ch-project), #term-project { width: auto; max-width: 190px; font-size: 12.5px; color: var(--text-2); background-color: var(--bg-2); }
 .session-project { max-width: 24%; }
