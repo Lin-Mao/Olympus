@@ -100,10 +100,12 @@ class CodexSession extends EventEmitter {
       developerInstructions: p.developerInstructions,
     };
     if (this.task.model) params.model = this.task.model;
+    this.resuming = !!this.task.sessionId;
     const r = this.task.sessionId
       ? await rpc.call('thread/resume', { ...params, threadId: this.task.sessionId, excludeTurns: true }, 30000)
       : await rpc.call('thread/start', params, 30000);
     this.threadId = r?.thread?.id || this.task.sessionId;
+    this.model = r?.model;
     if (this.threadId) this.emit('session', this.threadId);
   }
 
@@ -144,6 +146,20 @@ class CodexSession extends EventEmitter {
     if (p.threadId && this.threadId && p.threadId !== this.threadId) return; // another thread (subagent)
     if (method === 'turn/started' && p.turn?.id) { this.turnId = p.turn.id; return; }
     if (method === 'thread/tokenUsage/updated') {
+      // A resumed thread's cumulative count may include work outside
+      // Olympus. Use the idle snapshot, or derive a starting point from
+      // the first request identified as belonging to this turn.
+      if (this.resuming && p.tokenUsage?.total) {
+        const { total, last } = p.tokenUsage;
+        if (!this.turnActive) this.resumeBase = total;
+        else if (!this.resumeBase && last && p.turnId && p.turnId === this.turnId) {
+          this.resumeBase = {
+            inputTokens: total.inputTokens - last.inputTokens,
+            cachedInputTokens: total.cachedInputTokens - last.cachedInputTokens,
+            outputTokens: total.outputTokens - last.outputTokens,
+          };
+        }
+      }
       this.usage = p.tokenUsage?.last || null;
       this.total = p.tokenUsage?.total || null;
       const last = this.usage;
@@ -171,10 +187,13 @@ class CodexSession extends EventEmitter {
       const u = this.usage || {};
       this.emit('event', {
         kind: 'usage', durationMs: t.durationMs,
+        usageId: t.id || this.turnId,
+        ...(this.resuming ? { resumeBase: this.resumeBase || null } : {}),
         inputTokens: u.inputTokens || 0, cachedInputTokens: u.cachedInputTokens, outputTokens: u.outputTokens || 0,
         totalInputTokens: this.total?.inputTokens, totalCachedInputTokens: this.total?.cachedInputTokens,
         totalOutputTokens: this.total?.outputTokens,
       });
+      if (this.total?.inputTokens) this.resuming = false;
       let isError = false; let text = this.mapper.lastMessage;
       if (t.status === 'failed') { isError = true; text = t.error?.message || 'The turn failed.'; }
       if (t.status === 'interrupted') { isError = true; text = 'Stopped.'; }

@@ -313,6 +313,25 @@ test('codex: resume uses thread/resume', async () => {
   assert.strictEqual(r.sandbox, 'read-only');
 });
 
+test('codex: a resumed thread exposes the boundary before its first local request', async () => {
+  const rpc = new FakeRpc();
+  const s = new CodexSession({ agent: 'codex', autonomy: 'read', cwd: '/c', sessionId: 'old' }, { bin: 'codex', env: {}, rpcFactory: () => rpc });
+  const usage = [];
+  s.on('event', e => { if (e.kind === 'usage') usage.push(e); });
+  await s.start();
+  await s.send('resume');
+  const request = { inputTokens: 100, cachedInputTokens: 90, outputTokens: 10 };
+  for (const n of [20, 21]) {
+    rpc.emit('notification', 'thread/tokenUsage/updated', { threadId: 'old', turnId: 'turn-1', tokenUsage: {
+      last: request, total: { inputTokens: 100 * n, cachedInputTokens: 90 * n, outputTokens: 10 * n },
+    } });
+  }
+  rpc.emit('notification', 'turn/completed', { threadId: 'old', turn: { id: 'turn-1', status: 'completed' } });
+  assert.deepEqual(usage[0].resumeBase, { inputTokens: 1900, cachedInputTokens: 1710, outputTokens: 190 });
+  assert.equal(usage[0].totalInputTokens, 2100); // Chat still shows the full thread.
+  s.close();
+});
+
 // ---------- Claude adapter: permission and question callbacks ----------
 
 test('claude: canUseTool waits for approval and maps answers', async () => {

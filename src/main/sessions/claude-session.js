@@ -85,12 +85,14 @@ class ClaudeSession extends EventEmitter {
     let error = null;
     try {
       for await (const msg of this.query) {
+        if (msg.type === 'system' && msg.subtype === 'init') this.model = msg.model;
         if (msg.type === 'user' && msg.isReplay) { this.steers.delete(msg.uuid); continue; }
         if (msg.type === 'command_lifecycle' && msg.state === 'started') this.steers.delete(msg.command_uuid);
         if (msg && msg.fast_mode_state !== undefined && (msg.type === 'result' || (msg.type === 'system' && msg.subtype === 'init'))) {
           this.emit('fast', { state: msg.fast_mode_state, reason: msg.fast_mode_disabled_reason || null });
         }
         for (const ev of this.parser.parseEvent(msg)) {
+          if (ev.kind === 'usage' && msg.uuid) ev.usageId = msg.uuid;
           if (ev.kind === 'session') { if (ev.sessionId) this.emit('session', ev.sessionId); continue; }
           if (ev.kind === 'rate_limit') { this.emit('rateLimit', ev.info); continue; }
           // A steer arriving just as Claude finishes can have a separate result.

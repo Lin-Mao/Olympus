@@ -33,6 +33,7 @@ function on(channel, fn) {
 
 contextBridge.exposeInMainWorld('olympus', {
   info: () => call('app:info'),
+  profile: since => call('profile:get', since),
   settings: { get: () => call('settings:get'), set: (p) => call('settings:set', p) },
   pickFolder: (defaultPath) => call('dialog:folder', defaultPath),
   openPath: (p) => call('shell:open', p),

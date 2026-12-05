@@ -7,6 +7,7 @@
 // prompts and questions wait for your answer. Idle sessions are closed after a while and resumed
 // transparently on the next message.
 const { EventEmitter } = require('events');
+const { localDay } = require('./activity');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -128,9 +129,11 @@ function validReads(reads, input) {
 
 class TaskManager extends EventEmitter {
   // trashItem(path): move a folder to the Trash (Electron's shell.trashItem); without it, uploads are deleted.
-  constructor(dataDir, settings, { sessionFactory, suggestTitle, trashItem } = {}) {
+  constructor(dataDir, settings, { sessionFactory, suggestTitle, trashItem, activity } = {}) {
     super();
+    this.activity = activity;
     this.dir = path.join(dataDir, 'tasks');
+    this.missingNewline = new Set();
     this.chatDir = path.join(dataDir, 'chat');   // shared folder of chats made before each had its own
     this.artifacts = new ArtifactStore(this.dir);
     this.turnInfo = new Map();  // id -> { start, writes: Map(tool id -> path), captured: Set(rel) }
@@ -165,6 +168,7 @@ class TaskManager extends EventEmitter {
         t.addDirs ||= [];
         t.uploadsDir = this.uploadsDir(t.id);
         const events = this.events(t.id);
+        if (this.activity) for (const ev of events) this.activity.observe(t, ev);
         t.seq = events.reduce((m, e) => Math.max(m, e.seq || 0), 0);
         if (t.autoTitle === undefined) {   // titles used to be the whole first line
           const first = events.find((e) => e.kind === 'user')?.text;
@@ -188,7 +192,19 @@ class TaskManager extends EventEmitter {
 
   events(id) {
     try {
-      return fs.readFileSync(path.join(this.dir, id, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+      const file = fs.readFileSync(path.join(this.dir, id, 'events.jsonl'), 'utf8');
+      // A torn final append must not reset the sequence or hide every
+      // previously committed usage event. Preserve the damaged line on disk.
+      if (file && !file.endsWith('\n')) this.missingNewline.add(id);
+      const events = [];
+      for (const line of file.split('\n')) {
+        if (!line) continue;
+        try {
+          const event = JSON.parse(line);
+          if (event?.kind) events.push(event);
+        } catch { /* skip just this line */ }
+      }
+      return events;
     } catch { return []; }
   }
 
@@ -214,10 +230,14 @@ class TaskManager extends EventEmitter {
 
   appendEvent(task, ev) {
     ev.t = ev.t || Date.now();
+    if (ev.kind === 'usage') ev.activityDay = localDay(ev.t);
     task.updatedAt = ev.t;
     task.seq = (task.seq || 0) + 1;
     ev.seq = task.seq;   // lets the UI drop events it already has
-    fs.appendFileSync(path.join(this.dir, task.id, 'events.jsonl'), JSON.stringify(ev) + '\n');
+    const separator = this.missingNewline.has(task.id) ? '\n' : '';
+    fs.appendFileSync(path.join(this.dir, task.id, 'events.jsonl'), separator + JSON.stringify(ev) + '\n');
+    this.missingNewline.delete(task.id);
+    this.activity?.observe(task, ev);
     this.emit('event', task.id, ev);
   }
 
@@ -554,7 +574,14 @@ class TaskManager extends EventEmitter {
     task.turns = (task.turns || 0) + 1;
     this.appendEvent(task, msg.files?.length ? { kind: 'user', text: msg.text, files: msg.files } : { kind: 'user', text: msg.text });
     this.save(task);
-    const turn = { start: fileCutoff(task, Date.now()), writes: new Map(), captured: new Set(), starting: true };
+    const turn = {
+      start: fileCutoff(task, Date.now()), writes: new Map(), captured: new Set(), starting: true,
+      // Settings can change while this reply is still streaming.
+      activity: {
+        models: task.model || 'Default', effort: task.effort || 'default',
+        speed: !task.fast ? 'standard' : task.fastTier === 'ultrafast' ? 'ultrafast' : 'fast',
+      },
+    };
     this.turnInfo.set(task.id, turn);
     turn.ready = this.startTurn(task, turn, msg);
     await turn.ready;
@@ -673,6 +700,12 @@ class TaskManager extends EventEmitter {
     session.on('event', (ev) => {
       const t = task(); if (!t) return;
       if (ev.kind === 'usage') {
+        const options = this.turnInfo.get(id)?.activity;
+        if (options) {
+          ev.activity = { ...options };
+          if (options.models === 'Default' && session.model) ev.activity.models = session.model;
+          if (t.agent === 'claude' && ['off', 'cooldown'].includes(t.fastState?.state)) ev.activity.speed = 'standard';
+        }
         addTotal(t, 'costUsd', ev.costUsd);
         addTokens(t, ev);
       }
@@ -884,6 +917,8 @@ class TaskManager extends EventEmitter {
     // Uploads go to the Trash rather than away for good: a pasted screenshot may exist nowhere else.
     const staged = this.stageUploads(t);
     fs.rmSync(path.join(this.dir, id), { recursive: true, force: true });
+    this.activity?.forget(id);
+    this.missingNewline.delete(id);
     if (staged) this.trashItem(staged).catch(() => fs.rmSync(staged, { recursive: true, force: true }));
     if (t.ownFolder) removeIfEmpty(t.cwd);
     this.emit('removed', id);

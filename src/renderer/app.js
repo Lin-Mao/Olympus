@@ -1,4 +1,5 @@
 import { createLibrary } from './library.js';
+import { mountProfile } from './profile.js';
 import { createLive, lasted } from './live.js';
 import { turnMarks } from './turn-marks.js';
 import { mountDraft } from './draft.js';
@@ -182,6 +183,7 @@ function openSession(id) {
 }
 
 function projectsChanged() {
+  if (state.view === 'settings' && settingsTab === 'Memory') renderProjectMemory();
   const term = $('#term-project');
   term.innerHTML = library.options(term.value);
   for (const [pid, draft] of state.newSessions) {
@@ -1341,6 +1343,7 @@ api.tasks.onUpdate((t) => {
   renderAttention();
 });
 api.tasks.onEvent((id, ev) => {
+  if (ev.kind === 'usage' && state.view === 'settings') profile?.changed();
   const list = state.events.get(id);
   if (!list) return;
   if (ev.seq && list.some((e) => e.seq === ev.seq)) return; // already have it
@@ -1621,6 +1624,29 @@ $('#hist-deep').onclick = async () => {
 // Settings
 // =====================================================================
 
+let settingsTab = 'Profile';
+let profile;
+const settingsIcons = {
+  Profile: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a7 6 0 0 1 7-6h2a7 6 0 0 1 7 6v1"/>',
+  Memory: '<path d="M4 5a2 2 0 0 1 2-2h13v18H6a2 2 0 0 1-2-2zm0 14a2 2 0 0 1 2-2h13M8 3v14m4-10h4m-4 4h3"/>',
+  General: '<path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/>',
+  Agents: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/>',
+  Sessions: '<path d="M6 16 3 19V6q0-3 3-3h10q3 0 3 3v7q0 3-3 3zm4 4h8l3 2V9"/>',
+};
+
+function renderProjectMemory() {
+  const list = $('#settings-projects');
+  if (!list) return;
+  list.innerHTML = state.projects.map(p => `
+    <button class="memory-project" data-project="${esc(p.id)}">
+      <span>${esc(p.name)}</span><span>Edit project knowledge ›</span>
+    </button>`).join('') || '<p class="hint">Create a project to share instructions and notes across its conversations.</p>';
+  list.onclick = e => {
+    const project = library.project(e.target.closest('[data-project]')?.dataset.project);
+    if (project) library.editProject(project);
+  };
+}
+
 async function renderSettings() {
   const s = state.settings = await api.settings.get();
   const info = state.info = { ...(state.info || {}), ...(await attempt(() => api.info()) || {}) };
@@ -1628,39 +1654,72 @@ async function renderSettings() {
   const status = (name, p) => `<div class="agent-status"><span class="dot ${p ? 'done' : 'failed'}"></span><strong>${name}</strong> ${p ? `<code>${esc(p)}</code>` : '<span class="muted">not found on PATH</span>'}</div>`;
   main.innerHTML = `<div class="settings">
     <h1>Settings</h1>
-    <h2>Agents</h2>
-    ${status('Claude Code', info.agents?.claude)}
-    ${status('Codex', info.agents?.codex)}
-    <p class="hint">Install the Claude Code and Codex CLIs, then sign in once in a terminal (<code>claude</code>, <code>codex login</code>). Olympus reuses that sign-in and your subscription.</p>
-    <label class="field"><span>Claude CLI path <span class="muted">(terminals and optionally sessions)</span></span><input class="input" data-k="claudePath" value="${esc(s.claudePath)}" placeholder="claude (from PATH)"></label>
-    <label class="field"><span>Codex CLI path</span><input class="input" data-k="codexPath" value="${esc(s.codexPath)}" placeholder="codex (from PATH)"></label>
-    <h2>Sessions</h2>
-    <label class="field"><span>Default location for session files</span><div class="folder-pick"><input class="input" data-k="taskRoot" value="${esc(s.taskRoot)}"><button class="btn" id="s-root">Choose…</button></div></label>
-    <label class="field"><span>Parallel sessions</span><input class="input" type="number" min="1" max="16" data-k="maxParallel" value="${s.maxParallel}" style="width:100px"><div class="hint">Read-only sessions can run alongside writers without using a slot.</div></label>
-    <label class="field"><span>Worktree mode</span><select data-k="worktreeMode">${worktreeOptions(s.worktreeMode)}</select>
-      <div class="hint" id="settings-worktree-help">${worktreeHelp[s.worktreeMode]}</div></label>
-    <label class="field"><span>Default provider</span><select data-k="defaultAgent"><option value="claude" ${s.defaultAgent === 'claude' ? 'selected' : ''}>Claude</option><option value="codex" ${s.defaultAgent === 'codex' ? 'selected' : ''}>Codex</option></select></label>
-    <label class="field"><span>Default permissions</span><select data-k="defaultAutonomy">${permissionOptions(s.defaultAutonomy)}</select></label>
-    <label class="field"><span>Default Claude model</span><input class="input" data-k="claudeModel" value="${esc(s.claudeModel)}" placeholder="CLI default"></label>
-    <label class="field"><span>Default Codex model</span><input class="input" data-k="codexModel" value="${esc(s.codexModel)}" placeholder="CLI default"></label>
-    <h2>Session activity</h2>
-    <label class="field"><span>Put an idle agent to sleep after (minutes)</span><input class="input" type="number" min="1" max="1440" data-k="idleMinutes" value="${s.idleMinutes}" style="width:100px"><div class="hint">The agent process stops to save memory; your next message wakes it with the full conversation.</div></label>
-    <label class="field check"><input type="checkbox" data-k="notifications" ${s.notifications ? 'checked' : ''}> <span>Notify me when a conversation finishes or needs me (only while Olympus is in the background)</span></label>
-    <label class="field check"><input type="checkbox" data-k="sessionCards" ${s.sessionCards ? 'checked' : ''}> <span>Write a short title and card for each session: one line for your last request, one for the result</span></label>
-    <p class="hint">When a session starts and after each turn, a small model (Haiku for Claude, a small GPT model for Codex) reads an excerpt and updates them. Titles you write yourself are kept. This uses a little of that provider's plan. When off, you can still update a card by hand.</p>
-    <label class="field check"><input type="checkbox" data-k="claudeUseInstalled" ${s.claudeUseInstalled ? 'checked' : ''}> <span>Run Claude conversations on my installed <code>claude</code> instead of the runtime bundled with Olympus</span></label>
-    <h2>Workspace</h2>
-    <label class="field"><span>Automatically preview generated documents</span>
-      <select class="input" data-k="documentPreview">${[['beside', 'Beside chat'], ['tab', 'In a new tab'], ['off', 'Never']].map(([v,label]) => `<option value="${v}" ${s.documentPreview === v ? 'selected' : ''}>${label}</option>`).join('')}</select>
-      <span class="hint">Background sessions never switch your tabs.</span></label>
-    <h2>Usage</h2>
-    <label class="field"><span>While sessions work, ask the accounts for usage at most every (minutes)</span><input class="input" type="number" min="0" max="1440" data-k="usageCheckMinutes" value="${s.usageCheckMinutes ?? 10}" style="width:100px"><div class="hint">Readings that arrive during your conversations are free and always shown. Olympus also asks when you open the usage panel and the last check is over 5 minutes old, and every 5 minutes once a limit is 80% used. It never asks while all sessions are idle. 0 means only when you press Refresh; 5 is the shortest. After a "too many requests" answer it waits, then checks at most once an hour for a day.</div></label>
-    <label class="field check"><input type="checkbox" data-k="claudeUsagePolling" ${s.claudeUsagePolling ? 'checked' : ''}> <span>Ask Anthropic for Claude plan usage with Claude Code's sign-in</span></label>
-    <p class="hint">Reads the sign-in Claude Code saved (macOS may ask once to allow access to the Keychain item "Claude Code-credentials") and asks Anthropic's usage endpoint, the same one Claude Code and Orca use. It is not a documented API and may change. When off, Olympus still shows the limits Claude reports during your conversations. Codex usage comes from <code>codex app-server</code> with Codex's own sign-in.</p>
-    <h2>Session history sources</h2>
-    <p class="hint"><code>${esc(info.sources?.claude || '')}</code><br><code>${esc(info.sources?.codex || '')}</code><br>Set <code>CLAUDE_CONFIG_DIR</code> or <code>CODEX_HOME</code> in your shell profile to change these.</p>
-    <p class="hint">App data: <code>${esc(info.dataDir || '')}</code></p>
+    <nav class="settings-tabs" aria-label="Settings">
+      ${Object.entries(settingsIcons).map(([tab, icon]) => `<button data-tab="${tab}" aria-controls="settings-${tab}">
+        <svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>${tab}</button>`).join('')}
+    </nav>
+    <section id="settings-Profile" class="profile" hidden></section>
+    <section id="settings-Memory" hidden>
+      <h2>Project knowledge</h2>
+      <p>Claude and Codex use each project's instructions, notes and sources in that project only.</p>
+      <p class="hint">This list does not manage memories saved separately by the CLIs.</p>
+      <div id="settings-projects"></div>
+    </section>
+    <section id="settings-General" hidden>
+      <h2>Notifications</h2>
+      <label class="field check"><input type="checkbox" data-k="notifications" ${s.notifications ? 'checked' : ''}> <span>Notify me when a conversation finishes or needs me (only while Olympus is in the background)</span></label>
+      <h2>Workspace</h2>
+      <label class="field"><span>Automatically preview generated documents</span>
+        <select class="input" data-k="documentPreview">${[['beside', 'Beside chat'], ['tab', 'In a new tab'], ['off', 'Never']].map(([v,label]) => `<option value="${v}" ${s.documentPreview === v ? 'selected' : ''}>${label}</option>`).join('')}</select>
+        <span class="hint">Background sessions never switch your tabs.</span></label>
+      <h2>Usage</h2>
+      <label class="field"><span>While sessions work, ask the accounts for usage at most every (minutes)</span><input class="input" type="number" min="0" max="1440" data-k="usageCheckMinutes" value="${s.usageCheckMinutes ?? 10}" style="width:100px"><div class="hint">Readings that arrive during your conversations are free and always shown. Olympus also asks when you open the usage panel and the last check is over 5 minutes old, and every 5 minutes once a limit is 80% used. It never asks while all sessions are idle. 0 means only when you press Refresh; 5 is the shortest. After a "too many requests" answer it waits, then checks at most once an hour for a day.</div></label>
+      <label class="field check"><input type="checkbox" data-k="claudeUsagePolling" ${s.claudeUsagePolling ? 'checked' : ''}> <span>Ask Anthropic for Claude plan usage with Claude Code's sign-in</span></label>
+      <p class="hint">Reads the sign-in Claude Code saved (macOS may ask once to allow access to the Keychain item "Claude Code-credentials") and asks Anthropic's usage endpoint, the same one Claude Code and Orca use. It is not a documented API and may change. When off, Olympus still shows the limits Claude reports during your conversations. Codex usage comes from <code>codex app-server</code> with Codex's own sign-in.</p>
+      <h2>Session history sources</h2>
+      <p class="hint"><code>${esc(info.sources?.claude || '')}</code><br><code>${esc(info.sources?.codex || '')}</code><br>Set <code>CLAUDE_CONFIG_DIR</code> or <code>CODEX_HOME</code> in your shell profile to change these.</p>
+      <p class="hint">App data: <code>${esc(info.dataDir || '')}</code></p>
+    </section>
+    <section id="settings-Agents" hidden>
+      <h2>Agents</h2>
+      ${status('Claude Code', info.agents?.claude)}
+      ${status('Codex', info.agents?.codex)}
+      <p class="hint">Install the Claude Code and Codex CLIs, then sign in once in a terminal (<code>claude</code>, <code>codex login</code>). Olympus reuses that sign-in and your subscription.</p>
+      <label class="field"><span>Claude CLI path <span class="muted">(terminals and optionally sessions)</span></span><input class="input" data-k="claudePath" value="${esc(s.claudePath)}" placeholder="claude (from PATH)"></label>
+      <label class="field"><span>Codex CLI path</span><input class="input" data-k="codexPath" value="${esc(s.codexPath)}" placeholder="codex (from PATH)"></label>
+      <label class="field check"><input type="checkbox" data-k="claudeUseInstalled" ${s.claudeUseInstalled ? 'checked' : ''}> <span>Run Claude conversations on my installed <code>claude</code> instead of the runtime bundled with Olympus</span></label>
+      <h2>Defaults</h2>
+      <label class="field"><span>Default provider</span><select data-k="defaultAgent"><option value="claude" ${s.defaultAgent === 'claude' ? 'selected' : ''}>Claude</option><option value="codex" ${s.defaultAgent === 'codex' ? 'selected' : ''}>Codex</option></select></label>
+      <label class="field"><span>Default Claude model</span><input class="input" data-k="claudeModel" value="${esc(s.claudeModel)}" placeholder="CLI default"></label>
+      <label class="field"><span>Default Codex model</span><input class="input" data-k="codexModel" value="${esc(s.codexModel)}" placeholder="CLI default"></label>
+    </section>
+    <section id="settings-Sessions" hidden>
+      <h2>Sessions</h2>
+      <label class="field"><span>Default location for session files</span><div class="folder-pick"><input class="input" data-k="taskRoot" value="${esc(s.taskRoot)}"><button class="btn" id="s-root">Choose…</button></div></label>
+      <label class="field"><span>Parallel sessions</span><input class="input" type="number" min="1" max="16" data-k="maxParallel" value="${s.maxParallel}" style="width:100px"><div class="hint">Read-only sessions can run alongside writers without using a slot.</div></label>
+      <label class="field"><span>Worktree mode</span><select data-k="worktreeMode">${worktreeOptions(s.worktreeMode)}</select>
+        <div class="hint" id="settings-worktree-help">${worktreeHelp[s.worktreeMode]}</div></label>
+      <label class="field"><span>Default permissions</span><select data-k="defaultAutonomy">${permissionOptions(s.defaultAutonomy)}</select></label>
+      <h2>Session activity</h2>
+      <label class="field"><span>Put an idle agent to sleep after (minutes)</span><input class="input" type="number" min="1" max="1440" data-k="idleMinutes" value="${s.idleMinutes}" style="width:100px"><div class="hint">The agent process stops to save memory; your next message wakes it with the full conversation.</div></label>
+      <label class="field check"><input type="checkbox" data-k="sessionCards" ${s.sessionCards ? 'checked' : ''}> <span>Write a short title and card for each session: one line for your last request, one for the result</span></label>
+      <p class="hint">When a session starts and after each turn, a small model (Haiku for Claude, a small GPT model for Codex) reads an excerpt and updates them. Titles you write yourself are kept. This uses a little of that provider's plan. When off, you can still update a card by hand.</p>
+    </section>
   </div>`;
+  profile = mountProfile($('#settings-Profile', main));
+  function select(tab) {
+    settingsTab = tab;
+    for (const b of $$('.settings-tabs button', main)) {
+      const selected = b.dataset.tab === tab;
+      b.setAttribute('aria-pressed', selected);
+      $('#settings-' + b.dataset.tab, main).hidden = !selected;
+    }
+    main.scrollTop = 0;
+    if (tab === 'Profile') profile.refresh();
+    if (tab === 'Memory') renderProjectMemory();
+  }
+  for (const b of $$('.settings-tabs button', main)) b.onclick = () => select(b.dataset.tab);
+  select(settingsTab);
   const save = async () => {
     const patch = {};
     $$('[data-k]', main).forEach((el) => { patch[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value; });

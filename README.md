@@ -38,7 +38,7 @@ Click a project name to resume its workspace. The arrow expands its sessions. Dr
 
 - **Files** follows the session folder by default. Use its folder selector to browse the project root or another checkout. Click a file for a temporary preview, double-click to keep it, or right-click to open beside another document. Drag a file to a chat to attach a read-only copy. Adding project knowledge opens a review step before saving.
 - **Changes** lists the session's recorded outputs, progress and attachments. It uses captured file versions, so an unreported write may only appear in Files.
-- Previews from chat follow the session. **Pin to workspace** keeps a document visible across chats in that project. **Unpin** returns it to its original session. Files opened from the tree remain independent. Settings → Workspace controls automatic previews.
+- Previews from chat follow the session. **Pin to workspace** keeps a document visible across chats in that project. **Unpin** returns it to its original session. Files opened from the tree remain independent. Settings → General → Workspace controls automatic previews.
 - Use ⌘T for a new chat in the current project, ⌘W to close a tab, ⌘ShiftT to reopen it, ⌘P to find a file, ⌘F to find text in the conversation, ⌘B to toggle the sidebar and ⌘Option1–9 to select tabs. Use Ctrl instead of ⌘ on other platforms.
 - Tabs, layout, expanded folders and supported reading positions are saved locally. Unsent drafts and pending attachments stay in memory while switching workspaces. Native PDF pages and zoom can be kept while switching tabs in the same group, but are not restored on restart.
 
@@ -98,7 +98,7 @@ The installer window (size, icon positions, background) comes from `assets/dmg/`
 
 ## Permission levels
 
-Change permissions in the message box. A session's permission applies only to that session. To change the default for future sessions, use **Settings → Default permissions**. Switching to or from **Read only** resumes the same conversation on the next turn with an updated tool list and sandbox. Finish the current turn before changing read-only access.
+Change permissions in the message box. A session's permission applies only to that session. To change the default for future sessions, use **Settings → Sessions → Default permissions**. Switching to or from **Read only** resumes the same conversation on the next turn with an updated tool list and sandbox. Finish the current turn before changing read-only access.
 
 **Read only** limits the model's actions. Olympus still saves conversation history and copies attachments you supply. Terminals run independently with their own permissions.
 
@@ -116,7 +116,15 @@ Olympus shows a short local title right away. With automatic cards enabled, a sm
 
 Sidebar search includes the last three automatic titles. Renaming a session yourself clears those aliases and locks the title. Changing only its pin or project keeps the existing naming policy.
 
-When a turn ends, the same small model rewrites the session's card: Haiku for Claude sessions, a small GPT model from Codex's catalog for Codex sessions. It reads an excerpt (the first and latest messages, the last reply, the task list and the names of changed files), which goes only to the provider the session already uses. The call has no tools and is not saved to the CLI's history. It uses a little of your plan; turn it off in **Settings → Session activity** and use **Update** on a card when you want one. After an error Olympus waits 10 minutes before trying that provider again. Sessions started outside Olympus have no card yet.
+When a turn ends, the same small model rewrites the session's card: Haiku for Claude sessions, a small GPT model from Codex's catalog for Codex sessions. It reads an excerpt (the first and latest messages, the last reply, the task list and the names of changed files), which goes only to the provider the session already uses. The call has no tools and is not saved to the CLI's history. It uses a little of your plan; turn it off in **Settings → Sessions → Session activity** and use **Update** on a card when you want one. After an error Olympus waits 10 minutes before trying that provider again. Sessions started outside Olympus have no card yet.
+
+## Profile
+
+Open **Settings → Profile** to see activity from Olympus conversations on this computer. Click your display name to edit it locally. The five figures at the top cover all recorded days. Select a year, day, week or cumulative point to inspect the token breakdown and Insights. **Exact** shows full counts. Expand a ranking to compare runs and runtime. Parallel runs each contribute their own duration.
+
+Olympus uses its existing conversation events. It skips imported transcripts and does not scan external CLI history for Profile. Older runs may have incomplete counts or missing settings. Unclassified input has no reliable cache split. A steering message can add usage to the same run.
+
+**Settings → Memory** links to project instructions, notes and sources. The CLIs manage their own memories separately.
 
 ## Usage readings
 
@@ -131,6 +139,7 @@ After "too many requests" Olympus waits as long as the service asks (5 minutes a
 
 ## Data
 
+- Profile saves local daily summaries and replay positions in `activity/today.json` under Electron `userData`. Past days are grouped by year in `activity/YYYY.json`. Deleting a session keeps its aggregate activity. The annual summaries contain counts, durations, provider, model, effort and speed, without conversation text or task IDs.
 - Each conversation works in its own folder in `~/Olympus/` (configurable), or in the folder selected for the session. Olympus removes an automatically created folder if it is still empty when the session goes to sleep.
 - New automatic folders use a UTC date, two to five English keywords and four characters from the session ID, for example `2026-12-14-paper-analysis-a3f2`. The session title is separate and stays in the language of your message. Short English topics are processed locally. When needed, Macs with Swift and an available on-device Apple language model can translate or summarize the title or first line. Naming makes no extra Claude or Codex request. If no suitable label is available, Olympus uses `session`. Renaming or resuming a session keeps its original path.
 - File versions for the preview: `tasks/<id>/versions/`, and attached files: `tasks/<id>/uploads/` (read-only), both inside Electron `userData`
@@ -140,6 +149,7 @@ After "too many requests" Olympus waits as long as the service asks (5 minutes a
 
 ```sh
 npm test                 # unit tests: parsers, history, sessions, queue, approvals, usage
+OLYMPUS_BACKGROUND=1 npx electron test/e2e/profile.js  # local activity, settings, single instance
 npx electron test/e2e/dev.js  # Dev data isolation and live updates in a temporary profile
 npm run test:sdk         # real Agent SDK + bundled Claude Code against a fake Messages API
 npx electron test/e2e/find.js --out=/tmp/f   # ⌘F in a conversation: folded replies, live updates, split view

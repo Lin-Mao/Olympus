@@ -5,6 +5,7 @@ const { Settings } = require('./settings');
 const { resolveInside } = require('./artifacts');
 const { readSources } = require('./projects');
 const { TaskManager } = require('./tasks');
+const { ActivityStore } = require('./activity');
 const { TerminalManager } = require('./terminals');
 const history = require('./history');
 const { getEnv, resolveAgents } = require('./env');
@@ -17,7 +18,10 @@ const { browse, changes, fileStamp, retainTabs, releaseTabs, workspaceRoot } = r
 
 const dev = !app.isPackaged && process.argv.includes('--olympus-dev') ? require('../../scripts/dev.cjs') : null;
 app.setName(dev ? 'Olympus Dev' : 'Olympus');
-if (dev && !dev.init(app)) {
+if (dev) dev.init(app);
+const background = process.env.OLYMPUS_BACKGROUND === '1';
+// Dev selects its own userData first. Only the owner may load or write tasks.
+if (!app.requestSingleInstanceLock({ background })) {
   app.quit();
   return;
 }
@@ -25,7 +29,7 @@ const appIcon = path.join(__dirname, '..', '..', 'assets', 'olympus.png');
 preview.registerScheme();
 
 let win = null;
-let settings; let tasks; let terms; let usage; let live; let models; let cards;
+let settings; let tasks; let terms; let usage; let live; let models; let cards; let activity;
 
 function send(channel, ...args) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
@@ -41,7 +45,6 @@ nativeTheme.on('updated', () => {
 // Runs from source open behind the other windows without activating, so starting or restarting a
 // development copy never takes the keyboard from whatever you are working in. Click its Dock icon to
 // see it. OLYMPUS_BACKGROUND=1 (the end-to-end tests) also hides the Dock icon.
-const background = process.env.OLYMPUS_BACKGROUND === '1';
 if (background && process.platform === 'darwin' && app.dock) app.dock.hide();
 
 function createWindow({ front = app.isPackaged && !background } = {}) {
@@ -94,7 +97,8 @@ app.whenReady().then(async () => {
   if (!app.isPackaged && !background) app.dock?.setIcon(appIcon);
   const dataDir = app.getPath('userData');
   settings = new Settings(dataDir, dev?.defaults);
-  tasks = new TaskManager(dataDir, settings, { trashItem: (p) => shell.trashItem(p) });
+  activity = new ActivityStore(dataDir);
+  tasks = new TaskManager(dataDir, settings, { activity, trashItem: (p) => shell.trashItem(p) });
   preview.register({ tasks, artifacts: tasks.artifacts });
   terms = new TerminalManager(settings, tasks.pins);
 
@@ -116,6 +120,9 @@ app.whenReady().then(async () => {
   handle('live:watch', (on) => live.watch(on));
 
   // App
+  handle('profile:get', (since) => ({
+    name: path.basename(app.getPath('home')), ...activity.snapshot(since),
+  }));
   handle('app:info', async () => {
     const env = await getEnv();
     const bins = await resolveAgents(settings.get());
@@ -196,7 +203,9 @@ app.whenReady().then(async () => {
   handle('usage:refresh', () => usage.refresh());
   handle('usage:opened', () => usage.opened());
   handle('tasks:stop', (id) => tasks.stop(id));
-  handle('tasks:remove', (id, keep = []) => {
+  handle('tasks:remove', async (id, keep = []) => {
+    // The task log is the recovery source until its usage snapshot is durable.
+    await activity.flush();
     retainTabs(tasks, id, keep);
     try { tasks.remove(id); } catch (err) { releaseTabs(id); throw err; }
   });
@@ -232,16 +241,14 @@ app.whenReady().then(async () => {
   fs.mkdirSync(settings.get().taskRoot, { recursive: true });
 
   createWindow();
-  if (dev) {
-    updateBadge();
-    dev.watch(app, () => win);
-    app.on('second-instance', () => {
-      if (win.isDestroyed()) createWindow();
-      if (win.isMinimized()) win.restore();
-      win.show();
-      win.focus();
-    });
-  }
+  if (dev) { updateBadge(); dev.watch(app, () => win); }
+  app.on('second-instance', (_event, _argv, _cwd, data) => {
+    if (background || data?.background) return;
+    if (win.isDestroyed()) createWindow();
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  });
   live.start();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow({ front: true }); });
 });
@@ -270,12 +277,24 @@ function notify(t, kind) {
   n.show();
 }
 
-app.on('before-quit', () => {
+let draining = false;
+let drained = false;
+app.on('before-quit', (event) => {
+  if (drained) return;
+  if (draining) { event.preventDefault(); return; }
   if (cards) cards.stop();
   if (live) live.stop();
   if (usage) usage.stop();
   if (tasks) tasks.stopAll();
   if (terms) terms.closeAll();
+  if (activity && activity.version !== activity.saved) {
+    event.preventDefault();
+    draining = true;
+    activity.flush().catch(() => { /* Replay committed task events at launch. */ }).finally(() => {
+      drained = true;
+      app.quit();
+    });
+  }
 });
 
 app.on('window-all-closed', () => {

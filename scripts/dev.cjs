@@ -15,7 +15,6 @@ function init(app) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   app.setPath('userData', dir);
   app.setPath('sessionData', dir);
-  return app.requestSingleInstanceLock();
 }
 
 function changeFor(file) {
