@@ -140,6 +140,9 @@ class TaskManager extends EventEmitter {
         if (t.costUsd && t.reported?.costUsd === undefined) {   // running totals used to be added up
           for (const e of events) if (e.kind === 'usage') addTotal(t, 'costUsd', e.costUsd);
         }
+        // Going to sleep used to count as activity. Go by what last happened in the conversation.
+        const last = Math.max(0, ...[events.at(-1), ...t.pending].map((e) => e?.t || 0));
+        if (last) t.updatedAt = last;
         if (t.ownFolder) removeIfEmpty(t.cwd);
         this.tasks.set(t.id, t);
       } catch { /* ignore broken entries */ }
@@ -155,7 +158,10 @@ class TaskManager extends EventEmitter {
     } catch { return []; }
   }
 
-  save(task, at = Date.now()) {
+  // updatedAt is when something last happened in the conversation: it is the time shown in the sidebar
+  // and the order of the list. Only activity moves it (appendEvent, or `at`), not every save, so going
+  // to sleep, a new model or a pin leaves it alone.
+  save(task, at = task.updatedAt || Date.now()) {
     task.updatedAt = at;
     task.live = this.live.has(task.id);
     fs.mkdirSync(path.join(this.dir, task.id), { recursive: true });
@@ -163,19 +169,18 @@ class TaskManager extends EventEmitter {
     this.emit('task', task);
   }
 
-  // The session card is background work: it must not move the session up the list.
   setCard(id, card, decision) {
     const t = this.must(id);
     if (card && card.turn !== t.turns) return null;
-    const at = t.updatedAt;
     if (decision && this.settings.get().sessionCards) applyTitle(t, decision);
     if (card) t.card = card;
-    this.save(t, at);
+    this.save(t);
     return t;
   }
 
   appendEvent(task, ev) {
     ev.t = ev.t || Date.now();
+    task.updatedAt = ev.t;
     task.seq = (task.seq || 0) + 1;
     ev.seq = task.seq;   // lets the UI drop events it already has
     fs.appendFileSync(path.join(this.dir, task.id, 'events.jsonl'), JSON.stringify(ev) + '\n');
@@ -348,7 +353,7 @@ class TaskManager extends EventEmitter {
     const task = this.must(id);
     if (task.worktree?.removed || this.worktreeOps.has(id)) throw new Error('This worktree is unavailable.');
     task.pending.push({ id: crypto.randomUUID(), ...this.message(task, text, attachments), t: Date.now() });
-    this.save(task);
+    this.save(task, Date.now());
     if (!BUSY.has(task.status)) this.kick(id);
     return task;
   }
@@ -661,7 +666,7 @@ class TaskManager extends EventEmitter {
       if (t.status === 'stopping' || interrupted) t.status = 'stopped';
       else t.status = isError ? 'failed' : 'done';
       t.error = t.status === 'failed' ? (text || 'The agent reported an error.') : null;
-      this.save(t);
+      this.save(t, Date.now());
       if (t.status === 'done' || t.status === 'failed') this.emit('attention', t, t.status);
       if (t.status === 'done' && t.pending.length) setTimeout(() => this.kick(id), 50);
       else this.scheduleIdle(id);
@@ -797,7 +802,7 @@ class TaskManager extends EventEmitter {
     if (!BUSY.has(t.status)) return;
     const e = this.live.get(id);
     t.status = 'stopping';
-    this.save(t);
+    this.save(t, Date.now());
     if (!e || this.turnInfo.get(id)?.starting) {
       this.turnInfo.delete(id);
       this.closeSession(id);
