@@ -51,7 +51,12 @@ async function drive(win) {
   assert.equal(app.getPath('sessionData'), data);
   assert.ok(app.hasSingleInstanceLock());
   assert.equal(await js('document.title'), 'Olympus Dev');
-  assert.equal(await js("document.querySelector('.app-title .badge')?.textContent"), 'DEV');
+  assert.equal(await js("document.querySelector('.library-head > .badge')?.textContent"), 'DEV');
+  assert.ok(await js(`(() => {
+    const badge = document.querySelector('.library-head > .badge').getBoundingClientRect();
+    const button = document.querySelector('#new-session').getBoundingClientRect();
+    return badge.bottom < button.top && Math.abs(badge.right - button.right) < 1;
+  })()`));
   const settings = await js('window.olympus.settings.get()');
   assert.equal(settings.notifications, false);
   assert.equal(settings.taskRoot, path.join(tmp, 'Olympus Dev'));

@@ -130,6 +130,11 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await click('[data-view=terminals]');
   await click('[data-new-term=codex]');
   await waitFor(`document.querySelectorAll('.project-block .session-row').length === 3`);
+  // One pinned session, followed by two compact rows within the same project.
+  assert.deepEqual(await js(`(() => {
+    const [pin, first, second] = [...document.querySelectorAll('.project-children .session-row')].map(row => row.getBoundingClientRect());
+    return [first.top - pin.bottom, second.top - first.top];
+  })()`), [9, 27.5]);
   assert.ok(await js(`window.olympus.terms.list().then(terms => terms.some(t => t.cwd === ${JSON.stringify(projCwd)} && t.projectId === '${projectId}'))`));
   await click('.project-block .session-row.selected [data-action=edit]');
   await fill('#session-title', 'Performance shell');
@@ -155,6 +160,8 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await fill('#session-project', '', 'change');
   await ok();
   await waitFor(`${sel('#chat-main .session-project')}.textContent === 'No project'`);
+  const recent = sel(`#session-list > [data-session="${entry.id}"] .session-open`);
+  assert.equal(await js(`getComputedStyle(${recent}).paddingTop`), '6px');
   await type('#chat-main [data-input]', 'Resume outside the project');
   await waitFor(`document.querySelectorAll('#chat-timeline .ev.text').length === 3`);
   await click('[data-action=settings]');
