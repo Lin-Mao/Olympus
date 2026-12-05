@@ -1,7 +1,8 @@
 import { createLibrary } from './library.js';
-import { createLive } from './live.js';
+import { createLive, lasted } from './live.js';
 import { turnMarks } from './turn-marks.js';
 import { quoteSelection } from './quote.js';
+import { createSteps } from './steps.js';
 import { cardHtml } from './session-card.js';
 import { agentIcon, agentMark, decorateIcons } from './icons.js';
 import { createModelPicker } from './model-picker.js';
@@ -24,6 +25,7 @@ const state = {
   newSessions: new Map(),
   newConv: null,              // provider, permissions and folder for the next new conversation
   drafts: new Map(),          // conversation id (or 'new') -> unsent text
+  unfolded: new Map(),        // conversation id -> folded lines you opened or closed (steps.js)
   attach: new Map(),          // conversation id (or 'new') -> files waiting to be sent
   usage: null,
   terms: new Map(),           // term id -> { info, term, fit, pane, lastData }
@@ -444,14 +446,15 @@ function createChatPane(main, pane) {
   function rememberScroll() {
     if (thread && tab && thread.el.clientHeight) {
       const el = thread.el;
-      tab.scrollTop = el.scrollHeight - el.scrollTop - el.clientHeight < 30 ? null : el.scrollTop;
+      const end = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
+      tab.reading = end ? null : thread.steps.anchor();
     }
   }
   function paint(focus) {
     takeFocus = focus;
     renderConvMain();
     takeFocus = false;
-    if (thread && tab?.scrollTop != null) { thread.el.scrollTop = tab.scrollTop; thread.refreshMarks(); }
+    if (thread?.steps.restore(tab?.reading)) thread.refreshMarks();
     if (thread) thread.el.onscroll = rememberScroll;
   }
   async function show(next, force, focus) {
@@ -467,7 +470,10 @@ function createChatPane(main, pane) {
   }
 
   function makeThread(el, id) {
-    return { el, id, toolEls: new Map(), requests: new Map(), lastText: null };   // lastText: { node, text }
+    if (!state.unfolded.has(id)) state.unfolded.set(id, new Map());
+    const th = { el, id, requests: new Map(), lastText: '' };
+    th.steps = createSteps({ list: el, opened: state.unfolded.get(id), rel: (text) => rel(th, text) });
+    return th;
   }
 
   // Show paths inside the conversation's folder relative to it.
@@ -973,6 +979,8 @@ function createChatPane(main, pane) {
     const el = th.el;
     el.innerHTML = '';
     for (const ev of state.events.get(th.id) || []) appendEvent(th, ev, false);
+    // The last turn of a continued CLI session has no end of its own.
+    if (th.imported) { th.imported = false; th.steps.finish(); }
     updateWorking(th);
     el.scrollTop = el.scrollHeight;
     th.refreshMarks();
@@ -1009,16 +1017,23 @@ function createChatPane(main, pane) {
     const el = th.el;
     if (!el?.isConnected) return;
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    const steps = th.steps;
     let node = null;
+    let role = 'keep';   // what becomes of it when the turn ends (steps.js)
+    let finished = false;
+    if (th.imported && (ev.kind === 'user' || !ev.imported)) steps.finish();
+    th.imported = !!ev.imported;
     switch (ev.kind) {
       case 'user':
+        if (ev.steered) role = 'steer'; else steps.startTurn(ev.t);
         node = div('ev user', `<div class="bubble">${ev.text ? renderMessage(ev.text) : ''}${ev.files?.length ? `<div class="bubble-files">${ev.files.map((f) => fileChip(th, f)).join('')}</div>` : ''}</div>`);
         if (ev.steered) node.title = 'Sent to the running turn';
         $$('.file-chip', node).forEach((b) => { b.onclick = () => openFileChip(th, b); });
         break;
       case 'text': {
         node = div('ev text', `<div class="md">${renderMarkdown(ev.text)}</div>`);
-        th.lastText = { node, text: ev.text.trim() };
+        role = 'text';
+        th.lastText = ev.text.trim();
         const blocks = previewBlocks(ev.text);
         if (blocks.length) {
           node.appendChild(blockCards(th, blocks));
@@ -1026,32 +1041,17 @@ function createChatPane(main, pane) {
         }
         break;
       }
-      case 'thinking':
-        node = div('ev thinking', esc(ev.text));
-        node.onclick = () => node.classList.toggle('open');
-        break;
-      case 'tool': {
-        node = div('ev tool', `<div class="line"><span class="name">${esc(ev.name)}</span><span class="sum">${esc(rel(th, ev.summary || ''))}</span><span class="st">…</span></div><pre></pre>`);
-        $('.line', node).onclick = () => node.classList.toggle('open');
-        if (ev.detail && typeof ev.detail === 'object') $('pre', node).textContent = JSON.stringify(ev.detail, null, 2);
-        if (ev.id) th.toolEls.set(ev.id, node);
-        break;
-      }
-      case 'tool_result': {
-        const tn = th.toolEls.get(ev.id);
-        if (tn) {
-          const st = $('.st', tn);
-          st.textContent = ev.isError ? 'error' : 'done';
-          st.className = 'st ' + (ev.isError ? 'err' : 'ok');
-          const pre = $('pre', tn);
-          pre.textContent = (pre.textContent ? pre.textContent + '\n\n── output ──\n' : '') + (ev.text || '(no output)');
-        }
-        return;
-      }
+      case 'tool':
+        if (ev.name === 'AskUserQuestion') return;   // the question itself is shown
+        // falls through
+      case 'thinking': case 'raw':
+        steps.addStep(ev); break;
       case 'file_change':
-        node = div('ev files', ev.changes.map((c) => `${c.change === 'add' ? '+' : c.change === 'delete' ? '−' : '~'} ${esc(rel(th, c.path))}`).join('<br>'));
+        steps.addStep(ev);
         if (live) workspace.refreshFiles();
         break;
+      case 'tool_result':
+        steps.result(ev); break;
       case 'artifact':
         node = div('ev', `
           <button class="artifact-card">
@@ -1068,33 +1068,41 @@ function createChatPane(main, pane) {
       case 'usage':
         return;
       case 'result':
-        if (!ev.text && !ev.isError) return;
-        if (ev.isError) { node = div('ev error', esc(ev.text || 'The agent reported an error.')); break; }
+        if (ev.isError) { steps.stop(); node = div('ev error', esc(ev.text || 'The agent reported an error.')); break; }
+        finished = true;
         // Both CLIs repeat the final assistant message as the result; show it once.
-        if (th.lastText && th.lastText.text === ev.text.trim()) return;
+        if (!ev.text || th.lastText === ev.text.trim()) break;
         node = div('ev text', `<div class="md">${renderMarkdown(ev.text)}</div>`);
-        th.lastText = { node, text: ev.text.trim() };
+        th.lastText = ev.text.trim();
         break;
       case 'request':
         node = requestCard(th, ev);
+        if (ev.requestKind !== 'question') role = 'aside';
         break;
       case 'request_resolved': {
         const card = th.requests.get(ev.id);
-        if (card) markResolved(card, ev);
+        if (card) { markResolved(card, ev); steps.answered(card, ev.t); }
         return;
       }
       case 'note':
+        if (ev.imported) { steps.addStep({ ...ev, kind: 'raw' }); break; }   // a tool call from the CLI's transcript
+        role = 'aside';
         node = div('ev note', esc(ev.text)); break;
       case 'error':
         node = div('ev error', esc(ev.text)); break;
-      case 'raw':
-        node = div('ev raw', esc(ev.text)); break;
       default:
         return;
     }
-    if (ev.imported) node.classList.add('imported');
-    const working = $('.working', el);
-    if (working) el.insertBefore(node, working); else el.appendChild(node);
+    if (node) {
+      if (ev.imported) node.classList.add('imported');
+      steps.add(node, role, ev);
+    }
+    if (finished) {
+      const reading = live && !nearBottom && steps.anchor();
+      steps.finish(ev.t);
+      if (reading) steps.restore(reading);
+    }
+    if (live) updateWorking(th);
     if (live && nearBottom) el.scrollTop = el.scrollHeight;
     if (live && ev.kind === 'user') th.refreshMarks();
   }
@@ -1193,11 +1201,19 @@ function createChatPane(main, pane) {
     const t = state.tasks.get(th.id);
     const running = isBusy(t);
     let w = $('.working', el);
-    if (running && !w) { w = div('working', ''); el.appendChild(w); }
-    if (!running && w) w.remove();
-    if (w) w.innerHTML = t.status === 'waiting' ? '<span class="dot waiting"></span>Waiting for you'
+    clearTimeout(th.tick);
+    if (!running) { w?.remove(); th.steps.settle(true); return; }
+    if (!w) { w = div('working', ''); el.appendChild(w); }
+    const now = th.steps.now();
+    const time = now.start && Date.now() - now.start >= 1000 ? lasted(Date.now() - now.start) : '';
+    const html = t.status === 'waiting' ? '<span class="dot waiting"></span>Waiting for you'
       : t.status === 'queued' ? `<span class="dot queued"></span>${esc(queuedText(t))}`
-      : `<span class="dot running"></span>${t.status === 'stopping' ? 'Stopping…' : `${agentLabel(t.agent)} is working…`}`;
+      : t.status === 'stopping' ? '<span class="dot running"></span>Stopping…'
+      : `<span class="dot running"></span><span class="doing ${now.code ? 'code' : ''}">${esc(now.label || `${agentLabel(t.agent)} is working…`)}</span>`
+        + `<span class="so-far">${[now.count ? `${now.count} step${now.count === 1 ? '' : 's'}` : '', time].filter(Boolean).map((x) => ` · ${x}`).join('')}</span>`;
+    if (w.innerHTML !== html) w.innerHTML = html;
+    // Count the time on while it works.
+    if (t.status === 'running') th.tick = setTimeout(() => updateWorking(th), 1000);
   }
 
   // What a queued session is waiting for.
@@ -1256,6 +1272,7 @@ api.tasks.onRemoved((id) => {
   state.events.delete(id);
   state.attach.delete(id);
   state.drafts.delete(id);
+  state.unfolded.delete(id);
   workspace.forget(id);
   library.render();
   renderAttention();
