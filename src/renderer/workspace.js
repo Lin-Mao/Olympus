@@ -489,6 +489,10 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     if (k === 't') { if (e.shiftKey) restore(); else select('new', pid); }
     else if (k === 'w') close(w.current());
     else if (k === 'p') { toggleFiles(true); explorer.search(); }
+    else if (k === 'f' && !e.shiftKey && !e.altKey) {
+      if (w.current()?.chat) panes[w.focused].chat.find.open();
+      else toast('Find works in conversations, not in files yet.');
+    } else if (k === 'g' && w.current()?.chat && panes[w.focused].chat.find.isOpen()) panes[w.focused].chat.find.step(e.shiftKey ? -1 : 1);
     else if (k === 'b') { w.left = !w.left; layout(); save(); }
     else if ((k === ']' || k === '[') && e.shiftKey) {
       const tabs = w.group(w.focused);
@@ -542,6 +546,13 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     start, select, project, started, render, taskUpdate, fromChat, forget, projectsChanged, shortcut, toggleFiles,
     keep, showRail() { w.left = true; layout(); save(); }, activeChat: () => w.current()?.chat,
     refreshFiles: explorer.refresh,
+    // Escape closes it before it stops the agent. True when there was one to close.
+    closeFind() {
+      const find = panes[w?.focused]?.chat.find;
+      if (!find?.isOpen()) return false;
+      find.close();
+      return true;
+    },
     event(id, ev) { for (const p of panes) p.chat.event(id, ev); },
     draggingFile: () => !!dragFile,
     dropFile(e, i) {

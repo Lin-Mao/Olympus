@@ -224,6 +224,16 @@ label.field > span { display: block; font-size: 12px; color: var(--text-2); marg
 .chat-head h1 { margin: 0; font-size: 16px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; -webkit-app-region: drag; }
 .chat-timeline { padding-left: max(22px, calc((100% - 820px) / 2)); padding-right: max(22px, calc((100% - 820px) / 2)); }
 .timeline-wrap { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+/* Find in the conversation (find.js). The bar lies over its top right corner. */
+.find-slot { position: relative; z-index: 7; height: 0; }
+.find-bar { position: absolute; right: 30px; display: flex; align-items: center; gap: 2px; width: min(330px, calc(100% - 42px)); padding: 4px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg-2); box-shadow: 0 6px 20px rgba(0,0,0,.16); }
+.find-bar:focus-within { border-color: var(--line-strong); }
+.find-bar input { flex: 1; min-width: 0; border: 0; outline: none; background: none; padding: 3px 6px; font: inherit; font-size: 13px; color: var(--text); }
+.find-count { flex: none; padding-right: 4px; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.find-bar .ui-ico { width: 15px; height: 15px; }
+.find-prev .ui-ico { transform: rotate(180deg); }
+::highlight(find), ::highlight(find-right) { background-color: color-mix(in srgb, var(--warn) 30%, transparent); }
+::highlight(find-now), ::highlight(find-right-now) { background-color: #f5a623; color: #1f2328; }
 /* One mark per message you sent, between the text and the scroll bar (turn-marks.js). */
 .turn-marks { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); max-height: calc(100% - 32px); display: flex; flex-direction: column; overflow-y: auto; scrollbar-width: none; }
 .turn-marks[hidden] { display: none; }

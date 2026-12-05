@@ -6,6 +6,7 @@ import { showImagePreview } from './image-preview.js';
 import { mountSessionTokens, tokensText } from './session-tokens.js';
 import { quoteSelection } from './quote.js';
 import { createSteps } from './steps.js';
+import { createFind } from './find.js';
 import { createFollow } from './follow.js';
 import { treeButton, fileList } from './worktree.js';
 import { cardHtml } from './session-card.js';
@@ -296,6 +297,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape' && state.view === 'chat' && !e.repeat && !$('.modal-back, #model-pop, #ctx-pop, #usage-pop')
       && (e.target === document.body || e.target.closest?.('.draft-editor textarea, .composer2 button, .chat-head'))) {
+    if (workspace.closeFind()) { e.preventDefault(); return; }
     const task = state.tasks.get(workspace.activeChat());
     if (isBusy(task) && task.status !== 'stopping') {
       e.preventDefault();
@@ -451,15 +453,22 @@ function createChatPane(main, pane) {
     if (pane) for (const el of main.querySelectorAll('[id]')) el.id = 'right-' + el.id;
   }
 
+  const find = createFind({
+    main, name: pane ? 'find-right' : 'find', thread: () => thread,
+    leave: () => $('#composer [data-input]')?.focus({ preventScroll: true }),
+  });
+
   function paint(focus) {
     takeFocus = focus;
     renderConvMain();
     takeFocus = false;
     if (thread) { thread.follow.restore(); thread.refreshMarks(); }
+    find.refresh();
   }
   async function show(next, force, focus) {
     if (!force && next === tab) return;
     thread?.follow.remember();
+    if (next !== tab) find.close(false);
     tab = next;
     thread = null;
     selected = next?.chat;
@@ -1149,6 +1158,7 @@ function createChatPane(main, pane) {
     updateWorking(th);
     th.follow.sync();
     if (ev.kind === 'user') th.refreshMarks();
+    find.refresh();
   }
 
   function div(cls, html) { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; return d; }
@@ -1271,7 +1281,7 @@ function createChatPane(main, pane) {
   }
 
   return {
-    show, quote: quoteIntoComposer,
+    show, find, quote: quoteIntoComposer,
     focus: () => $('#composer [data-input]')?.focus({ preventScroll: true }),
     attach(file) {
       if (!$('#composer')) return;

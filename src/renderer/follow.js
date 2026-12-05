@@ -62,18 +62,19 @@ export function createFollow({ list, button, steps, view }) {
     paint();
   }
 
+  // You went somewhere yourself, or opened a line that may push the end out of view.
+  function moved() {
+    room();
+    held = null;
+    view.reading = atEnd() ? null : steps.anchor();
+    last = list.scrollTop;
+    paint();
+  }
+
   function hold() { held = last = list.scrollTop; paint(); }
 
   list.addEventListener('scroll', remember, { passive: true });
-  // Opening or closing a line is reading too, if it pushes the end out of view.
-  list.addEventListener('click', (e) => {
-    if (!e.target.closest('.fold-line')) return;
-    room();
-    held = null;
-    if (atEnd()) view.reading = null; else view.reading = steps.anchor();
-    last = list.scrollTop;
-    paint();
-  });
+  list.addEventListener('click', (e) => { if (e.target.closest('.fold-line')) moved(); });
   button.onclick = toEnd;
   // The padding above is not a resize, so watch the outer box.
   new ResizeObserver(() => requestAnimationFrame(sync)).observe(list, { box: 'border-box' });
@@ -94,6 +95,20 @@ export function createFollow({ list, button, steps, view }) {
       list.scrollTop += node.getBoundingClientRect().top - list.getBoundingClientRect().top - TOP;
       view.reading = { key: node.dataset.key, top: TOP };
       hold();
+    },
+    // A match of find.js: bring it into view, clear of the `above` pixels its bar covers.
+    show(range, above) {
+      room();
+      const box = list.getBoundingClientRect();
+      const at = range.getBoundingClientRect();
+      if (at.top < box.top + above || at.bottom > box.bottom - TOP) list.scrollTop += at.top - box.top - Math.max(above, list.clientHeight / 3);
+      // Long lines of code scroll sideways on their own.
+      for (let el = range.startContainer.parentElement; el !== list; el = el.parentElement) {
+        if (el.scrollWidth <= el.clientWidth || getComputedStyle(el).overflowX === 'visible') continue;
+        const side = el.getBoundingClientRect();
+        if (at.left < side.left || at.right > side.right) el.scrollLeft += at.left - side.left - el.clientWidth / 3;
+      }
+      moved();
     },
     // Folding the steps of a turn moves everything: keep the line you are on in place.
     during(change) {

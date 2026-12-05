@@ -280,20 +280,24 @@ export function createSteps({ list, opened, rel }) {
     }
     return null;
   }
-  function restore(a) {
-    const node = a && list.querySelector(`[data-key="${a.key}"]`);
-    if (!node || !list.clientHeight) return false;
+  // Open the lines something is folded into.
+  function reveal(node) {
     for (let up = node.parentElement.closest('.work, .steps:not(.one)'); up; up = up.parentElement.closest('.work, .steps:not(.one)')) {
       opened.set(up.dataset.key, true);
       setOpen(up, true);
     }
+  }
+  function restore(a) {
+    const node = a && list.querySelector(`[data-key="${a.key}"]`);
+    if (!node || !list.clientHeight) return false;
+    reveal(node);
     const box = (node.matches('.steps:not(.one), .work') ? node.firstElementChild : node).getBoundingClientRect();
     list.scrollTop += box.top - list.getBoundingClientRect().top - a.top;
     return true;
   }
 
   return {
-    add, addStep, result, startTurn, finish, stop, settle, answered, anchor, restore,
+    add, addStep, result, startTurn, finish, stop, settle, answered, anchor, restore, reveal,
     // For the line at the end while it works.
     now: () => ({ label: running.at(-1)?.label, code: running.at(-1)?.code, count, start: turn.start }),
   };
