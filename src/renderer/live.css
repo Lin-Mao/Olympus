@@ -16,7 +16,7 @@
 .live-cell.tool { background: var(--live-tool); }
 .live-cell.model { background: var(--live-model); }
 .live-cell.queued { background: var(--live-queued); }
-.live-legend .queued, .live-state .queued { background: transparent; border: 2px solid var(--live-queued); }
+.live-state .queued { background: transparent; border: 2px solid var(--live-queued); }
 .live-cell.idle { background: var(--live-idle); }
 .live-legend .live-cell, .live-state .live-cell { width: 10px; height: 10px; flex: none; }
 .live-body { flex: 1; overflow-y: auto; padding: 10px 14px 28px; }
