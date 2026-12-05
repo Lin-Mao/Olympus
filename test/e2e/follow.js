@@ -48,7 +48,7 @@ async function drive(win) {
     const list = document.querySelector('#chat-timeline'); const top = list.getBoundingClientRect().top;
     const at = (n) => n && Math.round(n.getBoundingClientRect().top - top);
     const end = document.querySelector('#to-end');
-    return { height: list.clientHeight, left: Math.round(list.scrollHeight - list.scrollTop - list.clientHeight), message: at([...list.querySelectorAll('.ev.user')].at(-1)),
+    return { height: list.clientHeight, left: Math.round(list.scrollHeight - list.scrollTop - list.clientHeight), message: at([...list.querySelectorAll('.ev.user:not([title])')].at(-1)),
       reply: at([...list.querySelectorAll('.ev.text')].at(-1)), working: at(list.querySelector('.working')), button: !end.hidden, news: !end.hidden && end.classList.contains('news') };
   })()`);
   const say = (text) => js(`(() => { const t = document.querySelector('#composer [data-input]'); t.value = ${JSON.stringify(text)}; t.dispatchEvent(new Event('input')); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
@@ -87,7 +87,21 @@ async function drive(win) {
   await shot('2-sent');
   const s = created.at(-1);
   assert.deepEqual((await button()).slice(0, 2), [true, 'Queue · Enter']);
-  await write('later'); assert.equal((await button())[0], false); await shot('2-queue'); await write('');
+  await write('later'); assert.equal((await button())[0], false); await shot('2-queue');
+  // ⌘↵ shows on what it would send: the text you are writing, otherwise the first queued message.
+  const keys = () => js(`['[data-steer]', '[data-promote]'].map((s) => { const b = document.querySelector('#composer ' + s); return !!b?.offsetWidth && b.innerText.trim(); })`);
+  assert.deepEqual(await keys(), [process.platform === 'darwin' ? '⌘↵' : 'Ctrl ↵', false]);
+  await js(`document.querySelector('#composer [data-send]').click()`);
+  await waitFor(`document.querySelector('#composer .pending-item') && !document.querySelector('#composer [data-input]').value`);
+  assert.deepEqual((await keys()).map(Boolean), [false, true]);
+  await shot('2-queued');
+  await write('something else');
+  assert.deepEqual((await keys()).map(Boolean), [true, false]);
+  await write('');
+  await js(`document.querySelector('#composer [data-promote]').click()`);
+  await waitFor(`!document.querySelector('#composer .pending-item')`);
+  assert.deepEqual(s.steered, ['later']);
+  assert.deepEqual(await keys(), [false, false]);
   s.next(); await doing('Run the unit tests');
   near((await view()).message, 14, 'message while it works');
 

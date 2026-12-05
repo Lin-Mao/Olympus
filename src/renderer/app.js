@@ -655,7 +655,7 @@ function createChatPane(main, pane) {
           <button class="icon-btn" data-attach title="Attach files. You can also drop or paste them.">＋</button>
           <span class="folder-btn" data-folder></span>
           <span class="spacer"></span>
-          <button class="steer-btn" data-steer hidden></button>
+          ${steerButton('data-steer', 'Send to the running task now')}
           <button class="send-btn" data-send disabled></button>
         </div>
         <div class="composer-settings">
@@ -669,6 +669,12 @@ function createChatPane(main, pane) {
       </div>`;
   }
 
+  function steerButton(attr, label) {
+    const mac = state.info.platform === 'darwin';
+    const title = `${label} · ${mac ? '⌘' : 'Ctrl'} Enter`;
+    return `<button class="steer-btn" ${attr} hidden title="${title}" aria-label="${title}">${uiIcon('send')}<kbd>${mac ? '⌘↵' : 'Ctrl ↵'}</kbd></button>`;
+  }
+
   function composerKey() { return selected === 'new' ? draftKey(state.newConv.projectId) : selected; }
   function draftField() { return lastField?.isConnected ? lastField : $('#composer [data-input]'); }
 
@@ -678,12 +684,12 @@ function createChatPane(main, pane) {
     const task = state.tasks.get(key);
     const draft = editor.hasText() || !!state.attach.get(key)?.length;
     paintSend($('#composer [data-send]'), task, draft, sending.has(key));
-    btn.hidden = task?.status !== 'running';
-    if (btn.hidden) return;
-    const promote = !draft && task.pending?.length;
-    btn.disabled = sending.has(key) || (!draft && !promote);
-    btn.title = promote ? 'Send the first queued message to the running turn' : 'Add instructions to this turn without waiting for it to finish';
-    btn.innerHTML = `${promote ? 'Steer queued message' : 'Steer'} <kbd>${state.info.platform === 'darwin' ? '⌘' : 'Ctrl'} Enter</kbd>`;
+    // ⌘↵ sends what you wrote to the running turn, or the first queued message when the box is empty.
+    // Only the one it would send shows the key.
+    const steer = task?.status === 'running' && !sending.has(key);
+    btn.hidden = !steer || !draft;
+    const next = $('#composer [data-promote]');
+    if (next) next.hidden = !steer || draft;
   }
 
   // An arrow sends now; the list joins the queue while a turn runs. Gray until there is something to send.
@@ -864,6 +870,7 @@ function createChatPane(main, pane) {
     };
     sendBtn.onclick = () => send();
     $('[data-steer]', root).onclick = () => send(true);
+    $('.pending', root).onclick = (e) => { if (e.target.closest('[data-promote]')) send(true); };
     input.onkeydown = $('.draft-parts', root).onkeydown = (e) => {
       if (!e.target.matches('textarea') || e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
       if (e.target.closest('.draft-quote') && !e.metaKey && !e.ctrlKey) return;
@@ -888,14 +895,13 @@ function createChatPane(main, pane) {
     input.placeholder = busy ? 'Queue a message…' : `Message ${who}…`;
     input.disabled = $('[data-attach]', root).disabled = sending.has(key);
     for (const control of $$('.draft-parts textarea, .draft-parts button, .att-chip button', root)) control.disabled = input.disabled;
-    paintActions(key);
     paintContext(root, t);
     const pend = $('.pending', root);
     const items = t?.pending || [];
-    pend.innerHTML = items.length ? `<div class="pending-head">Queued (${items.length})</div>` + items.map((p) => `
+    pend.innerHTML = items.length ? `<div class="pending-head">Queued (${items.length})</div>` + items.map((p, i) => `
       <div class="pending-item" data-pid="${p.id}">
         <span class="ptext">${esc(p.text || '')}${p.files?.length ? ` <span class="muted">+${p.files.length} file${p.files.length > 1 ? 's' : ''}</span>` : ''}</span>
-        ${busy ? '' : '<button class="btn small" data-now>Send now</button>'}
+        ${!busy ? '<button class="btn small" data-now>Send now</button>' : i ? '' : steerButton('data-promote', 'Send this to the running task now')}
         <button class="x" title="Remove from queue">×</button>
       </div>`).join('') : '';
     $$('.pending-item', pend).forEach((el) => {
@@ -903,6 +909,7 @@ function createChatPane(main, pane) {
       const now = $('[data-now]', el);
       if (now) now.onclick = () => attempt(() => api.tasks.sendPendingNow(key, el.dataset.pid));
     });
+    paintActions(key);
   }
 
   // ---------- attachments ----------

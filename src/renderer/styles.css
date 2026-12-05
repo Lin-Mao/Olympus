@@ -507,11 +507,13 @@ label.field.check > span { display: inline; font-size: 13px; color: var(--text);
 .level-pick:hover { background: var(--bg-3); }
 .level-pick svg { position: absolute; left: 7px; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; pointer-events: none; }
 .level-pick::after { content: '⌄'; position: absolute; right: 7px; margin-top: -5px; color: var(--text-3); font-size: 11px; pointer-events: none; }
-.steer-btn { display: inline-flex; gap: 6px; align-items: center; padding: 4px 6px; background: transparent; border: 0; color: var(--text-2); font-size: 12px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+/* Send to the running turn: the send arrow, outlined, with its key. */
+.steer-btn { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px 0 7px; border: 1px solid color-mix(in srgb, var(--accent-2) 40%, var(--line)); border-radius: 13px; background: transparent; color: var(--accent-2); font-size: 12px; cursor: pointer; white-space: nowrap; }
 .steer-btn[hidden] { display: none; }
-.steer-btn:disabled { color: var(--text-3); cursor: default; }
-.steer-btn:hover:not(:disabled) { background: var(--bg-4); color: var(--text); }
-.steer-btn kbd { font: inherit; font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; }
+.steer-btn:hover { background: color-mix(in srgb, var(--accent-2) 10%, transparent); }
+.steer-btn .ui-ico { width: 13px; height: 13px; stroke-width: 2.3; }
+.steer-btn kbd { font: inherit; letter-spacing: .04em; }
+.pending-item .steer-btn { height: 22px; }
 .composer2 .seg button { padding: 3px 10px; font-size: 12px; }
 .folder-btn { display: inline-flex; align-items: center; gap: 2px; max-width: 206px; min-width: 0; }
 .folder-btn .icon-btn svg { width: 16px; height: 16px; }
