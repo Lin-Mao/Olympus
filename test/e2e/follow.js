@@ -59,6 +59,17 @@ async function drive(win) {
   const near = (a, b, what) => assert.ok(Math.abs(a - b) <= 2, `${what}: ${a}, expected ${b}`);
   await sleep(600);
 
+  // The send button: gray until there is something to send, then an arrow, or a list while it works.
+  const button = () => js(`(() => { const b = document.querySelector('#composer [data-send]'); return [b.disabled, b.title, b.textContent.trim(), b.offsetWidth, b.offsetHeight]; })()`);
+  const write = (text) => js(`(() => { const t = document.querySelector('#composer [data-input]'); t.value = ${JSON.stringify(text)}; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  assert.deepEqual(await button(), [true, 'Send · Enter', '', 28, 28]);
+  await shot('0-empty');
+  await write('hello');
+  assert.deepEqual(await button(), [false, 'Send · Enter', '', 28, 28]);
+  await shot('0-send');
+  await write('');
+  assert.equal((await button())[0], true);
+
   // A long answer stops at its start, even though the turn ends right after it.
   await say('long first'); await said('long first'); await idle();
   let v = await view();
@@ -75,6 +86,8 @@ async function drive(win) {
   assert.ok(!v.button && v.working > 0 && v.working < v.height, JSON.stringify(v));
   await shot('2-sent');
   const s = created.at(-1);
+  assert.deepEqual((await button()).slice(0, 2), [true, 'Queue · Enter']);
+  await write('later'); assert.equal((await button())[0], false); await shot('2-queue'); await write('');
   s.next(); await doing('Run the unit tests');
   near((await view()).message, 14, 'message while it works');
 

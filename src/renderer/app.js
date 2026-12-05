@@ -652,7 +652,7 @@ function createChatPane(main, pane) {
           <span class="folder-btn" data-folder></span>
           <span class="spacer"></span>
           <button class="steer-btn" data-steer hidden></button>
-          <button class="btn primary" data-send>Send</button>
+          <button class="send-btn" data-send disabled></button>
         </div>
         <div class="composer-settings">
           <button class="model-btn" data-model aria-haspopup="listbox" title="Model, effort and speed"></button>
@@ -668,17 +668,29 @@ function createChatPane(main, pane) {
   function composerKey() { return selected === 'new' ? draftKey(state.newConv.projectId) : selected; }
   function draftField() { return lastField?.isConnected ? lastField : $('#composer [data-input]'); }
 
-  function paintSteer(key) {
+  function paintActions(key) {
     const btn = $('#composer [data-steer]');
     if (!btn || composerKey() !== key) return;
     const task = state.tasks.get(key);
+    const draft = editor.hasText() || !!state.attach.get(key)?.length;
+    paintSend($('#composer [data-send]'), task, draft, sending.has(key));
     btn.hidden = task?.status !== 'running';
     if (btn.hidden) return;
-    const draft = editor.hasText() || !!state.attach.get(key)?.length;
     const promote = !draft && task.pending?.length;
     btn.disabled = sending.has(key) || (!draft && !promote);
     btn.title = promote ? 'Send the first queued message to the running turn' : 'Add instructions to this turn without waiting for it to finish';
     btn.innerHTML = `${promote ? 'Steer queued message' : 'Steer'} <kbd>${state.info.platform === 'darwin' ? '⌘' : 'Ctrl'} Enter</kbd>`;
+  }
+
+  // An arrow sends now; the list joins the queue while a turn runs. Gray until there is something to send.
+  function paintSend(btn, task, draft, sendingNow) {
+    const queue = isBusy(task);
+    const label = sendingNow ? (task ? 'Sending…' : 'Starting…') : queue ? 'Queue · Enter' : 'Send · Enter';
+    btn.disabled = sendingNow || !draft;
+    btn.classList.toggle('sending', sendingNow);
+    btn.title = btn.ariaLabel = label;
+    const icon = queue ? 'queue' : 'send';
+    if (btn.dataset.icon !== icon) { btn.dataset.icon = icon; btn.innerHTML = uiIcon(icon); }
   }
 
   function mountComposer(t) {
@@ -692,7 +704,7 @@ function createChatPane(main, pane) {
     const draft = editor = mountDraft(root, state.drafts.get(key), value => {
       if (value) state.drafts.set(key, value);
       else state.drafts.delete(key);
-      paintSteer(key);
+      paintActions(key);
     });
 
     const session = t || nc;
@@ -819,7 +831,6 @@ function createChatPane(main, pane) {
       sending.add(key);
       if (t && (midTurn || !isBusy(current))) justSent.add(key);
       refreshComposer(key);
-      if (!t) sendBtn.textContent = 'Starting…';
       const r = midTurn
         ? await attempt(() => api.tasks.steer(key, { turn: current.turns, text, attachments: payload, pendingId }))
         : t ? await attempt(() => api.tasks.send(t.id, text, payload))
@@ -871,10 +882,9 @@ function createChatPane(main, pane) {
     const who = agentLabel(t ? t.agent : state.newConv.agent);
     const busy = isBusy(t);
     input.placeholder = busy ? 'Queue a message…' : `Message ${who}…`;
-    $('[data-send]', root).textContent = busy ? 'Queue' : 'Send';
-    input.disabled = $('[data-send]', root).disabled = $('[data-attach]', root).disabled = sending.has(key);
+    input.disabled = $('[data-attach]', root).disabled = sending.has(key);
     for (const control of $$('.draft-parts textarea, .draft-parts button, .att-chip button', root)) control.disabled = input.disabled;
-    paintSteer(key);
+    paintActions(key);
     paintContext(root, t);
     const pend = $('.pending', root);
     const items = t?.pending || [];
@@ -926,7 +936,7 @@ function createChatPane(main, pane) {
   function renderAttachChips(key) {
     const box = $('#composer .att-chips');
     if (!box || composerKey() !== key) return;
-    paintSteer(key);
+    paintActions(key);
     const list = state.attach.get(key) || [];
     const pastedSize = (text) => (lineCount(text) > 1 ? `${lineCount(text).toLocaleString()} lines` : `${text.length.toLocaleString()} characters`);
     box.innerHTML = list.map((a, i) => a.text ? `

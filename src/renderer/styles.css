@@ -480,7 +480,12 @@ label.field.check > span { display: inline; font-size: 13px; color: var(--text);
 .quote-remove { font-size: 16px; }
 /* Two rows at every width: what you do, then the session's settings and state. */
 .composer2 .tools { display: flex; align-items: center; gap: 4px; }
-.composer2 .tools [data-send] { margin-left: 4px; }
+.send-btn { flex: none; width: 28px; height: 28px; margin-left: 4px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: #fff; cursor: pointer; display: grid; place-items: center; }
+.send-btn .ui-ico { width: 15px; height: 15px; stroke-width: 2.3; }
+.send-btn:hover { background: color-mix(in srgb, var(--accent) 91%, #fff); }
+.send-btn:disabled { background: var(--bg-4); color: var(--text-3); cursor: default; }
+.send-btn.sending { animation: pulse 1.4s infinite; }
+.send-btn:focus-visible { outline: 2px solid var(--codex); outline-offset: 2px; }
 .composer-settings { display: flex; align-items: center; gap: 2px; border-top: 1px solid var(--line); margin: 8px calc(-1 * var(--pad-x)) calc(-1 * var(--pad-y)); padding: 4px max(4px, calc(var(--pad-x) - 5px)); }
 .composer-settings .model-btn { max-width: none; min-width: 0; min-height: 26px; padding: 2px 7px; font-size: 12px; }
 .composer-settings .mb-flag { flex: none; }
