@@ -9,8 +9,8 @@
 //   { kind: 'tool_result', id, text, isError }
 //   { kind: 'file_change', changes: [{ path, change }] }
 //   { kind: 'todo', items: [{ text, done }] }
-//   { kind: 'usage', costUsd?, inputTokens?, outputTokens?, turns?, durationMs? }   costUsd: session total so far.
-//     Codex: tokens of the last request, plus totalInputTokens and totalOutputTokens for the session
+//   { kind: 'usage', costUsd?, inputTokens?, cachedInputTokens?, outputTokens?, turns?, durationMs? }
+//     Cached reads are a subset of input. Codex also reports cumulative counts with a total prefix.
 //   { kind: 'result', text, isError }
 //   { kind: 'error', text }
 //   { kind: 'rate_limit', info }           plan usage reported by Claude Code (not stored)
@@ -103,7 +103,9 @@ class ClaudeParser {
         out.push({
           kind: 'usage',
           costUsd: ev.total_cost_usd,
+          // Writing a cache entry processes new input. Only reads count as hits.
           inputTokens: (usage.input_tokens || 0) + (usage.cache_read_input_tokens || 0) + (usage.cache_creation_input_tokens || 0),
+          cachedInputTokens: usage.cache_read_input_tokens,
           outputTokens: usage.output_tokens,
           turns: ev.num_turns,
           durationMs: ev.duration_ms,

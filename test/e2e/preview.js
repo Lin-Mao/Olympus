@@ -138,12 +138,19 @@ async function drive(win) {
   await shot('4-markdown-dark');
   nativeTheme.themeSource = 'light';
   await inFrame(`!document.documentElement.classList.contains('dark') && document.querySelector('.mermaid svg') && true`);
-  // Select text in the preview and ask about it.
+  // Quote a cell from the preview, then convert it to plain text.
   await inFrame(`(() => { const p = [...document.querySelectorAll('td')].find(td => td.textContent === 'DeepSeek-V3'); const rg = document.createRange(); rg.selectNodeContents(p); const s = getSelection(); s.removeAllRanges(); s.addRange(rg); document.dispatchEvent(new MouseEvent('mouseup')); return true; })()`);
   await waitFor(`document.querySelector('.ask-btn')`);
-  await shot('5-ask-about-this');
+  await shot('5-quote-selection');
+  assert.equal(await js(`document.querySelector('.ask-btn').textContent`), 'Quote');
   await js(`document.querySelector('.ask-btn').click()`);
-  r.quoted = await js(`document.querySelector('#composer [data-input]').value`);
+  r.quoted = await js(`document.querySelector('#composer .draft-quote textarea').value`);
+  assert.equal(r.quoted, 'DeepSeek-V3');
+  assert.equal(await js(`document.querySelector('#composer .quote-source').textContent`), 'notes.md');
+  await js(`(() => { const t = document.querySelector('#composer [data-input]'); t.value = 'How does this compare with the other model?'; t.dispatchEvent(new Event('input')); })()`);
+  await shot('5-quote-source');
+  await js(`document.querySelector('#composer .quote-plain').click()`);
+  assert.equal(await js(`document.querySelector('#composer [data-input]').value`), r.quoted + '\n\nHow does this compare with the other model?');
   await js(`(() => { const t = document.querySelector('#composer [data-input]'); t.value = ''; t.dispatchEvent(new Event('input')); })()`);
   // A link inside the Markdown opens the CSV in the pane.
   await inFrame(`(() => { [...document.querySelectorAll('a')].find(a => a.textContent === 'the data').click(); return true; })()`);
@@ -231,7 +238,8 @@ async function drive(win) {
   await js(`document.querySelector('.ask-btn').click()`);
   await typeMore('Second comment');
   const draft = `${quoted(firstPart)}\n\nFirst comment\n\n${quoted(secondPart)}\n\nSecond comment`;
-  assert.equal(await js(`document.querySelector('#composer [data-input]').value`), draft);
+  assert.deepEqual(await js(`[...document.querySelectorAll('#composer .draft-editor textarea')].map(t => t.value)`),
+    [firstPart, 'First comment', secondPart, 'Second comment']);
   assert.equal(await js(`document.querySelector('.ask-btn') === null && getSelection().toString() === ''`), true);
   // Escape only drops the selection: the app's own handler, which stops the agent, must not see it.
   await pick(-1);
@@ -239,9 +247,11 @@ async function drive(win) {
   assert.equal(await js(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`), false);
   assert.equal(await js(`document.querySelector('.ask-btn')`), null);
   await shot('8-quote-draft');
-  await say(draft);
+  await js(`document.querySelector('#composer [data-send]').click()`);
   await waitFor(`document.querySelectorAll('#chat-timeline .ev.user blockquote').length === 2`);
   await idle();
+  const sent = await js(`window.olympus.tasks.events('${chatId}').then(events => events.findLast(e => e.kind === 'user').text)`);
+  assert.equal(sent, draft);
   r.quote = 'passed';
   await shot('8-quote-sent');
 
@@ -267,15 +277,61 @@ async function drive(win) {
   })()`);
 
   // 8. Pasting an image into the message box attaches it.
-  await js(`(() => {
+  await js(`(async () => {
     const dt = new DataTransfer();
-    dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'clip.png', { type: 'image/png' }));
-    document.querySelector('#composer [data-input]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    const canvas = document.createElement('canvas');
+    canvas.width = 760; canvas.height = 380;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 760, 380);
+    ctx.fillStyle = '#25213b'; ctx.font = '600 24px sans-serif';
+    ctx.fillText('Inference latency', 40, 51);
+    ctx.font = '16px sans-serif'; ctx.fillStyle = '#656077';
+    ctx.fillText('P95 · milliseconds', 40, 80);
+    [18, 22, 30, 38, 51, 68, 90].forEach((v, i) => {
+      ctx.fillStyle = i === 6 ? '#51468a' : '#b6afe1';
+      ctx.fillRect(45 + 99*i, 324 - v*2.25, 62, v*2.25);
+      ctx.fillStyle = '#413a66'; ctx.fillText(v, 64 + 99*i, 314 - v*2.25);
+      ctx.fillText(2 ** i + '×', 64 + 99*i, 350);
+    });
+    const blob = await new Promise(done => canvas.toBlob(done));
+    for (const name of ['clip.png','second.png']) dt.items.add(new File([blob], name, { type: 'image/png' }));
+    const input = document.querySelector('#composer [data-input]');
+    input.value = 'Check these numbers'; input.dispatchEvent(new Event('input'));
+    input.focus(); input.setSelectionRange(6,11);
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
   })()`);
-  await waitFor(`document.querySelector('#composer .att-chip')`);
+  await waitFor(`document.querySelectorAll('#composer .att-preview').length === 2`);
   r.pastedChip = await js(`document.querySelector('#composer .att-chip .nm').textContent`);
   await shot('9-paste');
+  await js(`document.querySelector('.att-preview').click()`);
+  await waitFor(`document.querySelector('dialog[open] .image-size')?.textContent === '760 × 380'`);
+  await shot('9-image-preview');
+  nativeTheme.themeSource = 'dark';
+  await waitFor(`matchMedia('(prefers-color-scheme: dark)').matches`);
+  await shot('9-image-preview-dark');
+  nativeTheme.themeSource = 'light';
+  await js(`document.querySelector('.image-preview [data-plus]').click()`);
+  assert.equal(await js(`document.querySelector('.image-zoom').textContent`), '140%');
+  await js(`document.querySelector('.image-preview [data-fit]').click()`);
+  assert.equal(await js(`document.querySelector('.image-zoom').textContent`), '100%');
+  await js(`document.querySelector('.image-preview img').dispatchEvent(new MouseEvent('dblclick'))`);
+  assert.equal(await js(`document.querySelector('.image-zoom').textContent`), '200%');
+  await js(`document.querySelector('.image-preview').dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight', bubbles:true }))`);
+  await waitFor(`document.querySelector('.image-preview strong').textContent === 'second.png' && document.querySelector('.image-zoom').textContent === '100%'`);
+  await js(`document.querySelector('.image-preview').dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true, cancelable:true }))`);
+  await waitFor(`!document.querySelector('.image-preview') && document.activeElement.matches('#composer [data-input]')`);
+  assert.deepEqual(await js(`[document.activeElement.value, document.activeElement.selectionStart, document.activeElement.selectionEnd]`), ['Check these numbers', 6, 11]);
+  await js(`document.querySelectorAll('.att-preview')[1].click(); document.querySelector('.image-preview').click()`);
+  await waitFor(`!document.querySelector('.image-preview')`);
+  assert.equal(await js(`document.querySelectorAll('.att-preview').length`), 2);
   await js(`document.querySelector('#composer .att-chip .x').click()`);
+  assert.equal(await js(`document.querySelector('.att-preview .nm').textContent`), 'second.png');
+  await js(`document.querySelector('.att-preview').click()`);
+  assert.equal(await js(`document.querySelector('.image-nav').hidden`), true);
+  await js(`document.querySelector('.image-preview [data-done]').click()`);
+  await waitFor(`!document.querySelector('.image-preview')`);
+  await js(`document.querySelector('#composer .att-chip .x').click()`);
+  await js(`(() => { const t = document.querySelector('#composer [data-input]'); t.value = ''; t.dispatchEvent(new Event('input')); })()`);
 
   // A long text paste becomes an attachment too; a short one is left to the message box.
   const pasteText = (text) => js(`(() => {
@@ -333,6 +389,7 @@ async function drive(win) {
   r.effortSaved = await js(`window.olympus.tasks.list().then(l => l.find(t => t.id === ${JSON.stringify(convId)})?.effort)`);
   r.conversations = await js(`document.querySelectorAll('#session-list .session-row').length`);
   r.errors = errors;
+  assert.deepEqual(errors.filter(e => !e.includes('Content Security Policy')), []);
   assert.deepEqual([r.shortPaste, r.fortyLines, r.noChips], [false, false, []]);
   assert.deepEqual(r.textChips, [['Pasted text', '60 lines'], ['Pasted text', '2,001 characters']]);
   assert.deepEqual([r.longPaste, r.boxKept, r.textBack], [true, 'Look: ', true]);

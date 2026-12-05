@@ -164,8 +164,14 @@ async function drive(win) {
   await type('#chat-main [data-input]', 'Still there?');
   await waitFor(`document.querySelectorAll('#chat-timeline .ev.text').length >= 2`);
   await waitFor(`document.querySelector('.chat-head h1').textContent === '论文解读' && document.querySelector('#session-list .selected .session-title').textContent === '论文解读'`);
-  await waitFor(`document.querySelector('.chat-facts').textContent.includes('2.5M in · 1.3k out')`);
+  await waitFor(`document.querySelector('.chat-facts .token-total')?.textContent.trim() === '2.5M'`);
+  assert.deepEqual(await js(`[...document.querySelectorAll('.chat-facts .token-details b')].map(el => el.textContent)`),
+    ['2,501,280', '500,000', '2,000,000', '1,280']);
   await shot('c-chat-codex');
+  await js("document.querySelector('.chat-facts .token-total').click()");
+  await waitFor("document.querySelector('.token-details:popover-open')");
+  await shot('c-session-tokens');
+  await js("document.querySelector('.chat-facts .token-total').click()");
   // Lists and headers show the provider's mark alone; the name is in its label.
   const marks = (where) => js(`[...document.querySelectorAll('${where} .agent-mark')].map((m) => [m.getAttribute('aria-label'), m.textContent, !!m.querySelector('svg')])`);
   for (const where of ['.chat-facts', '#session-list .session-row.selected']) {
@@ -197,6 +203,10 @@ async function drive(win) {
   })()`);
   assert.ok(await key('Enter', { shiftKey: true }, 'new line'));
   assert.ok(await key('Enter', { isComposing: true }, '输入'));
+  await js("document.querySelector('.token-total').dispatchEvent(new PointerEvent('pointerenter', {pointerType:'mouse'}))");
+  await waitFor("document.querySelector('.token-details:popover-open')");
+  await key('Escape');
+  assert.ok(await js("!document.querySelector('.token-details:popover-open') && !!document.querySelector('#chat-timeline .working')"));
   await type('#composer [data-input]', 'promote me');
   await waitFor("document.querySelector('#composer .pending-item') && !document.querySelector('#composer [data-input]').disabled");
   await shot('c-queued-steer');
@@ -211,9 +221,9 @@ async function drive(win) {
   report.steer = 'passed';
 
   // Files and progress live in the side pane's Files tab.
-  const sideFiles = async () => {
+  const sideFiles = async (tab = 'changes') => {
     if (!(await js(`!!document.querySelector('#explorer:not([hidden])')`))) await js(`document.querySelector('#primary-group [data-ws=files]').click()`);
-    await js(`document.querySelector('#explorer [data-tab=changes]').click()`);
+    await js(`document.querySelector('#explorer [data-tab=${tab}]').click()`);
     await waitFor(`document.querySelector('#side-files .file, #side-files .pv-none')`);
     await sleep(300);
     return js(`[...document.querySelectorAll('#side-files .file .name')].map(e => e.textContent)`);
@@ -269,7 +279,8 @@ async function drive(win) {
   await js(`document.querySelector('#chat-timeline .ev.req.open [data-d=allow]').click()`);
   await waitFor(`${IDLE}`);
   await sleep(1200);
-  report.files = await sideFiles();
+  // Bash created a plain .txt file. Files lists it even without a versioned artifact in Changes.
+  report.files = await sideFiles('files');
   assert.ok(report.files.includes('made-by-claude.txt'));
   report.approvalStatus = await js(`document.querySelector('#chat-timeline .ev.req .req-status').textContent`);
   await type('#composer [data-input]', 'Now ask me which format I want');

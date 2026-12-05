@@ -106,6 +106,7 @@ class CodexSession extends EventEmitter {
     const p = codexPolicy(this.task);
     this.turnActive = true;
     this.usage = null;
+    this.total = null;
     const params = {
       threadId: this.threadId, input: [{ type: 'text', text, text_elements: [] }],
       approvalPolicy: p.approvalPolicy, sandboxPolicy: p.sandboxPolicy, approvalsReviewer: p.approvalsReviewer,
@@ -162,7 +163,12 @@ class CodexSession extends EventEmitter {
       const t = p.turn || {};
       if (!this.turnActive || (this.turnId && t.id && this.turnId !== t.id)) return;
       const u = this.usage || {};
-      this.emit('event', { kind: 'usage', inputTokens: u.inputTokens || 0, outputTokens: u.outputTokens || 0, totalInputTokens: this.total?.inputTokens, totalOutputTokens: this.total?.outputTokens, durationMs: t.durationMs });
+      this.emit('event', {
+        kind: 'usage', durationMs: t.durationMs,
+        inputTokens: u.inputTokens || 0, cachedInputTokens: u.cachedInputTokens, outputTokens: u.outputTokens || 0,
+        totalInputTokens: this.total?.inputTokens, totalCachedInputTokens: this.total?.cachedInputTokens,
+        totalOutputTokens: this.total?.outputTokens,
+      });
       let isError = false; let text = this.mapper.lastMessage;
       if (t.status === 'failed') { isError = true; text = t.error?.message || 'The turn failed.'; }
       if (t.status === 'interrupted') { isError = true; text = 'Stopped.'; }

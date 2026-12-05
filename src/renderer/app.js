@@ -1,6 +1,9 @@
 import { createLibrary } from './library.js';
 import { createLive } from './live.js';
 import { turnMarks } from './turn-marks.js';
+import { mountDraft } from './draft.js';
+import { showImagePreview } from './image-preview.js';
+import { mountSessionTokens, tokensText } from './session-tokens.js';
 import { quoteSelection } from './quote.js';
 import { cardHtml } from './session-card.js';
 import { agentIcon, agentMark, decorateIcons } from './icons.js';
@@ -23,7 +26,7 @@ const state = {
   conv: { selected: 'new' },
   newSessions: new Map(),
   newConv: null,              // provider, permissions and folder for the next new conversation
-  drafts: new Map(),          // conversation id (or 'new') -> unsent text
+  drafts: new Map(),          // composer key -> ordered quotes, replies and trailing text
   attach: new Map(),          // conversation id (or 'new') -> files waiting to be sent
   usage: null,
   terms: new Map(),           // term id -> { info, term, fit, pane, lastData }
@@ -111,6 +114,7 @@ function currentProject() {
 }
 
 function setView(v) {
+  if (v !== 'chat') $('.token-details:popover-open')?.hidePopover();
   if ((v === 'live') !== (state.view === 'live')) attempt(() => api.live.watch(v === 'live'));
   if (v === 'terminals' && !state.activeTerm) $('#term-project').value = currentProject() || '';
   state.view = v;
@@ -278,9 +282,15 @@ function sessionOptions(nc) {
 
 $$('.rail-btn').forEach((b) => { b.onclick = () => setView(b.dataset.view); });
 document.addEventListener('keydown', (e) => {
-  if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.target.closest?.('.modal-back, #model-pop')) return;
+  if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.target.closest?.('.modal-back, #model-pop') || $('.image-preview[open]')) return;
+  const tokenDetails = e.key === 'Escape' && $('.token-details:popover-open');
+  if (tokenDetails) {
+    e.preventDefault();
+    tokenDetails.hidePopover();
+    return;
+  }
   if (e.key === 'Escape' && state.view === 'chat' && !e.repeat && !$('.modal-back, #model-pop, #ctx-pop, #usage-pop')
-      && (e.target === document.body || e.target.closest?.('.composer2 [data-input], .composer2 button, .chat-head'))) {
+      && (e.target === document.body || e.target.closest?.('.draft-editor textarea, .composer2 button, .chat-head'))) {
     const task = state.tasks.get(workspace.activeChat());
     if (isBusy(task) && task.status !== 'stopping') {
       e.preventDefault();
@@ -334,13 +344,6 @@ function rememberModel(v) {
   localStorage.setItem(`olympus.fastTier.${v.agent}`, v.fastTier || '');
 }
 const picker = createModelPicker({ api, rememberedModel, getPlan: (agent) => state.usage?.[agent]?.plan });
-
-function tokensText(n) {
-  if (n == null) return '?';
-  if (n >= 1e6) return `${+(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M`;
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-  return String(n);
-}
 
 // Ring next to Send showing how full the context window is.
 function paintContext(root, t) {
@@ -431,6 +434,7 @@ async function readEvents(id) {
 // Each group owns its own timeline, composer and request controls, including during async sends.
 function createChatPane(main, pane) {
   let selected = null, thread = null, tab = null, takeFocus = false;
+  let editor, lastField;
   const $ = (selector, root) => {
     if (!root && selector.startsWith('#') && selector !== '#session-search') {
       return main.querySelector(pane ? selector.replace('#', '#right-') : selector);
@@ -460,6 +464,7 @@ function createChatPane(main, pane) {
     tab = next;
     thread = null;
     selected = next?.chat;
+    editor = lastField = null;
     main.replaceChildren();
     if (!next) return;
     if (selected !== 'new') await loadEvents(selected);
@@ -518,8 +523,6 @@ function createChatPane(main, pane) {
     }
 
     const busy = isBusy(t);
-    const cost = !t.costUsd ? '' : t.costUsd < 0.01 ? '&lt;$0.01' : `$${t.costUsd.toFixed(2)}`;
-    const tokens = (t.inputTokens || t.outputTokens) ? `${tokensText(t.inputTokens || 0)} in · ${tokensText(t.outputTokens || 0)} out` : '';
     const folderName = t.cwd.split('/').filter(Boolean).pop() || t.cwd;
     main.innerHTML = `
       <div class="chat-head">
@@ -535,8 +538,7 @@ function createChatPane(main, pane) {
         ${t.worktree && !t.worktree.removed ? `<button class="branch" id="review-worktree" title="Review changes, merge or discard">⑂ ${esc(t.worktreeBranch)} · Review changes</button>`
           : t.worktreeBranch ? `<span class="branch">⑂ ${esc(t.worktreeBranch)}</span>` : ''}
         ${t.worktree?.removed ? '<span>Worktree removed</span>' : `<span class="link" id="c-cwd" title="${esc(t.cwd)}">📁 ${t.ownFolder ? 'Session files' : esc(folderName)}</span>`}
-        ${cost ? `<span title="Estimated at API prices, not a bill. On a subscription, this use counts toward your plan.">${cost}</span>` : ''}
-        ${tokens ? `<span title="Tokens read and written over the whole session, including cached input. The ring by the message box shows the current context.">${tokens}</span>` : ''}
+        <div class="session-tokens" id="session-tokens" hidden></div>
         ${t.live || busy || t.worktree?.removed ? '' : '<span title="The agent process stopped to save memory. Your next message continues the conversation.">○ Asleep</span>'}
       </div>
       <div id="chat-card"></div>
@@ -559,6 +561,8 @@ function createChatPane(main, pane) {
     });
 
     thread = makeThread($('#chat-timeline'), t.id);
+    thread.updateTokens = mountSessionTokens($('#session-tokens'));
+    thread.updateTokens(t);
     thread.refreshMarks = turnMarks(thread.el, $('#turn-marks'));
     renderTimeline(thread);
     mountComposer(t);
@@ -626,7 +630,10 @@ function createChatPane(main, pane) {
         <div class="pending"></div>
         <div class="att-chips"></div>
         <div class="extra-folders"></div>
-        <textarea rows="1" data-input></textarea>
+        <div class="draft-editor">
+          <div class="draft-parts"></div>
+          <textarea rows="1" data-input></textarea>
+        </div>
         <div class="tools">
           <button class="icon-btn" data-attach title="Attach files. You can also drop or paste them.">＋</button>
           <span class="folder-btn" data-folder></span>
@@ -645,14 +652,8 @@ function createChatPane(main, pane) {
       </div>`;
   }
 
-  function autosize(ta) {
-    ta.style.height = 'auto';
-    ta.style.height = `${Math.min(260, Math.max(44, ta.scrollHeight + 2))}px`;
-  }
-
-
   function composerKey() { return selected === 'new' ? draftKey(state.newConv.projectId) : selected; }
-
+  function draftField() { return lastField?.isConnected ? lastField : $('#composer [data-input]'); }
 
   function paintSteer(key) {
     const btn = $('#composer [data-steer]');
@@ -660,7 +661,7 @@ function createChatPane(main, pane) {
     const task = state.tasks.get(key);
     btn.hidden = task?.status !== 'running';
     if (btn.hidden) return;
-    const draft = !!$('#composer [data-input]').value.trim() || !!state.attach.get(key)?.length;
+    const draft = editor.hasText() || !!state.attach.get(key)?.length;
     const promote = !draft && task.pending?.length;
     btn.disabled = sending.has(key) || (!draft && !promote);
     btn.title = promote ? 'Send the first queued message to the running turn' : 'Add instructions to this turn without waiting for it to finish';
@@ -673,9 +674,13 @@ function createChatPane(main, pane) {
     const key = composerKey();
     const nc = state.newConv;
     const input = $('[data-input]', root);
-    input.value = state.drafts.get(key) || '';
-    input.oninput = () => { state.drafts.set(key, input.value); autosize(input); paintSteer(key); };
-    requestAnimationFrame(() => autosize(input));
+    lastField = input;
+    root.addEventListener('focusin', e => { if (e.target.matches('textarea')) lastField = e.target; });
+    const draft = editor = mountDraft(root, state.drafts.get(key), value => {
+      if (value) state.drafts.set(key, value);
+      else state.drafts.delete(key);
+      paintSteer(key);
+    });
 
     const session = t || nc;
     const level = $('[data-level]', root);
@@ -772,7 +777,9 @@ function createChatPane(main, pane) {
     const fileInput = $('[data-file]', root);
     $('[data-attach]', root).onclick = () => fileInput.click();
     fileInput.onchange = () => { addFiles(key, [...fileInput.files]); fileInput.value = ''; };
-    input.onpaste = (e) => {
+    input.onpaste = $('.draft-parts', root).onpaste = (e) => {
+      // A background pane may receive paste without a preceding focusin.
+      if (e.target.matches('textarea')) lastField = e.target;
       const files = [...(e.clipboardData?.files || [])];
       const text = files.length ? '' : e.clipboardData?.getData('text/plain') || '';
       if (files.length) { e.preventDefault(); addFiles(key, files); }
@@ -784,7 +791,7 @@ function createChatPane(main, pane) {
 
     const sendBtn = $('[data-send]', root);
     const send = async (steer = false) => {
-      const text = input.value.trim();
+      const text = draft.text();
       const atts = [...(state.attach.get(key) || [])];
       const current = state.tasks.get(key);
       const midTurn = steer && isBusy(current);
@@ -813,7 +820,7 @@ function createChatPane(main, pane) {
       const remaining = (state.attach.get(key) || []).filter((a) => !atts.includes(a));
       if (remaining.length) state.attach.set(key, remaining);
       else state.attach.delete(key);
-      if (active) { active.value = ''; autosize(active); }
+      if (active) editor.clear();
       renderAttachChips(key);
       if (!t) {
         state.newSessions.delete(nc.projectId);
@@ -827,8 +834,9 @@ function createChatPane(main, pane) {
     };
     sendBtn.onclick = () => send();
     $('[data-steer]', root).onclick = () => send(true);
-    input.onkeydown = (e) => {
-      if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+    input.onkeydown = $('.draft-parts', root).onkeydown = (e) => {
+      if (!e.target.matches('textarea') || e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+      if (e.target.closest('.draft-quote') && !e.metaKey && !e.ctrlKey) return;
       e.preventDefault();
       if (!e.repeat) send(state.info.platform === 'darwin' ? e.metaKey : e.ctrlKey);
     };
@@ -850,6 +858,7 @@ function createChatPane(main, pane) {
     input.placeholder = busy ? 'Queue a message…' : `Message ${who}…`;
     $('[data-send]', root).textContent = busy ? 'Queue' : 'Send';
     input.disabled = $('[data-send]', root).disabled = $('[data-attach]', root).disabled = sending.has(key);
+    for (const control of $$('.draft-parts textarea, .draft-parts button, .att-chip button', root)) control.disabled = input.disabled;
     paintSteer(key);
     paintContext(root, t);
     const pend = $('.pending', root);
@@ -876,7 +885,7 @@ function createChatPane(main, pane) {
 
   // pasted: the text of a long paste, kept so it can go back into the message.
   async function addFiles(key, files, pasted) {
-    const list = state.attach.get(key) || [];
+    const added = [];
     for (const f of files) {
       const p = api.pathForFile(f);
       const item = { name: f.name || `pasted-${Date.now()}.png`, size: f.size, type: f.type, text: pasted };
@@ -885,16 +894,18 @@ function createChatPane(main, pane) {
         if (f.size > 25 * 1024 * 1024) { toast(`${item.name} is too large to paste. Drop it from Finder instead.`, true); continue; }
         item.data = await new Promise((resolve) => {
           const r = new FileReader();
+          r.onerror = r.onabort = () => resolve(null);
           r.onload = () => resolve(String(r.result).split(',')[1] || '');
           r.readAsDataURL(f);
         });
+        if (item.data === null) { toast('Unable to read ' + item.name, true); continue; }
       }
       if (f.type.startsWith('image/')) item.thumb = URL.createObjectURL(f);
-      list.push(item);
+      added.push(item);
     }
-    state.attach.set(key, list);
+    state.attach.set(key, [...(state.attach.get(key) || []), ...added]);
     renderAttachChips(key);
-    $('#composer [data-input]')?.focus();
+    if (composerKey() === key && !$('.image-preview[open]')) draftField()?.focus();
   }
 
   function renderAttachChips(key) {
@@ -908,12 +919,36 @@ function createChatPane(main, pane) {
         <span class="ficon">${kindIcon(kindOf(a.name))}</span><span class="nm">Pasted text</span><span class="muted">${pastedSize(a.text)}</span>
         <button class="as-text" data-text="${i}" title="Put it in the message instead">Insert as text</button>
         <button class="x" data-i="${i}" title="Remove">×</button>
+      </span>` : a.thumb ? `
+      <span class="att-chip image-chip">
+        <button class="att-preview" data-image="${i}" title="Preview ${esc(a.name)}" aria-label="Preview ${esc(a.name)}">
+          <img src="${esc(a.thumb)}" alt=""><span class="nm">${esc(a.name)}</span><span class="muted">${bytes(a.size || 0)}</span>
+        </button>
+        <button class="x" data-i="${i}" title="Remove" aria-label="Remove ${esc(a.name)}">×</button>
       </span>` : `
       <span class="att-chip" title="${esc(a.path || a.name)}">
-        ${a.thumb ? `<img src="${a.thumb}" alt="">` : `<span class="ficon">${kindIcon(kindOf(a.name))}</span>`}
+        <span class="ficon">${kindIcon(kindOf(a.name))}</span>
         <span class="nm">${esc(a.name)}</span><span class="muted">${bytes(a.size || 0)}</span>
         <button class="x" data-i="${i}" title="Remove">×</button>
       </span>`).join('');
+    for (const button of $$('.att-preview', box)) {
+      button.onclick = () => {
+        if (sending.has(key)) return;
+        const field = draftField();
+        const index = $$('.draft-editor textarea', main).indexOf(field);
+        const { selectionStart, selectionEnd, selectionDirection, scrollTop } = field;
+        const editorTop = field.closest('.draft-editor').scrollTop;
+        showImagePreview(list, list[Number(button.dataset.image)], () => {
+          if (composerKey() !== key || state.view !== 'chat') return;
+          const target = field.isConnected ? field : $$('.draft-editor textarea', main)[index] || $('#composer [data-input]');
+          if (!target) return;
+          target.focus({ preventScroll: true });
+          target.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+          target.scrollTop = scrollTop;
+          target.closest('.draft-editor').scrollTop = editorTop;
+        });
+      };
+    }
     $$('.x', box).forEach((b) => {
       b.onclick = () => {
         const [gone] = list.splice(+b.dataset.i, 1);
@@ -924,7 +959,7 @@ function createChatPane(main, pane) {
     $$('.as-text', box).forEach((b) => {
       b.onclick = () => {
         if (sending.has(key)) return;
-        const input = $('#composer [data-input]');
+        const input = draftField();
         const [item] = list.splice(+b.dataset.text, 1);
         input.setRangeText(item.text, input.selectionEnd, input.selectionEnd, 'end');
         input.dispatchEvent(new Event('input'));   // saves the draft and fits the height
@@ -950,21 +985,13 @@ function createChatPane(main, pane) {
     });
   })();
 
-  // "Ask about this" on text selected in this conversation (quote.js) or in a document: quote it into
-  // the message box. Goes after what is already typed, so you can quote a part, answer it, and quote
-  // the next.
+  // Append a quote after any replies in this pane's draft.
   main.addEventListener('olympus:quote', (e) => quoteIntoComposer(e.detail));
   function quoteIntoComposer(text, item) {
     const input = $('#composer [data-input]');
     if (!input || input.disabled) return;
     const where = item ? (item.rel.startsWith('__inline/') ? item.title : item.rel) : '';
-    const quote = text.split('\n').map((l) => `> ${l}`.trimEnd()).join('\n');
-    const before = input.value.trimEnd();
-    input.value = `${before ? `${before}\n\n` : ''}${where ? `In ${where}:\n` : ''}${quote}\n\n`;
-    input.oninput();
-    input.focus();
-    input.setSelectionRange(input.value.length, input.value.length);
-    input.scrollTop = input.scrollHeight;
+    editor.append(text, where);
   }
 
   // ---------- timeline ----------
@@ -1227,7 +1254,7 @@ function createChatPane(main, pane) {
         const active = main.contains(document.activeElement);
         rememberScroll();
         paint(active);
-      } else { renderCard(t); updateWorking(thread); refreshComposer(t.id); refreshRequestCards(thread); }
+      } else { thread.updateTokens(t); renderCard(t); updateWorking(thread); refreshComposer(t.id); refreshRequestCards(thread); }
     },
   };
 }
@@ -1254,6 +1281,7 @@ api.tasks.onEvent((id, ev) => {
 api.tasks.onRemoved((id) => {
   state.tasks.delete(id);
   state.events.delete(id);
+  for (const a of state.attach.get(id) || []) if (a.thumb) URL.revokeObjectURL(a.thumb);
   state.attach.delete(id);
   state.drafts.delete(id);
   workspace.forget(id);

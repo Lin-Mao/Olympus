@@ -1,6 +1,5 @@
-// Select text in a conversation and choose "Ask about this" to quote it in the message box, the same
-// as in previews (preview.js).
-import { uiIcon } from './preview.js';
+// Quote a selection into the composer in the same pane.
+import { quoteButton } from './preview.js';
 
 const GAP = 8;
 
@@ -55,10 +54,7 @@ export function quoteSelection() {
     const s = selected();
     if (!s) { hide(); return; }
     if (!btn) {
-      btn = document.createElement('button');
-      btn.className = 'ask-btn';
-      btn.innerHTML = `${uiIcon('ask')}Ask about this`;
-      btn.onmousedown = (e) => e.preventDefault();   // keep the selection
+      btn = quoteButton();
       btn.onclick = () => {
         const now = selected();
         hide();
@@ -89,7 +85,7 @@ export function quoteSelection() {
   window.addEventListener('resize', () => { if (btn) place(); });
   // Escape drops the selection first; without one it stops the agent (app.js).
   document.addEventListener('keydown', (e) => {
-    if (!btn) return;
+    if (!btn || document.querySelector('.image-preview[open]')) return;
     if (e.key !== 'Escape') { setTimeout(() => { if (btn) place(); }); return; }   // a shortcut may have changed the view
     e.preventDefault();
     window.getSelection().removeAllRanges();

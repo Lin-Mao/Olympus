@@ -51,7 +51,7 @@ async function runTurn(turnId, text) {
     await sleep(/slow/i.test(text) ? 1500 : 150);
     notify('item/completed', { threadId, turnId, item: { type: 'agentMessage', id: 'm' + turnId, text: `Codex here (turn ${turnN}). You said: ${text}` } });
   }
-  notify('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: { last: { inputTokens: 4200, outputTokens: 180, cachedInputTokens: 0, reasoningOutputTokens: 0, totalTokens: 4380 }, total: { inputTokens: 1250000 * turnN, outputTokens: 640 * turnN } } });
+  notify('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: { last: { inputTokens: 4200, outputTokens: 180, cachedInputTokens: 0, reasoningOutputTokens: 0, totalTokens: 4380 }, total: { inputTokens: 1250000 * turnN, cachedInputTokens: 1000000 * turnN, outputTokens: 640 * turnN } } });
   notify('account/rateLimits/updated', { rateLimits });
   notify('turn/completed', { threadId, turn: { id: turnId, status: 'completed', durationMs: 900 } });
 }

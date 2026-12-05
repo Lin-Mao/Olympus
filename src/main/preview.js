@@ -68,7 +68,7 @@ function reply(body, type, extra = {}) {
 }
 const notFound = (msg = 'Not found') => new Response(msg, { status: 404, headers: { 'content-type': 'text/plain' } });
 
-// Let pages report text selections to Olympus ("Ask about this").
+// Let pages report text selections to Olympus for Quote.
 function withBridge(html) {
   const tag = `<script src="${LIB}/bridge.js"></script>`;
   return /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, `${tag}</body>`) : html + tag;

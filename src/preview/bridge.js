@@ -1,4 +1,4 @@
-// Runs inside preview frames. Tells Olympus about text selections ("Ask about this") and the scroll
+// Runs inside preview frames. Tells Olympus about text selections for Quote and the scroll
 // position, and asks it to open links to other files in the same folder in the preview pane
 // instead of inside the frame.
 (function () {

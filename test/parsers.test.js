@@ -20,8 +20,18 @@ test('claude stream-json is normalised', () => {
   assert.strictEqual(evs[3].summary, 'ls -la');
   assert.strictEqual(evs[4].text, 'a.txt');
   assert.strictEqual(evs[5].inputTokens, 100);
+  assert.strictEqual(evs[5].cachedInputTokens, 90);
   assert.strictEqual(evs[5].costUsd, 0.12);
   assert.strictEqual(evs[6].isError, false);
+});
+
+test('Claude cache writes count as fresh input and only reads are cache hits', () => {
+  const p = new ClaudeParser();
+  const parse = usage => p.parseEvent({ type: 'result', usage })[0];
+  const row = parse({ input_tokens: 10, cache_creation_input_tokens: 40, cache_read_input_tokens: 150, output_tokens: 20 });
+  assert.deepStrictEqual([row.inputTokens, row.cachedInputTokens, row.outputTokens], [200, 150, 20]);
+  assert.strictEqual(parse({ input_tokens: 10, cache_read_input_tokens: 0 }).cachedInputTokens, 0);
+  assert.strictEqual(parse({ input_tokens: 10 }).cachedInputTokens, undefined);
 });
 
 test('claude error result is flagged', () => {

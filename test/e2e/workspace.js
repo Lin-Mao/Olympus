@@ -129,14 +129,73 @@ app.once('browser-window-created', (_e, win) => {
     await wait('document.querySelectorAll("#right-chat-timeline .ev.user").length === 2');
     assert.equal(await js(el(left) + '.value'), 'left hand draft');
     assert.equal(await js("document.querySelectorAll('#right-chat-timeline .ev.user')[1].textContent"), 'right hand chat');
+    // Each pane owns its own total, including when the other composer has focus.
+    await wait(el('#right-session-tokens .token-total') + "?.textContent.trim() === '220'");
+    assert.equal(await js(el('#session-tokens .token-total') + '.textContent.trim()'), '110');
+    assert.equal(await js(`[...document.querySelectorAll('.chat-facts')].some(el => el.innerText.includes('$'))`), false);
+    const total = '#right-session-tokens .token-total';
+    const details = '#right-session-tokens .token-details:popover-open';
+    await js(el(total) + ".dispatchEvent(new PointerEvent('pointerenter', { pointerType:'mouse' }))");
+    await wait(el(details));
+    assert.deepEqual(await js(`[...document.querySelectorAll('${details} b')].map(el => el.textContent)`), ['220','50','150','20']);
+    assert.equal(await js(el(details + ' small') + '.hidden'), true);
+    await js(el('#right-session-tokens') + ".dispatchEvent(new PointerEvent('pointerleave'))");
+    await wait('!' + el(details));
+    await js(el(total) + ".dispatchEvent(new PointerEvent('pointerenter', { pointerType:'mouse' }))");
+    await click(total);
+    await js(el('#right-session-tokens') + ".dispatchEvent(new PointerEvent('pointerleave'))");
+    await shot('session-tokens');
+    const positioned = await js(`(() => {
+      const button = ${el(total)}.getBoundingClientRect();
+      const panel = ${el(details)}.getBoundingClientRect();
+      return Math.abs(panel.left + panel.width / 2 - button.left - button.width / 2) < 2 &&
+        panel.top > button.bottom && panel.right <= innerWidth && panel.bottom <= innerHeight &&
+        panel.width <= 190 && panel.height <= 115;
+    })()`);
+    assert.ok(positioned, 'Token details should open below the button in the right pane');
+    await js("document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape',bubbles:true,cancelable:true}))");
+    assert.equal(await exists(details), false);
+    await click(total);
+    await click(total);
+    assert.equal(await exists(details), false);
+    assert.equal(await js(el(left) + '.value'), 'left hand draft');
     // Text quoted from the right-hand chat goes to its own message box, not the left one.
     const leftDraft = await js("document.querySelector('#composer [data-input]')?.value ?? null");
     await js(`(() => { const range = document.createRange(); range.selectNodeContents(document.querySelectorAll('#right-chat-timeline .ev.user .bubble')[1]); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range); })()`);
     await wait("document.querySelector('.ask-btn:not([hidden])')");
     await js("document.querySelector('.ask-btn').click()");
-    assert.equal(await js("document.querySelector('#right-composer [data-input]').value"), '> right hand chat\n\n');
+    assert.equal(await js("document.querySelector('#right-composer .draft-quote textarea').value"), 'right hand chat');
+    assert.equal(await js("document.querySelector('#right-composer [data-input]').value"), '');
     assert.equal(await js("document.querySelector('#composer [data-input]')?.value ?? null"), leftDraft);
-    await js("(() => { const i = document.querySelector('#right-composer [data-input]'); i.value = ''; i.dispatchEvent(new Event('input')); })()");
+    await type('#right-composer .draft-quote textarea', 'Edited quote\nsecond line');
+    await type(right, 'Right-hand reply');
+    await switchTo(1);
+    await wait('!' + el(right));
+    await switchTo(0);
+    await wait(el('#right-composer .draft-quote textarea'));
+    assert.equal(await js(el('#right-composer .draft-quote textarea') + '.value'), 'Edited quote\nsecond line');
+    assert.equal(await js(el(right) + '.value'), 'Right-hand reply');
+    assert.equal(await js(el(left) + '.value'), leftDraft);
+    // Pasting while editing a quote must also return to that field and pane.
+    await js(`(async () => {
+      const field = document.querySelector('#right-composer .draft-quote textarea');
+      field.focus(); field.setSelectionRange(2, 5);
+      const dt = new DataTransfer();
+      const blob = await new Promise(done => document.createElement('canvas').toBlob(done));
+      dt.items.add(new File([blob], 'quote.png', { type: 'image/png' }));
+      field.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    })()`);
+    await wait(el('#right-composer .att-preview'));
+    await click('#right-composer .att-preview');
+    await wait(el('.image-zoom') + '?.textContent');
+    await click('.image-preview [data-close]');
+    await wait('!' + el('.image-preview'));
+    assert.deepEqual(await js(`[document.activeElement.matches('#right-composer .draft-quote textarea'),
+      document.activeElement.selectionStart, document.activeElement.selectionEnd]`), [true, 2, 5]);
+    await click('#right-composer .image-chip .x');
+    await click('#right-composer .quote-remove');
+    assert.equal(await exists('#right-composer .draft-quote'), false);
+    assert.equal(await js(el(right) + '.value'), 'Right-hand reply');
     await shot('two-chats');
     await click('#side .chat-tab.active .ws-x');
     await wait(el('.file[data-rel="Papers/paper.md"]'));

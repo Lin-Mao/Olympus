@@ -476,7 +476,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     if (changed && t.id === w.chat) explorer.refresh();
   }
   api.workspace.onShortcut(input => {
-    if (!w || $('.modal-back, #model-pop')) return;
+    if (!w || $('.modal-back, #model-pop, .image-preview[open]')) return;
     if (state.view !== 'chat') {
       if (input.key === 'w') { window.close(); return; }
       setView('chat');

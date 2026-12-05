@@ -46,9 +46,16 @@ const LINES = {
   download: '<path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 20h14"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>',
-  ask: '<path d="M21 11.5a9 9 0 0 1-13 8L3 21l1.5-5A9 9 0 1 1 21 11.5Z"/>',
+  quote: '<path stroke="none" fill="currentColor" d="M4 19c2-1.5 3.1-3.4 3-5.5A4 4 0 1 1 11 9c0 5-2.3 8.9-6.1 11.3Zm10 0c2-1.5 3.1-3.4 3-5.5A4 4 0 1 1 21 9c0 5-2.3 8.9-6.1 11.3Z"/>',
 };
 export const uiIcon = (name, cls = '') => `<svg class="ui-ico ${cls}" viewBox="0 0 24 24" aria-hidden="true">${LINES[name]}</svg>`;
+export function quoteButton() {
+  const button = document.createElement('button');
+  button.className = 'ask-btn';
+  button.innerHTML = `${uiIcon('quote')}Quote`;
+  button.onmousedown = e => e.preventDefault(); // preserve the selection
+  return button;
+}
 // The icon of a kind of file, in that kind's color.
 export const kindIcon = (k) => uiIcon(LINES[k] && KIND_LABEL[k] ? k : 'file', `kind k-${KIND_LABEL[k] ? k : 'file'}`);
 const KIND_LABEL = { html: 'Web page', markdown: 'Document', svg: 'Image', mermaid: 'Diagram', pdf: 'PDF', image: 'Image', csv: 'Table', code: 'Code', text: 'Text' };
@@ -306,14 +313,15 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
       if (!text || !e.data.rect) return;
       const fr = frame.getBoundingClientRect();
       const r = e.data.rect;
-      askBtn = document.createElement('button');
-      askBtn.className = 'ask-btn';
-      askBtn.innerHTML = `${uiIcon('ask')}Ask about this`;
-      askBtn.style.left = `${Math.min(fr.right - 146, Math.max(fr.left + 8, fr.left + r.x + r.w / 2 - 68))}px`;
-      askBtn.style.top = `${Math.max(fr.top + 6, fr.top + r.y - 40)}px`;
-      askBtn.onmousedown = (ev) => ev.preventDefault();
+      if (![r.x, r.y, r.w, r.h].every(Number.isFinite) || !fr.width || !fr.height) return;
+      askBtn = quoteButton();
       askBtn.onclick = () => { const it = current(); hideAsk(); onAsk(text, it); };
       document.body.appendChild(askBtn);
+      const { width, height } = askBtn.getBoundingClientRect();
+      const left = fr.left + r.x + (r.w - width) / 2;
+      const top = fr.top + r.y - height - 8;
+      askBtn.style.left = `${Math.max(fr.left + 8, Math.min(fr.right - width - 8, left))}px`;
+      askBtn.style.top = `${top >= fr.top ? top : Math.min(fr.bottom - height, fr.top + r.y + r.h + 8)}px`;
     } else if (e.data.olympus === 'open' && typeof e.data.url === 'string') {
       let u;
       try { u = new URL(e.data.url); } catch { return; }

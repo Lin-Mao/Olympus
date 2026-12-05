@@ -380,6 +380,29 @@ label.field.check > span { display: inline; font-size: 13px; color: var(--text);
 .chat-facts { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 6px 22px 8px; border-bottom: 1px solid var(--line); color: var(--text-3); font-size: 12px; }
 .chat-facts .link { color: var(--text-2); cursor: pointer; }
 .chat-facts .link:hover { color: var(--text); text-decoration: underline; }
+.session-tokens { flex: none; font-variant-numeric: tabular-nums; anchor-scope: --session-counter; }
+.token-total {
+  anchor-name: --session-counter;
+  display: flex; gap: 3px; align-items: center; padding: 5px 6px; margin: 0 -6px;
+  background: transparent; border: 0; border-radius: 6px; cursor: pointer;
+  color: color-mix(in srgb, var(--text-2) 60%, var(--text-3)); font-weight: 450;
+}
+.token-total svg { width: 14px; height: 14px; stroke: currentColor; stroke-width: 1.65; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.token-total:is(:hover, :focus-visible, [aria-expanded=true]) { color: var(--accent-2); background: color-mix(in srgb, var(--accent-2) 10%, var(--bg)); }
+.token-details {
+  /* The popover is anchored to the total in its own pane, even when resized. */
+  position: fixed; position-anchor: --session-counter; inset: auto; margin: 0;
+  top: calc(anchor(bottom) + 6px); inset-inline: 8px; justify-self: anchor-center;
+  position-try-fallbacks: flip-block;
+  width: max-content; min-width: 170px; max-width: calc(100vw - 16px); padding: 8px 11px;
+  color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 9px;
+  box-shadow: 0 4px 16px light-dark(#1c21311c, #0006); line-height: 1.65;
+}
+.token-details > div { display: flex; justify-content: space-between; gap: 18px; color: var(--text-2); }
+.token-details b { color: var(--text); font-weight: 500; }
+.token-details .token-sum { color: var(--text); margin-bottom: 4px; padding-bottom: 4px; border-bottom: 1px solid var(--line); font-weight: 600; }
+.token-details .token-sum b { font-weight: 600; }
+.token-details small { font-size: 11px; color: var(--text-2); }
 .chat-head .icon-btn.on { background: var(--bg-4); color: var(--text); }
 .icon-btn { border: 1px solid transparent; background: none; color: var(--text-2); width: 28px; height: 26px; border-radius: 6px; cursor: pointer; font-size: 14px; line-height: 1; display: inline-grid; place-items: center; flex: none; }
 .icon-btn:hover:not(:disabled) { background: var(--bg-3); color: var(--text); }
@@ -398,8 +421,20 @@ label.field.check > span { display: inline; font-size: 13px; color: var(--text);
 
 .composer2 { margin: 0 max(16px, calc((100% - 860px) / 2)) 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg-2); --pad-y: 8px; --pad-x: 10px; padding: var(--pad-y) var(--pad-x); }
 .composer2:focus-within { border-color: #4b5262; }
-.composer2 textarea { border: 0; background: transparent; resize: none; padding: 6px 4px; min-height: 44px; max-height: 260px; font-size: 14px; }
+.draft-editor { max-height: min(260px, 35vh); overflow-y: auto; overscroll-behavior: contain; }
+.composer2 textarea { display: block; field-sizing: content; border: 0; background: transparent; resize: none; padding: 6px 4px; min-height: 44px; font-size: 14px; }
 .composer2 textarea:focus { border: 0; }
+.draft-parts:empty + textarea { max-height: min(260px, 35vh); }
+.draft-quote { display: flex; align-items: flex-start; gap: 2px; margin: 5px 3px; border-left: 3px solid var(--accent-2); padding: 2px 0 2px 11px; }
+.quote-body { flex: 1; min-width: 0; }
+.quote-source { font-size: 12px; font-weight: 550; color: var(--accent-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer2 .draft-quote textarea { color: var(--text-2); font-size: 13.5px; line-height: 1.6; padding: 1px 0; min-height: 24px; max-height: 140px; }
+.composer2 .draft-quote textarea:focus { color: var(--text); }
+.composer2 .draft-reply { min-height: 32px; }
+.draft-quote button { background: none; border: 0; border-radius: 5px; color: var(--text-2); width: 24px; height: 24px; cursor: pointer; }
+.draft-quote button:hover { background: var(--bg-4); color: var(--text); }
+.quote-plain { font: 600 13px Georgia,serif; }
+.quote-remove { font-size: 16px; }
 /* Two rows at every width: what you do, then the session's settings and state. */
 .composer2 .tools { display: flex; align-items: center; gap: 4px; }
 .composer2 .tools [data-send] { margin-left: 4px; }
@@ -432,6 +467,13 @@ label.field.check > span { display: inline; font-size: 13px; color: var(--text);
 .att-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 2px 6px; }
 .att-chip { display: inline-flex; align-items: center; gap: 6px; background: var(--bg-3); border: 1px solid var(--line); border-radius: 8px; padding: 3px 4px 3px 6px; font-size: 12px; max-width: 280px; }
 .att-chip img { width: 26px; height: 26px; object-fit: cover; border-radius: 4px; }
+.att-chip.image-chip { padding: 0 4px 0 0; gap: 3px; }
+.att-preview { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 4px 5px 4px 6px; border: 0; border-radius: 7px; background: transparent; cursor: zoom-in; }
+.att-preview:hover { background: var(--bg-4); }
+.att-preview img { width: 38px; height: 30px; flex: none; border: 1px solid var(--line); }
+.att-preview .muted { white-space: nowrap; }
+.att-chip.image-chip .x { width: 24px; height: 26px; border-radius: 5px; flex: none; }
+.att-chip.image-chip .x:hover { background: var(--bg-4); }
 .att-chip .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .att-chip.pasted { max-width: none; }
 .att-chip .as-text { border: 0; border-left: 1px solid var(--line-strong); background: none; padding: 0 2px 0 8px; font: inherit; color: var(--text-2); cursor: pointer; white-space: nowrap; }

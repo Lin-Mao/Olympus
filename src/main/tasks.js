@@ -93,6 +93,38 @@ function addTotal(t, field, total) {
   seen[field] = total;
 }
 
+// Missing cache coverage is different from a reported zero. A full thread
+// snapshot can recover an older split, but a single request cannot.
+function addTokens(t, ev) {
+  const last = t.reported?.inputTokens;
+  if (ev.totalInputTokens > 0) {
+    // Codex includes cache reads in its input counter. Carry the earlier
+    // thread's reads only when the input counter itself has restarted.
+    if (last && ev.totalInputTokens < last) t.reported.cachedBeforeReset = t.cachedInputTokens ?? null;
+    addTotal(t, 'inputTokens', ev.totalInputTokens);
+    addTotal(t, 'outputTokens', ev.totalOutputTokens);
+    const prior = t.inputTokens - ev.totalInputTokens;
+    const carried = prior ? t.reported.cachedBeforeReset : 0;
+    t.cachedInputTokens = validReads(carried, prior) && validReads(ev.totalCachedInputTokens, ev.totalInputTokens)
+      ? carried + ev.totalCachedInputTokens : null;
+    return;
+  }
+  // Once a cumulative source is available, never add its last request on top.
+  if (last) return;
+  const input = t.inputTokens || 0;
+  if (ev.inputTokens > 0) {
+    const cached = input ? t.cachedInputTokens : 0;
+    t.cachedInputTokens = validReads(cached, input) && validReads(ev.cachedInputTokens, ev.inputTokens)
+      ? cached + ev.cachedInputTokens : null;
+    t.inputTokens = input + ev.inputTokens;
+  }
+  t.outputTokens = (t.outputTokens || 0) + (ev.outputTokens || 0);
+}
+
+function validReads(reads, input) {
+  return Number.isSafeInteger(reads) && reads >= 0 && reads <= input;
+}
+
 class TaskManager extends EventEmitter {
   // trashItem(path): move a folder to the Trash (Electron's shell.trashItem); without it, uploads are deleted.
   constructor(dataDir, settings, { sessionFactory, suggestTitle, trashItem } = {}) {
@@ -617,13 +649,7 @@ class TaskManager extends EventEmitter {
       const t = task(); if (!t) return;
       if (ev.kind === 'usage') {
         addTotal(t, 'costUsd', ev.costUsd);
-        if (ev.totalInputTokens > 0) {
-          addTotal(t, 'inputTokens', ev.totalInputTokens);
-          addTotal(t, 'outputTokens', ev.totalOutputTokens);
-        } else {
-          t.inputTokens = (t.inputTokens || 0) + (ev.inputTokens || 0);
-          t.outputTokens = (t.outputTokens || 0) + (ev.outputTokens || 0);
-        }
+        addTokens(t, ev);
       }
       this.appendEvent(t, ev);
       this.trackArtifacts(t, ev);

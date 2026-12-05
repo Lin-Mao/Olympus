@@ -282,12 +282,13 @@ test('codex: thread, turn, items and approvals over app-server', async () => {
   rpc.emit('notification', 'item/completed', { threadId: 'thr-1', item: { type: 'fileChange', id: 'f1', status: 'completed', changes: [{ path: '/w/a.md', kind: { type: 'add' }, diff: '' }] } });
   rpc.emit('notification', 'turn/plan/updated', { threadId: 'thr-1', plan: [{ step: 'one', status: 'completed' }, { step: 'two', status: 'inProgress' }] });
   rpc.emit('notification', 'item/completed', { threadId: 'thr-1', item: { type: 'agentMessage', id: 'm', text: 'Done.' } });
-  rpc.emit('notification', 'thread/tokenUsage/updated', { threadId: 'thr-1', tokenUsage: { last: { inputTokens: 900, outputTokens: 50 }, total: { inputTokens: 5000, outputTokens: 300 } } });
+  rpc.emit('notification', 'thread/tokenUsage/updated', { threadId: 'thr-1', tokenUsage: { last: { inputTokens: 900, cachedInputTokens: 600, outputTokens: 50 }, total: { inputTokens: 5000, cachedInputTokens: 3400, outputTokens: 300 } } });
   rpc.emit('notification', 'turn/completed', { threadId: 'thr-1', turn: { id: 'turn-1', status: 'completed' } });
   assert.deepStrictEqual(evs.map((e) => e.kind), ['tool', 'tool_result', 'file_change', 'todo', 'text', 'usage', 'result']);
   assert.strictEqual(evs[2].changes[0].change, 'add');
   assert.strictEqual(evs[3].items[1].active, true);
   assert.strictEqual(evs[5].inputTokens, 900);
+  assert.deepStrictEqual([evs[5].cachedInputTokens, evs[5].totalCachedInputTokens], [600, 3400]);
   assert.deepStrictEqual([evs[5].totalInputTokens, evs[5].totalOutputTokens], [5000, 300]);
   assert.deepStrictEqual(end, { isError: false, text: 'Done.', interrupted: false });
 
@@ -296,6 +297,10 @@ test('codex: thread, turn, items and approvals over app-server', async () => {
   await s.send('again');
   const t2 = rpc.calls.filter((c) => c[0] === 'turn/start')[1][1];
   assert.strictEqual(t2.approvalPolicy, 'never');
+  rpc.emit('notification', 'turn/completed', { threadId: 'thr-1', turn: { status: 'interrupted' } });
+  const interrupted = evs.findLast(ev => ev.kind === 'usage');
+  assert.strictEqual(interrupted.totalCachedInputTokens, undefined);
+  assert.strictEqual(interrupted.totalInputTokens, undefined);
 });
 
 test('codex: resume uses thread/resume', async () => {
@@ -445,4 +450,46 @@ test('Codex tokens follow the session total, which also corrects sessions saved 
   assert.deepStrictEqual(usage(5486, 22), [5486, 22]);
   assert.deepStrictEqual(usage(5486, 22), [5486, 22]);
   assert.deepStrictEqual(usage(6000, 30), [6000, 30]);
+});
+
+test('per-turn cache reads survive a restart and gaps never turn into zero hits', async () => {
+  const tm = manager();
+  const t = tm.create({ autonomy: 'read', prompt: 'hello' });
+  await until(() => tm.get(t.id).status === 'done');
+  const session = fake.created.at(-1);
+  const task = tm.get(t.id);
+  assert.strictEqual(task.cachedInputTokens, 75);
+  session.emit('event', { kind: 'usage', inputTokens: 100, cachedInputTokens: 0, outputTokens: 10 });
+  tm.save(task);
+  const saved = new TaskManager(path.dirname(tm.dir), tm.settings, { sessionFactory: fake.createSession }).get(t.id);
+  assert.deepStrictEqual([saved.inputTokens, saved.cachedInputTokens, saved.outputTokens], [200, 75, 20]);
+  session.emit('event', { kind: 'usage', inputTokens: 10 });
+  session.emit('event', { kind: 'usage', inputTokens: 30, cachedInputTokens: 15 });
+  assert.strictEqual(task.inputTokens, 240);
+  assert.strictEqual(task.cachedInputTokens, null);
+  delete task.cachedInputTokens; // Prior release stored only the combined input.
+  session.emit('event', { kind: 'usage', inputTokens: 10, cachedInputTokens: 10 });
+  assert.strictEqual(task.cachedInputTokens, null);
+});
+
+test('Codex thread snapshots recover missing data, deduplicate and carry exact reads across resets', async () => {
+  const tm = manager();
+  const t = tm.create({ agent: 'codex', autonomy: 'read', prompt: 'hello' });
+  await until(() => tm.get(t.id).status === 'done');
+  const session = fake.created.at(-1);
+  const task = tm.get(t.id);
+  const usage = (input, reads) => {
+    session.emit('event', { kind: 'usage', inputTokens: 40, cachedInputTokens: 10, totalInputTokens: input, totalCachedInputTokens: reads });
+    return [task.inputTokens, task.cachedInputTokens];
+  };
+  assert.deepStrictEqual(usage(1000, undefined), [1000, null]);
+  assert.deepStrictEqual(usage(1200, 950), [1200, 950]);
+  assert.deepStrictEqual(usage(1200, 950), [1200, 950]);
+  assert.deepStrictEqual(usage(0, 0), [1200, 950]);
+  assert.deepStrictEqual(usage(100, 0), [1300, 950]);
+  assert.deepStrictEqual(usage(160, 30), [1360, 980]);
+  assert.deepStrictEqual(usage(200, undefined), [1400, null]);
+  assert.deepStrictEqual(usage(220, 70), [1420, 1020]);
+  assert.deepStrictEqual(usage(230, 250), [1430, null]);
+  assert.deepStrictEqual(usage(10, 5), [1440, null]);
 });
