@@ -54,7 +54,9 @@ Choose **Settings → Sessions → Worktree mode** or override it for one new se
 
 Worktrees start at the current commit. By default, Olympus places them under `<repo>-worktrees/` beside the repository. To keep them inside a repository, add `/.local/` to its Git ignore rules and create `.local/worktrees/` at the repository root. Olympus uses that directory when both folders are real directories and Git ignores the worktree location.
 
-**Review changes** shows tracked differences and lists untracked files by name. Confirm a local merge only after reviewing the files. **Commit & merge** includes all listed changes. **Discard** moves the checkout to Trash and keeps the conversation for reference. Unmerged branches are retained. Deleting a conversation leaves its worktree on disk.
+The branch button at the top of a worktree session shows what is left to do: **files changed** (not committed), **Ready to merge**, **Conflicts**, **Merged ✓**, or just the icon when nothing changed. Sessions with unmerged work also carry a branch mark in the sidebar. Git reads this on your machine when a turn ends, a session opens or you return to the window.
+
+Click it to **Review changes**: whether it can be merged, and each changed file, which opens to its differences. New, untracked files are listed by name. Confirm a local merge only after reviewing the files. **Commit & merge** includes all listed changes. **Discard** moves the checkout to Trash and keeps the conversation for reference. Unmerged branches are retained. Once everything is merged, **Clean up** does the same to free disk space. Deleting a conversation leaves its worktree on disk.
 
 Read-only sessions can run alongside writers. Scheduling compares matching real paths across projects in this app instance. Parent and child directories, terminals, other programs, ports and databases can still overlap.
 

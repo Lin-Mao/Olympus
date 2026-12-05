@@ -292,3 +292,43 @@ test('Discard refuses a switched or locked checkout and keeps an unmerged branch
   assert.equal(read(trash), 'unsaved draft\n');
   assert.equal(read(cwd), 'original\n');
 });
+
+test('The worktree state says what is left to do, and checking for conflicts leaves everything as it was', async (t) => {
+  const { cwd, tm } = setup(t);
+  const { id, cwd: wt } = await tm.start({ cwd, prompt: 'hello', worktreeMode: 'always' });
+  await wait(tm.get(id));
+  const state = () => tm.worktreeAction(id, 'state');
+  assert.deepEqual(await state(), { state: 'none', files: 0 });
+  assert.equal((await tm.worktreeAction(id, 'review')).untouched, true);
+  write(wt, 'mine\n');
+  fs.writeFileSync(path.join(wt, 'new file.csv'), '1');
+  assert.deepEqual(await state(), { state: 'changed', files: 2 });
+  const review = await tm.worktreeAction(id, 'review');
+  assert.deepEqual(review.files, [{ path: 'docs/paper.md', added: 1, removed: 1 }, { path: 'new file.csv', untracked: true }]);
+  assert.equal(review.blocked, '');
+
+  // The original moves on, first elsewhere and then in the same lines.
+  fs.writeFileSync(path.join(cwd, 'other.md'), 'x');
+  git(cwd, 'add', '.');
+  git(cwd, 'commit', '-qm', 'Other file');
+  const before = [git(wt, 'status', '--porcelain'), git(wt, 'rev-parse', 'HEAD'), git(cwd, 'for-each-ref')];
+  assert.deepEqual(await state(), { state: 'changed', files: 2 });
+  write(cwd, 'theirs\n');
+  git(cwd, 'commit', '-qam', 'Same lines');
+  assert.deepEqual(await state(), { state: 'conflict', files: 2 });
+  const clash = await tm.worktreeAction(id, 'review');
+  assert.deepEqual(clash.conflicts, ['docs/paper.md']);
+  assert.match(clash.blocked, /conflicts with main/);
+  await assert.rejects(tm.worktreeAction(id, 'commit-merge', clash.token), /conflicts/);
+  assert.deepEqual([git(wt, 'status', '--porcelain'), git(wt, 'rev-parse', 'HEAD')], before.slice(0, 2));
+  assert.equal(git(cwd, 'for-each-ref').split('\n').length, before[2].split('\n').length);
+
+  // Resolved by the session, committed, then merged.
+  git(wt, 'add', '.');
+  git(wt, 'commit', '-qm', 'Mine');
+  assert.equal((await state()).state, 'conflict');
+  git(wt, 'merge', '-q', '-X', 'ours', '--no-edit', 'main');
+  assert.deepEqual(await state(), { state: 'ready', files: 2 });
+  await tm.worktreeAction(id, 'merge', (await tm.worktreeAction(id, 'review')).token);
+  assert.deepEqual(await state(), { state: 'merged', files: 0 });
+});

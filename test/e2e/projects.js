@@ -115,9 +115,15 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await waitFor(`!${sel('#c-stop')}`);
   fs.writeFileSync(path.join(worktree, 'notes.md'), 'Draft 2\n');
   fs.writeFileSync(path.join(worktree, 'results.csv'), 'example,123\n');
+  // The button says what is in the worktree once it is read again, here by opening the dialog.
+  assert.equal(await js(`${sel('#review-worktree')}.textContent.trim()`), '');
   await click('#review-worktree');
-  await waitFor(`${sel('.worktree-review .added')}?.parentElement.textContent.includes('+Draft 2')`);
+  await waitFor(`${sel('.worktree-review pre')}?.textContent.includes('+Draft 2')`);
+  assert.equal(await js(`${sel('.tree-summary')}.textContent`), '2 files changed · not committed yet');
+  assert.equal(await js(`${sel('.tree-note')}.textContent`), 'Can merge into main without conflicts.');
   assert.equal(await js(`${sel('.worktree-review [data-merge]')}.disabled`), false);
+  await click('.file-row summary');
+  await waitFor(`${sel('#review-worktree')}.textContent.trim() === '2 files changed' && ${sel('.session-row.selected .session-tree.changed')}`);
   await shot('projects-review');
   await ok();
   await waitFor(`!${sel('.modal')}`);

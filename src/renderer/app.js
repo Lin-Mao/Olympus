@@ -4,6 +4,7 @@ import { turnMarks } from './turn-marks.js';
 import { quoteSelection } from './quote.js';
 import { createSteps } from './steps.js';
 import { createFollow } from './follow.js';
+import { treeButton, fileList } from './worktree.js';
 import { cardHtml } from './session-card.js';
 import { agentIcon, agentMark, decorateIcons } from './icons.js';
 import { createModelPicker } from './model-picker.js';
@@ -26,6 +27,7 @@ const state = {
   newSessions: new Map(),
   newConv: null,              // provider, permissions and folder for the next new conversation
   drafts: new Map(),          // conversation id (or 'new') -> unsent text
+  trees: new Map(),           // conversation id -> { state, files } of its worktree (worktree.js)
   unfolded: new Map(),        // conversation id -> folded lines you opened or closed (steps.js)
   attach: new Map(),          // conversation id (or 'new') -> files waiting to be sent
   usage: null,
@@ -537,7 +539,7 @@ function createChatPane(main, pane) {
       <div class="chat-facts">
         ${agentMark(t.agent, agentLabel(t.agent) + (t.model ? ' · ' + esc(t.model) : ''))}
         <button class="btn small ghost session-project" title="Edit session or move to a project">${esc(library.project(t.projectId)?.name || 'No project')}</button>
-        ${t.worktree && !t.worktree.removed ? `<button class="branch" id="review-worktree" title="Review changes, merge or discard">⑂ ${esc(t.worktreeBranch)} · Review changes</button>`
+        ${t.worktree && !t.worktree.removed ? treeButton(t, state.trees.get(t.id))
           : t.worktreeBranch ? `<span class="branch">⑂ ${esc(t.worktreeBranch)}</span>` : ''}
         ${t.worktree?.removed ? '<span>Worktree removed</span>' : `<span class="link" id="c-cwd" title="${esc(t.cwd)}">📁 ${t.ownFolder ? 'Session files' : esc(folderName)}</span>`}
         ${cost ? `<span title="Estimated at API prices, not a bill. On a subscription, this use counts toward your plan.">${cost}</span>` : ''}
@@ -579,36 +581,45 @@ function createChatPane(main, pane) {
     const review = await attempt(() => api.tasks.worktree(t.id, 'review'));
     const current = state.tasks.get(t.id);
     if (!review || !current || selected !== t.id || current.worktree.removed) return;
+    refreshTree(t.id);
     const { branch, target, source } = current.worktree;
+    const { files, changes } = review;
     const busy = isBusy(current) || current.pending.length;
-    const reason = busy ? 'Finish the current turn and queued messages first.' : review.blocked;
-    const diff = esc(review.diff).replace(/^([+-]).*$/gm, (line, sign) =>
-      `<span class="${sign === '+' ? 'added' : 'deleted'}">${line}</span>`);
+    const waiting = busy ? 'Finish the current turn and queued messages first.' : '';
+    const done = review.merged && !changes;   // nothing here that is not in the target
+    const reason = waiting || review.blocked;
+    const summary = done ? (review.untouched ? 'No changes in this worktree' : `Everything is merged into ${target}`)
+      : `${files.length} file${files.length === 1 ? '' : 's'} changed · ${changes ? 'not committed yet' : 'committed'}`;
+    const note = done ? waiting || 'Clean up moves this folder to the Trash to free disk space. The conversation stays, but you can only read it after that.'
+      : reason || `Can merge into ${target} without conflicts.`;
     const m = modal('Review changes', `
-      <div class="branch">${esc(branch)} → ${esc(target || 'Detached HEAD')}</div>
-      <div class="hint">Original folder · ${esc(tilde(source))}</div>
-      ${review.changes ? `<h4>Uncommitted files</h4><pre>${esc(review.changes)}</pre>
-        <div class="hint">New, untracked files are listed by name only. Committing will include all listed files.</div>` : ''}
-      ${diff ? `<h4>Tracked changes</h4><pre>${diff}</pre>` : ''}
-      ${reason ? `<p class="muted">${esc(reason)}</p>` : ''}`, { okLabel: 'Close' });
+      <p class="tree-summary">${esc(summary)}</p>
+      <p class="tree-note ${done ? '' : reason ? 'blocked' : 'fine'}">${esc(note)}</p>
+      ${files.length ? `<div class="file-list">${fileList(review)}</div>` : ''}
+      <div class="hint tree-where"><span>${esc(branch)} → ${esc(target || 'detached HEAD')}</span><span>${esc(tilde(source))}</span></div>`, { okLabel: 'Close' });
     $('.modal', m).classList.add('worktree-review');
     $('[data-x]', m).remove();
     $('[data-ok]', m).className = 'btn ghost';
-    $('.foot', m).insertAdjacentHTML('afterbegin', `<button class="btn danger" data-discard ${busy ? 'disabled' : ''}>Discard…</button>`);
-    $('.foot', m).insertAdjacentHTML('beforeend', `<button class="btn primary" data-merge ${reason ? 'disabled' : ''}>${review.changes ? 'Commit &amp; merge…' : 'Merge…'}</button>`);
+    if (done) $('.foot', m).insertAdjacentHTML('beforeend', `<button class="btn primary" data-discard ${busy ? 'disabled' : ''}>Clean up…</button>`);
+    else {
+      $('.foot', m).insertAdjacentHTML('afterbegin', `<button class="btn danger" data-discard ${busy ? 'disabled' : ''}>Discard…</button>`);
+      $('.foot', m).insertAdjacentHTML('beforeend', `<button class="btn primary" data-merge ${reason ? 'disabled' : ''}>${changes ? 'Commit &amp; merge…' : 'Merge…'}</button>`);
+    }
     const apply = async (action, question) => {
       if (!confirm(question)) return;
       $$('button', m).forEach((b) => { b.disabled = true; });
       const result = await attempt(() => api.tasks.worktree(t.id, action, review.token));
       m.remove();
       if (result) toast(result);
+      refreshTrees(true);   // the others now compare with a newer target
     };
-    $('[data-merge]', m).onclick = () => apply(review.changes ? 'commit-merge' : 'merge',
-      (review.changes ? `Commit all listed changes, including new files, to ${branch} and merge into ${target}?` : `Merge ${branch} into ${target}?`) +
+    if (!done) $('[data-merge]', m).onclick = () => apply(changes ? 'commit-merge' : 'merge',
+      (changes ? `Commit all ${files.length} listed files, including new ones, to ${branch} and merge into ${target}?` : `Merge ${branch} into ${target}?`) +
       '\n\nThe worktree stays available. Nothing will be pushed.');
-    $('[data-discard]', m).onclick = () => apply('discard',
-      `Move this entire worktree to Trash, including uncommitted and ignored files?\n\n${current.worktree.root}\n\n` +
-      'The conversation will become read-only. Unmerged branches are kept. Merged branches may be deleted.');
+    $('[data-discard]', m).onclick = () => apply('discard', done
+      ? `Move this worktree to the Trash?\n\n${current.worktree.root}\n\nAll of its changes are in ${target}. Files Git ignores, such as installed packages, go with it. The conversation will become read-only.`
+      : `Move this entire worktree to Trash, including uncommitted and ignored files?\n\n${current.worktree.root}\n\n` +
+        'The conversation will become read-only. Unmerged branches are kept. Merged branches may be deleted.');
     $('[data-ok]', m).focus();
   }
 
@@ -1254,9 +1265,35 @@ function createChatPane(main, pane) {
   };
 }
 
+// ---------- worktree status ----------
+// Read with Git on this machine when a turn ends, a session opens or you come back to the window.
+async function refreshTree(id) {
+  const w = state.tasks.get(id)?.worktree;
+  const next = w && !w.removed ? await api.tasks.worktree(id, 'state').catch(() => null) : null;
+  if (JSON.stringify(next) === JSON.stringify(state.trees.get(id) ?? null)) return;
+  if (next) state.trees.set(id, next); else state.trees.delete(id);
+  const t = state.tasks.get(id);
+  for (const b of t ? $$(`[data-tree="${id}"]`) : []) {
+    const box = document.createElement('div');
+    box.innerHTML = treeButton(t, next);
+    const fresh = box.firstElementChild;
+    for (const name of ['class', 'title', 'aria-label']) b.setAttribute(name, fresh.getAttribute(name));
+    b.innerHTML = fresh.innerHTML;
+  }
+  library.render();
+}
+let treesAt = 0;
+async function refreshTrees(now = false) {
+  if (!now && Date.now() - treesAt < 30000) return;
+  treesAt = Date.now();
+  for (const id of [...state.tasks.keys()]) await refreshTree(id);   // one at a time
+}
+window.addEventListener('focus', () => refreshTrees());
+
 api.tasks.onUpdate((t) => {
   const prev = state.tasks.get(t.id);
   state.tasks.set(t.id, t);
+  if (t.worktree && (!prev || (isBusy(prev) && !isBusy(t)) || prev.worktree?.removed !== t.worktree.removed)) refreshTree(t.id);
   // Re-render the header only when something it shows changes; otherwise patch the live parts.
   const changed = !prev || prev.status !== t.status || prev.sessionId !== t.sessionId || prev.title !== t.title || prev.projectId !== t.projectId
     || prev.worktree?.removed !== t.worktree?.removed || prev.archived !== t.archived
@@ -1276,6 +1313,7 @@ api.tasks.onEvent((id, ev) => {
 api.tasks.onRemoved((id) => {
   state.tasks.delete(id);
   state.events.delete(id);
+  state.trees.delete(id);
   state.attach.delete(id);
   state.drafts.delete(id);
   state.unfolded.delete(id);
@@ -1764,4 +1802,5 @@ api.onOpen(({ id }) => {
     toast('Neither claude nor codex was found. Check Settings.', true);
   }
   setInterval(library.render, 30000);
+  refreshTrees(true);
 })();

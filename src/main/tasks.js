@@ -15,7 +15,7 @@ const { createSession } = require('./sessions');
 const { Projects, projectContext } = require('./projects');
 const { SessionPins, compareSessions } = require('../session-pins.mjs');
 const { worktreeMode } = require('./settings');
-const { sourceInfo, status, addWorktree, reviewWorktree, changeWorktree } = require('./worktrees');
+const { sourceInfo, status, addWorktree, worktreeState, reviewWorktree, changeWorktree } = require('./worktrees');
 const { normalizeLevel } = require('./sessions/policy');
 const { ArtifactStore, isDocument, relInside, changedSince, kindOf } = require('./artifacts');
 const { saveUploads, withAttachmentNote, safeName, PREFIX: UPLOADS } = require('./attachments');
@@ -447,6 +447,7 @@ class TaskManager extends EventEmitter {
     const task = this.must(id);
     const w = task.worktree;
     if (!w || w.removed) throw new Error('No managed worktree for this session.');
+    if (action === 'state') return this.worktreeOps.has(id) ? null : worktreeState(w);
     if (action === 'review') return reviewWorktree(w);
     if (!['merge', 'commit-merge', 'discard'].includes(action)) throw new Error('Unknown worktree action.');
     if (BUSY.has(task.status) || task.pending.length) throw new Error('Finish the session and its queued messages first.');

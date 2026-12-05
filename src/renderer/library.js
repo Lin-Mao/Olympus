@@ -2,6 +2,7 @@
 import { esc } from './md.js';
 import { agentMark } from './icons.js';
 import { cardText } from './session-card.js';
+import { treeMark } from './worktree.js';
 import { compareSessions } from '../session-pins.mjs';
 
 const api = window.olympus;
@@ -51,6 +52,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       <button class="session-open" data-action="open" title="${esc(tip)}">
         ${t.agent === 'shell' ? icon('terminal') : agentMark(t.agent)}
         <span class="session-title">${esc(t.title)}</span>
+        ${treeMark(state.trees.get(t.id))}
       </button>
       <button class="library-action" data-action="pin" title="${pin}" aria-label="${pin} · ${esc(t.title)}" aria-pressed="${!!t.pinned}">${icon('pin')}</button>
       <span class="session-end" data-action="open">${end}</span>
