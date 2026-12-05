@@ -74,27 +74,48 @@ export function createFollow({ list, button, steps, view }) {
   function hold() { held = last = list.scrollTop; paint(); }
 
   list.addEventListener('scroll', remember, { passive: true });
-  list.addEventListener('click', (e) => { if (e.target.closest('.fold-line')) moved(); });
+  list.addEventListener('click', (e) => { if (e.target.closest('.fold-line, .figure-tools')) moved(); });
   button.onclick = toEnd;
   // The padding above is not a resize, so watch the outer box.
   new ResizeObserver(() => requestAnimationFrame(sync)).observe(list, { box: 'border-box' });
 
+  // Something new in the list. Long text is shown from its start.
+  function added(node) {
+    if (view.reading) { view.news = true; return; }
+    if (!node?.matches('.text') || node.offsetHeight + TOP + padding <= list.clientHeight) return;
+    room();
+    list.scrollTop += node.getBoundingClientRect().top - list.getBoundingClientRect().top - TOP;
+    view.reading = { key: node.dataset.key, top: TOP };
+    hold();
+  }
+
   return {
-    sync, remember,
+    sync, remember, added,
     // A message you sent. `own`: just now, so go there even if you were reading further up.
     sent(node, own) {
       if (view.reading && !own) { view.news = true; return; }
       view.pin = node.dataset.key;
       toEnd();
     },
-    // Something new in the list. Long text is shown from its start.
-    added(node) {
-      if (view.reading) { view.news = true; return; }
-      if (!node?.matches('.text') || node.offsetHeight + TOP + padding <= list.clientHeight) return;
+    // A diagram got its height (diagrams.js). Above what you are reading, that must not push it away;
+    // in an answer that just came (`fresh`) it can make the text too long to show to its end.
+    resize(node, change, fresh) {
+      if (!ready || !list.clientHeight) { change(); return; }
+      remember();
+      const parent = node.parentElement;
+      const next = node.nextElementSibling || parent.parentElement.nextElementSibling;
+      const from = next?.getBoundingClientRect().top;
+      const above = next && from <= list.getBoundingClientRect().top + 1;
+      change();
       room();
-      list.scrollTop += node.getBoundingClientRect().top - list.getBoundingClientRect().top - TOP;
-      view.reading = { key: node.dataset.key, top: TOP };
-      hold();
+      if (view.reading) {
+        if (above) list.scrollTop += next.getBoundingClientRect().top - from;
+        view.reading = above ? steps.anchor() : view.reading;
+        hold();
+        return;
+      }
+      if (fresh?.isConnected) added(fresh);
+      sync();
     },
     // A match of find.js: bring it into view, clear of the `above` pixels its bar covers.
     show(range, above) {

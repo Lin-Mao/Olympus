@@ -265,6 +265,27 @@ label.field > span { display: block; font-size: 12px; color: var(--text-2); marg
 .md code { font-family: var(--mono); font-size: 12px; background: var(--bg-3); padding: 1px 5px; border-radius: 4px; }
 .md pre.code { background: var(--bg-code); border: 1px solid var(--line); border-radius: 7px; padding: 10px 12px; overflow-x: auto; }
 .md pre.code code { background: none; padding: 0; }
+/* A diagram where the agent wrote it (diagrams.js). */
+.figure { position: relative; margin: .2em 0 1em; border: 1px solid var(--line); border-radius: 10px; }
+.figure:is(:hover, :focus-within) { border-color: var(--line-strong); }
+.figure [hidden] { display: none; }
+.figure-open { display: block; width: 100%; border: 0; border-radius: 9px; padding: 14px; background: none; cursor: zoom-in; }
+.figure.svg .figure-open { background: #fff; }   /* drawn for a white page */
+.figure-open img { display: block; max-width: 100%; height: auto; margin: auto; }
+.figure-pic { display: block; position: relative; max-height: 360px; overflow: hidden; }
+/* Both only show once the picture is taller than its box: in a narrow column it may fit after all. */
+.figure.cut img { mask-image: linear-gradient(#000 280px, transparent 350px); }
+.figure-more { display: none; position: absolute; left: 50%; top: 332px; transform: translateX(-50%); border: 1px solid var(--line); border-radius: 20px; padding: 1px 12px; background: var(--bg-2); color: var(--text-2); font-size: 12px; white-space: nowrap; }
+.figure.cut .figure-more { display: block; }
+.figure-open:hover .figure-more { color: var(--text); border-color: var(--line-strong); }
+.figure.waiting .figure-open { height: 180px; }
+.figure.waiting img { visibility: hidden; }
+.figure pre.code { margin: 0; border: 0; border-radius: 9px; padding-top: 36px; }
+.figure-tools { position: absolute; top: 7px; right: 7px; display: flex; gap: 4px; opacity: 0; }
+.figure:is(:hover, :focus-within) .figure-tools { opacity: 1; }
+.figure-tools button { border: 1px solid var(--line); border-radius: 6px; padding: 1px 8px; background: var(--bg-2); color: var(--text-2); font-size: 11.5px; cursor: pointer; }
+.figure-tools button:is(:hover, [aria-pressed=true]) { color: var(--text); border-color: var(--line-strong); }
+.diagram-drawer { position: fixed; left: -2000px; top: 0; width: 1000px; height: 800px; border: 0; visibility: hidden; }
 .md table { border-collapse: collapse; margin: 0 0 .8em; font-size: 12.5px; }
 .md th, .md td { border: 1px solid var(--line); padding: 4px 9px; text-align: left; }
 .md th { background: var(--bg-3); }

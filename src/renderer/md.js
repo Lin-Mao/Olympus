@@ -47,7 +47,8 @@ export function renderMarkdown(src) {
       i += 1;
       while (i < lines.length && !/^\s*```/.test(lines[i])) { buf.push(lines[i]); i += 1; }
       i += 1;
-      out.push(`<pre class="code"><code>${buf.join('\n')}</code></pre>`);
+      // The language says which blocks are diagrams (diagrams.js).
+      out.push(`<pre class="code" data-lang="${fence[1].toLowerCase()}"><code>${buf.join('\n')}</code></pre>`);
       continue;
     }
     const h = line.match(/^(#{1,4})\s+(.*)$/);

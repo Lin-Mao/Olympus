@@ -8,6 +8,7 @@ import { mountSessionTokens, tokensText } from './session-tokens.js';
 import { quoteSelection } from './quote.js';
 import { createSteps } from './steps.js';
 import { createFind } from './find.js';
+import { showDiagrams } from './diagrams.js';
 import { createFollow } from './follow.js';
 import { treeButton, fileList } from './worktree.js';
 import { cardHtml } from './session-card.js';
@@ -15,7 +16,7 @@ import { agentIcon, agentMark, decorateIcons } from './icons.js';
 import { createModelPicker } from './model-picker.js';
 import { esc, renderMarkdown, renderMessage } from './md.js';
 import { createWorkspace } from './workspace.js';
-import { previewBlocks, kindOf, kindIcon, kindLabel, uiIcon, fileOnDisk } from './preview.js';
+import { pageBlocks, kindOf, kindIcon, kindLabel, uiIcon, fileOnDisk } from './preview.js';
 
 const api = window.olympus;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -318,10 +319,10 @@ document.addEventListener('keydown', (e) => {
 
 // Suggestions only fill the draft. They never change permissions or folders.
 const SUGGESTIONS = [
-  { label: 'Summarize a PDF', text: 'Summarize the attached PDF as a one-page brief, with the key numbers in a table.' },
-  { label: 'Analyze data', text: 'Build a single-page HTML report with charts from the attached CSV.' },
-  { label: 'Draw a diagram', text: 'Draw a Mermaid diagram of how a request flows through a mixture-of-experts layer.' },
-  { label: 'Explain a concept', text: 'Explain the attention formula step by step, with the math.' },
+  { label: 'Summarize a document', text: 'Summarize the attached document on one page, with the key points first.' },
+  { label: 'Analyze data', text: 'Analyze the attached data and show the main findings with charts.' },
+  { label: 'Draw a diagram', text: 'Draw a diagram that explains: ' },
+  { label: 'Explain a concept', text: 'Explain step by step, with an example: ' },
 ];
 
 function loadNewDefaults() {
@@ -1051,7 +1052,18 @@ function createChatPane(main, pane) {
     else if (t) api.openPath(fileOnDisk(t, btn.dataset.file));
   }
 
-  // Cards under a reply for HTML / SVG / Mermaid blocks it contains.
+  // What the agent wrote. Diagrams in it are drawn where they are.
+  function replyNode(th, ev, live) {
+    const node = div('ev text', `<div class="md">${renderMarkdown(ev.text)}</div>`);
+    th.lastText = ev.text.trim();
+    showDiagrams(node.firstElementChild, {
+      open: (block) => openBlock(th.id, block),
+      resize: (figure, change) => { th.follow.resize(figure, change, live ? node : null); find.refresh(); },
+    });
+    return node;
+  }
+
+  // Cards under a reply for the web pages it contains.
   function blockCards(th, blocks) {
     const wrap = div('block-cards', blocks.map((b, i) => `
       <button class="artifact-card" data-b="${i}">
@@ -1084,10 +1096,9 @@ function createChatPane(main, pane) {
         $$('.file-chip', node).forEach((b) => { b.onclick = () => openFileChip(th, b); });
         break;
       case 'text': {
-        node = div('ev text', `<div class="md">${renderMarkdown(ev.text)}</div>`);
+        node = replyNode(th, ev, live);
         role = 'text';
-        th.lastText = ev.text.trim();
-        const blocks = previewBlocks(ev.text);
+        const blocks = pageBlocks(ev.text);
         if (blocks.length) {
           node.appendChild(blockCards(th, blocks));
           if (live) openBlock(th.id, blocks[blocks.length - 1], true);
@@ -1125,8 +1136,7 @@ function createChatPane(main, pane) {
         finished = true;
         // Both CLIs repeat the final assistant message as the result; show it once.
         if (!ev.text || th.lastText === ev.text.trim()) break;
-        node = div('ev text', `<div class="md">${renderMarkdown(ev.text)}</div>`);
-        th.lastText = ev.text.trim();
+        node = replyNode(th, ev, live);
         break;
       case 'request':
         node = requestCard(th, ev);

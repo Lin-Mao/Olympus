@@ -7,6 +7,8 @@
 //   "docs ..."     -> makes notes.md (math, Mermaid, a table), data.csv and figure.svg
 //   "draw ..."     -> replies with an HTML code block
 //   "long ..."     -> answers with more than a screen of text
+//   "chart ..."    -> a long answer with Mermaid diagrams, one of them broken, and an SVG drawing
+//   "tall ..."     -> a flowchart much taller than the screen
 //   "work ..."     -> several steps with notes between them, one stage per next()
 //   anything else  -> answers right away
 const { EventEmitter } = require('events');
@@ -92,6 +94,17 @@ class FakeSession extends EventEmitter {
       }, 20);
     } else if (/^long/i.test(text)) {
       this.turn.replyText = Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1} of ${text}.`).join('\n\n');
+      setTimeout(reply, 30);
+    } else if (/^chart/i.test(text)) {
+      const lines = (name) => Array.from({ length: 12 }, (_, i) => `${name} line ${i + 1}.`).join('\n\n');
+      turn.replyText = ['### Writing memory', 'Sessions share it.', '```mermaid\ngraph LR\n  C[Claude 会话] -->|读写| M[(项目记忆)]\n  X[Codex] --> M\n```', lines('First'),
+        '### Deleting', '```mermaid\nflowchart TD\n  A[Delete] --> B{Running?}\n  B -->|yes| C[Stop it<br>first]\n  B -->|no| D[Trash]\n```', lines('Second'),
+        '### Broken', '```mermaid\ngraph LR\n  A[never closed --> (\n```',
+        '### Drawing', '```svg\n<svg viewBox="0 0 200 80" onload="window.parent.hacked = 1"><title>Two boxes</title><script>window.hacked = 1</script><rect width="80" height="60"/><image href="https://example.com/x.png"/><use xlink:href="#a"/></svg>\n```',
+        'That is ' + text].join('\n\n');
+      setTimeout(reply, 30);
+    } else if (/^tall/i.test(text)) {
+      turn.replyText = 'Steps:\n\n```mermaid\nflowchart TD\n' + Array.from({ length: 14 }, (_, i) => `  S${i}[Step ${i}] --> S${i + 1}[Step ${i + 1}]`).join('\n') + '\n```';
       setTimeout(reply, 30);
     } else if (/^work/i.test(text)) {
       this.work(turn, reply, /fail/i.test(text));

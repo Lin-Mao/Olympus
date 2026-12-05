@@ -154,7 +154,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
   function editProject(p = {}, added = []) {
     let sources = [...(p.sources || []).filter(s => !added.some(a => a.name === s.name)), ...added].map(source => ({ ...source }));
     const m = modal(p.id ? 'Project settings' : 'New project', `
-      <label class="field"><span>Project name</span><input id="project-name" class="input" maxlength="100" placeholder="e.g. MoE research" value="${esc(p.name)}"></label>
+      <label class="field"><span>Project name</span><input id="project-name" class="input" maxlength="100" placeholder="e.g. Research notes" value="${esc(p.name)}"></label>
       <div class="field"><label for="project-folder">Default folder <span class="muted">· optional</span></label>
         <div class="folder-pick"><input id="project-folder" class="input" value="${esc(p.cwd)}" placeholder="For new sessions and terminals"><button class="btn" id="pick-project-folder">Choose…</button></div></div>
       <label class="field"><span>Instructions</span><textarea rows="3" maxlength="8000" id="project-instructions" placeholder="How should Claude and Codex work here?">${esc(p.instructions)}</textarea></label>

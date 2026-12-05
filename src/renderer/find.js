@@ -20,7 +20,9 @@ function readText(root) {
   let text = '';
   let block = null;
   const parts = [];   // text nodes with where each starts in `text`
-  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  // The code behind a diagram is there, but hidden.
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+    (n) => (n.hidden || n.className === 'figure-tools' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
     if (n.nodeName === 'BR') text += '\n';
     if (n.nodeType !== Node.TEXT_NODE) continue;

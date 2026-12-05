@@ -38,13 +38,6 @@
     document.body.append(el);
   }
 
-  function mermaidColors() {
-    const font = { fontFamily: getComputedStyle(document.body).fontFamily, fontSize: '14px' };
-    return document.documentElement.classList.contains('dark')
-      ? { ...font, darkMode: true, background: '#15171c', primaryColor: '#232a38', primaryBorderColor: '#53658a', primaryTextColor: '#e2e5ea', secondaryColor: '#2b2833', tertiaryColor: '#1b1e24', lineColor: '#8a93a3' }
-      : { ...font, background: '#ffffff', primaryColor: '#eef3fc', primaryBorderColor: '#9ab4de', primaryTextColor: '#1f2328', secondaryColor: '#f6f1ea', tertiaryColor: '#f7f8fa', lineColor: '#7d8491' };
-  }
-
   let mermaidLoading = null;
   function renderMermaid(nodes) {
     if (!nodes.length) return;
@@ -55,7 +48,7 @@
         s.onload = resolve;
         s.onerror = () => reject(new Error('Could not load Mermaid.'));
         document.head.appendChild(s);
-      }).then(() => mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'base', themeVariables: mermaidColors() }));
+      }).then(() => mermaid.initialize(olympusMermaidConfig(document.documentElement.classList.contains('dark'))));
     }
     mermaidLoading.then(() => mermaid.run({ nodes })).catch((err) => {
       for (const n of nodes) n.outerHTML = `<pre class="error">${esc(err.message || err)}</pre>`;
