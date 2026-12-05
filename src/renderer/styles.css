@@ -285,6 +285,18 @@ label.field > span { display: block; font-size: 12px; color: var(--text-2); marg
 .figure:is(:hover, :focus-within) .figure-tools { opacity: 1; }
 .figure-tools button { border: 1px solid var(--line); border-radius: 6px; padding: 1px 8px; background: var(--bg-2); color: var(--text-2); font-size: 11.5px; cursor: pointer; }
 .figure-tools button:is(:hover, [aria-pressed=true]) { color: var(--text); border-color: var(--line-strong); }
+/* Files a reply talks about, where it does (thumbs.js). */
+.file-thumbs, .file-slot { display: flex; flex-wrap: wrap; gap: 8px; margin: .2em 0 1em; }
+.file-thumb { display: flex; align-items: center; gap: 12px; width: min(100%, 340px); padding: 6px; text-align: left; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-2); color: var(--text); cursor: pointer; }
+.file-thumb:hover { border-color: var(--line-strong); background: var(--bg-3); }
+.thumb-pic { position: relative; flex: none; display: grid; place-items: center; width: 132px; height: 78px; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.thumb-pic .ui-ico { width: 24px; height: 24px; }
+.thumb-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; background: var(--bg); }
+.page-block { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: .2em 0 1em; }
+.page-block pre.code { flex: 1 0 100%; min-width: 0; max-width: 100%; max-height: 420px; overflow: auto; margin: 0; }
+.page-block [hidden] { display: none; }
+.page-code { border: 1px solid var(--line); border-radius: 6px; padding: 1px 8px; background: var(--bg-2); color: var(--text-2); font-size: 11.5px; cursor: pointer; }
+.page-code:is(:hover, [aria-pressed=true]) { color: var(--text); border-color: var(--line-strong); }
 .diagram-drawer { position: fixed; left: -2000px; top: 0; width: 1000px; height: 800px; border: 0; visibility: hidden; }
 .md table { border-collapse: collapse; margin: 0 0 .8em; font-size: 12.5px; }
 .md th, .md td { border: 1px solid var(--line); padding: 4px 9px; text-align: left; }

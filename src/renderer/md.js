@@ -35,6 +35,17 @@ function inline(s) {
   return s;
 }
 
+// Codex says "show this file here" with a line of its own between private-use characters. The file's
+// name goes there; a conversation puts a preview in its place (thumbs.js). Null for any other line.
+const VISUAL = /^\s*\ue200visualize\ue202(.*)\ue201\s*$/;
+function fileSlot(line) {
+  const m = VISUAL.exec(line);
+  if (!m) return null;
+  let file;
+  try { file = JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&amp;/g, '&')).path; } catch { /* not for us */ }
+  return typeof file === 'string' && file ? `<div class="file-slot" data-path="${esc(file)}">${esc(file.split('/').pop())}</div>` : null;
+}
+
 export function renderMarkdown(src) {
   const lines = esc(src || '').split('\n');
   const out = [];
@@ -51,6 +62,8 @@ export function renderMarkdown(src) {
       out.push(`<pre class="code" data-lang="${fence[1].toLowerCase()}"><code>${buf.join('\n')}</code></pre>`);
       continue;
     }
+    const slot = fileSlot(line);
+    if (slot) { out.push(slot); i += 1; continue; }
     const h = line.match(/^(#{1,4})\s+(.*)$/);
     if (h) { out.push(`<h${h[1].length + 2}>${inline(h[2])}</h${h[1].length + 2}>`); i += 1; continue; }
     if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(line)) { out.push('<hr>'); i += 1; continue; }
@@ -85,7 +98,7 @@ export function renderMarkdown(src) {
     if (!line.trim()) { i += 1; continue; }
     const buf = [line];
     i += 1;
-    while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,4}\s|[-*+]\s|\d+[.)]\s|&gt;|\|)/.test(lines[i])) { buf.push(lines[i]); i += 1; }
+    while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,4}\s|[-*+]\s|\d+[.)]\s|&gt;|\||\ue200visualize)/.test(lines[i])) { buf.push(lines[i]); i += 1; }
     out.push(`<p>${inline(buf.join('\n')).replace(/\n/g, '<br>')}</p>`);
   }
   return out.join('\n');

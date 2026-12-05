@@ -367,7 +367,7 @@ export function blockTitle(kind, code, fallback = { html: 'Web page', svg: 'Imag
   return t ? t.trim() : fallback;
 }
 
-// Web pages in a reply, substantial ones only: they get a card under it.
+// Web pages in a reply, substantial ones only.
 export function pageBlocks(text) {
   return [...String(text || '').matchAll(/```([\w-]*)[^\n]*\n([\s\S]*?)```/g)]
     .filter(([, lang, code]) => blockKind(lang.toLowerCase(), code) === 'html' && code.trim().length > 40)

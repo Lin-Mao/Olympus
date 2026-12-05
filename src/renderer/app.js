@@ -9,6 +9,7 @@ import { quoteSelection } from './quote.js';
 import { createSteps } from './steps.js';
 import { createFind } from './find.js';
 import { showDiagrams } from './diagrams.js';
+import { placeThumbs, fillSlots, showPages, isPage } from './thumbs.js';
 import { createFollow } from './follow.js';
 import { treeButton, fileList } from './worktree.js';
 import { agentIcon, agentMark, decorateIcons } from './icons.js';
@@ -480,9 +481,12 @@ function createChatPane(main, pane) {
     if (tab === next) paint(focus && workspace.activeChat() === selected);
   }
 
+  // files: what it made, path -> event. replies: its texts. placed: files with a small preview (thumbs.js).
+  const newTurn = () => ({ files: new Map(), replies: [], placed: new Set(), done: false });
+
   function makeThread(el, id) {
     if (!state.unfolded.has(id)) state.unfolded.set(id, new Map());
-    const th = { el, id, requests: new Map(), lastText: '' };
+    const th = { el, id, requests: new Map(), lastText: '', turn: newTurn() };
     th.steps = createSteps({ list: el, opened: state.unfolded.get(id), rel: (text) => rel(th, text) });
     th.follow = createFollow({ list: el, button: $('#to-end'), steps: th.steps, view: tab });
     return th;
@@ -1049,10 +1053,46 @@ function createChatPane(main, pane) {
       open: (block) => openBlock(th.id, block),
       resize: (figure, change) => { th.follow.resize(figure, change, live ? node : null); find.refresh(); },
     });
+    showPages(node.firstElementChild, {
+      open: (block) => openBlock(th.id, block), get: api.preview.thumb,
+      file: async (block) => ({ id: th.id, rel: (await api.preview.inline(th.id, block.kind, block.code)).rel }),
+    });
+    fillSlots(node.firstElementChild, (p) => {
+      const file = rel(th, p).replace(/^\.\//, '');
+      if (file.startsWith('/') || !kindOf(file)) return null;   // not in this session's folder
+      th.turn.placed.add(file);
+      return fileCard(th, th.turn, file);
+    }, (p) => {
+      const chip = div('', fileChip(th, p)).firstElementChild;
+      chip.onclick = () => api.openPath(p);
+      return chip;
+    });
+    th.turn.replies.push(node);
     return node;
   }
 
-  // Cards under a reply for the web pages it contains.
+  // A file this turn made: for thumbs.js.
+  function fileCard(th, turn, file) {
+    const title = file.split('/').pop();
+    const kind = kindOf(file);
+    return {
+      kind, title, get: api.preview.thumb,
+      file: () => ({ id: th.id, rel: file, v: turn.files.get(file)?.version }),
+      open: () => workspace.fromChat(th.id, { rel: file, kind, title }),
+    };
+  }
+
+  // Once a turn has its answer, show its files where the answer talks about them. Some files are only
+  // noticed after that, so this can run again for the same turn.
+  function showFiles(th, live) {
+    const { turn } = th;
+    const replies = turn.replies.filter((n) => n.parentElement === th.el);   // not the folded ones
+    if (!turn.done || !turn.files.size || !replies.length) return;
+    const place = () => placeThumbs(replies.map((n) => n.firstElementChild), turn.files, turn.placed, (file) => fileCard(th, turn, file));
+    if (live) th.follow.resize(replies.at(-1).firstElementChild.lastElementChild, place, replies.at(-1)); else place();
+  }
+
+  // Cards under a reply for the pieces of web pages it contains.
   function blockCards(th, blocks) {
     const wrap = div('block-cards', blocks.map((b, i) => `
       <button class="artifact-card" data-b="${i}">
@@ -1079,7 +1119,7 @@ function createChatPane(main, pane) {
     th.imported = !!ev.imported;
     switch (ev.kind) {
       case 'user':
-        if (ev.steered) role = 'steer'; else steps.startTurn(ev.t);
+        if (ev.steered) role = 'steer'; else { steps.startTurn(ev.t); th.turn = newTurn(); }
         node = div('ev user', `<div class="bubble">${ev.text ? renderMessage(ev.text) : ''}${ev.files?.length ? `<div class="bubble-files">${ev.files.map((f) => fileChip(th, f)).join('')}</div>` : ''}</div>`);
         if (ev.steered) node.title = 'Sent to the running turn';
         $$('.file-chip', node).forEach((b) => { b.onclick = () => openFileChip(th, b); });
@@ -1089,7 +1129,8 @@ function createChatPane(main, pane) {
         role = 'text';
         const blocks = pageBlocks(ev.text);
         if (blocks.length) {
-          node.appendChild(blockCards(th, blocks));
+          const pieces = blocks.filter((b) => !isPage(b.code));
+          if (pieces.length) node.appendChild(blockCards(th, pieces));
           if (live) openBlock(th.id, blocks[blocks.length - 1], true);
         }
         break;
@@ -1106,6 +1147,7 @@ function createChatPane(main, pane) {
       case 'tool_result':
         steps.result(ev); break;
       case 'artifact':
+        th.turn.files.set(ev.rel, ev);
         node = div('ev', `
           <button class="artifact-card">
             <span class="art-ico">${kindIcon(ev.fileKind)}</span>
@@ -1149,13 +1191,15 @@ function createChatPane(main, pane) {
       if (ev.imported) node.classList.add('imported');
       steps.add(node, role, ev);
     }
-    if (!live) { if (finished) steps.finish(ev.t); return; }
+    if (finished) th.turn.done = true;
+    if (!live) { if (finished) steps.finish(ev.t); if (finished || ev.kind === 'artifact') showFiles(th); return; }
     if (finished) th.follow.during(() => steps.finish(ev.t));
     if (ev.kind === 'user') {
       const own = justSent.delete(th.id);
       // A message for the running turn belongs to what is already on screen.
       if (ev.steered) { if (own) tab.reading = null; } else th.follow.sent(node, own);
     } else if (ev.kind !== 'result' || node) th.follow.added(node);
+    if (finished || ev.kind === 'artifact') showFiles(th, true);
     updateWorking(th);
     th.follow.sync();
     if (ev.kind === 'user') th.refreshMarks();

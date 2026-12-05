@@ -8,6 +8,7 @@
 //   "draw ..."     -> replies with an HTML code block
 //   "long ..."     -> answers with more than a screen of text
 //   "chart ..."    -> a long answer with Mermaid diagrams, one of them broken, and an SVG drawing
+//   "files ..."    -> makes five files and talks about some of them, with a page in the reply
 //   "tall ..."     -> a flowchart much taller than the screen
 //   "work ..."     -> several steps with notes between them, one stage per next()
 //   anything else  -> answers right away
@@ -103,6 +104,22 @@ class FakeSession extends EventEmitter {
         '### Drawing', '```svg\n<svg viewBox="0 0 200 80" onload="window.parent.hacked = 1"><title>Two boxes</title><script>window.hacked = 1</script><rect width="80" height="60"/><image href="https://example.com/x.png"/><use xlink:href="#a"/></svg>\n```',
         'That is ' + text].join('\n\n');
       setTimeout(reply, 30);
+    } else if (/^files/i.test(text)) {
+      const fs = require('fs'); const p = require('path'); const at = (n) => p.join(this.task.cwd, n);
+      const page = (color) => `<!doctype html><title>Page</title><body style="margin:0"><canvas id="c" width="1000" height="590"></canvas><script>const g = document.getElementById('c').getContext('2d'); g.fillStyle = '${color}'; g.fillRect(0, 0, 1000, 590); try { alert('hi'); window.open('https://example.com/'); top.location = 'https://example.com/'; } catch {} location.href = 'https://example.com/';</script></body>`;
+      setTimeout(() => {
+        for (const [id, name, body] of [['f1', 'usage.html', page('#00c000')], ['f2', 'notes.md', '# Notes\n\nSome words.'], ['f3', 'shown.html', page('#0000c0')], ['f4', 'extra.csv', 'a,b\n1,2\n']]) {
+          this.emit('event', { kind: 'tool', id, name: 'Write', summary: at(name) });
+          fs.writeFileSync(at(name), body);
+          this.emit('event', { kind: 'tool_result', id, text: 'ok', isError: false });
+        }
+        // Made by a script: only noticed when the turn is over.
+        fs.writeFileSync(at('plot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==', 'base64'));
+        turn.replyText = ['### Usage', 'Compare projects in `usage.html`, which is new.', 'More about usage.html later.', 'The details are in [notes](./notes.md)，and the plot is plot.png.',
+          `Here it is:\nvisualize${JSON.stringify({ path: at('shown.html'), mode: 'wide' })}`,
+          '```html\n' + page('#c00000') + '\n```', '```html\n<b>only a piece of a page, not a whole one</b>\n```', 'Nothing else in my-usage.html or usage.html.bak.'].join('\n\n');
+        reply();
+      }, 20);
     } else if (/^tall/i.test(text)) {
       turn.replyText = 'Steps:\n\n```mermaid\nflowchart TD\n' + Array.from({ length: 14 }, (_, i) => `  S${i}[Step ${i}] --> S${i + 1}[Step ${i + 1}]`).join('\n') + '\n```';
       setTimeout(reply, 30);

@@ -1,0 +1,122 @@
+// Small previews of the files a reply talks about, where it first mentions them. The cards at the
+// end of the turn stay: those list everything that was made. The pictures come from src/main/thumbs.js
+// and are only asked for once a card is on screen.
+import { esc } from './md.js';
+import { blockKind, blockTitle, kindIcon, kindLabel } from './preview.js';
+
+const MAX = 6;        // in one turn; the rest are in the cards at the end
+const KEEP = 300;
+const dark = globalThis.matchMedia?.('(prefers-color-scheme: dark)');
+const pictures = new Map();   // theme + file -> data: URL, so that drawing a conversation again does not flicker
+const live = new Set();       // cards that follow the theme
+const loads = new WeakMap();  // card -> load it now
+const seen = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) { seen.unobserve(e.target); loads.get(e.target)?.(); }
+});
+
+// kind, title: what it is. file(): { id, rel, v }, or a promise of it. get(id, rel, v): its picture.
+function thumb({ kind, title, file, get, open }) {
+  const card = document.createElement('button');
+  card.className = 'file-thumb';
+  card.title = 'Open in the preview';
+  card.innerHTML = `<span class="thumb-pic">${kindIcon(kind)}</span><span class="art-text"><span class="art-name">${esc(title)}</span><span class="art-meta">${kindLabel(kind)}</span></span>`;
+  card.onclick = open;
+  const pic = card.firstElementChild;
+  const show = (src) => {
+    let img = pic.querySelector('img');
+    if (!img) { img = document.createElement('img'); img.alt = ''; img.draggable = false; pic.append(img); }
+    img.src = src;
+  };
+  const load = async () => {
+    const f = await file();
+    if (!f) return;
+    const key = JSON.stringify([!!dark?.matches, f.id, f.rel, f.v ?? null]);
+    const src = pictures.get(key) || await get(f.id, f.rel, f.v).catch(() => null);
+    if (!src) return;   // the icon stays
+    if (f.v || f.rel.startsWith('__inline/')) {   // anything else can change on disk
+      pictures.set(key, src);
+      if (pictures.size > KEEP) pictures.delete(pictures.keys().next().value);
+    }
+    show(src);
+  };
+  loads.set(card, load);
+  // Seen before: there at once.
+  const now = file();
+  const known = now && !now.then && pictures.get(JSON.stringify([!!dark?.matches, now.id, now.rel, now.v ?? null]));
+  if (known) show(known); else seen.observe(card);
+  live.add(card);
+  return card;
+}
+
+dark?.addEventListener('change', () => {
+  for (const card of [...live]) if (!card.isConnected) live.delete(card); else if (card.querySelector('img')) loads.get(card)();
+});
+
+// Which of `files` (paths in the session folder) each text mentions first:
+// [{ at: index of the text, rel }], in reading order.
+export function mentions(texts, files) {
+  const base = (p) => p.split('/').pop();
+  const names = files.map(base);
+  const found = [];
+  files.forEach((rel, i) => {
+    // Two files called index.html: only the full path says which one is meant.
+    const name = names.filter((n) => n === names[i]).length > 1 ? rel : names[i];
+    const re = new RegExp(`(?<![\\w.-])${name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}(?![\\w-]|\\.\\w)`);
+    const at = texts.findIndex((t) => re.test(t));
+    if (at >= 0) found.push({ at, rel, pos: texts[at].search(re) });
+  });
+  return found.sort((a, b) => a.at - b.at || a.pos - b.pos).map(({ at, rel }) => ({ at, rel }));
+}
+
+// Put cards into the replies of a finished turn. mds: the replies, rendered. files: Map of path ->
+// { kind, v }. placed: Set of paths that have one already. card(rel): the settings for thumb().
+// Returns whether anything changed.
+export function placeThumbs(mds, files, placed, card) {
+  const blocks = mds.flatMap((md) => [...md.children].filter((el) => !el.matches('pre, .figure, .page-block, .file-slot, .file-thumbs')));
+  const left = [...files.keys()].filter((rel) => !placed.has(rel));
+  let changed = false;
+  for (const { at, rel } of mentions(blocks.map((b) => b.textContent), left)) {
+    if (placed.size >= MAX) break;
+    let row = blocks[at].nextElementSibling;
+    if (!row?.matches('.file-thumbs')) {
+      row = document.createElement('div');
+      row.className = 'file-thumbs';
+      blocks[at].after(row);
+    }
+    row.append(thumb(card(rel)));
+    placed.add(rel);
+    changed = true;
+  }
+  return changed;
+}
+
+// Codex marks where a page it made belongs (md.js): put it there right away.
+export function fillSlots(md, card, chip) {
+  for (const slot of md.querySelectorAll('.file-slot')) {
+    const made = card(slot.dataset.path);
+    slot.replaceChildren(made ? thumb(made) : chip(slot.dataset.path));
+  }
+}
+
+const WHOLE_PAGE = /<!doctype html|<html[\s>]/i;
+export const isPage = (code) => WHOLE_PAGE.test(code);
+
+// A whole web page written into the reply: its picture, with the code one click away.
+export function showPages(md, { file, get, open }) {
+  for (const pre of md.querySelectorAll('pre.code')) {
+    const code = pre.textContent;
+    if (blockKind(pre.dataset.lang, code) !== 'html' || !isPage(code)) continue;
+    const block = { kind: 'html', code, title: blockTitle('html', code) };
+    const box = document.createElement('div');
+    box.className = 'page-block';
+    let made = null;
+    const tool = document.createElement('button');
+    tool.className = 'page-code';
+    tool.textContent = 'Code';
+    tool.setAttribute('aria-pressed', 'false');
+    tool.onclick = () => { pre.hidden = !pre.hidden; tool.setAttribute('aria-pressed', String(!pre.hidden)); };
+    pre.replaceWith(box);
+    pre.hidden = true;
+    box.append(thumb({ kind: 'html', title: block.title, file: () => (made ||= file(block)), get, open: () => open(block) }), tool, pre);
+  }
+}

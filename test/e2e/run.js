@@ -54,7 +54,7 @@ async function setup() {
   });
 }
 
-app.on('browser-window-created', (_e, win) => {
+app.once('browser-window-created', (_e, win) => {   // later ones draw thumbnails
   if (process.argv.includes('--dark')) nativeTheme.themeSource = 'dark';
   win.webContents.on('console-message', (e) => {
     const level = e.level ?? e.params?.level;
