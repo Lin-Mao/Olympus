@@ -319,10 +319,10 @@ document.addEventListener('keydown', (e) => {
 
 // Suggestions only fill the draft. They never change permissions or folders.
 const SUGGESTIONS = [
-  { label: 'Summarize a document', text: 'Summarize the attached document on one page, with the key points first.' },
-  { label: 'Analyze data', text: 'Analyze the attached data and show the main findings with charts.' },
-  { label: 'Draw a diagram', text: 'Draw a diagram that explains: ' },
-  { label: 'Explain a concept', text: 'Explain step by step, with an example: ' },
+  { label: 'Summarize a PDF', text: 'Summarize the attached PDF as a one-page brief, with the key numbers in a table.' },
+  { label: 'Analyze data', text: 'Build a single-page HTML report with charts from the attached CSV.' },
+  { label: 'Draw a diagram', text: 'Draw a Mermaid diagram of how a request flows through a mixture-of-experts layer.' },
+  { label: 'Explain a concept', text: 'Explain the attention formula step by step, with the math.' },
 ];
 
 function loadNewDefaults() {
