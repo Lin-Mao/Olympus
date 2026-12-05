@@ -6,9 +6,10 @@ const pty = require('node-pty');
 const { getEnv, resolveAgents } = require('./env');
 
 class TerminalManager extends EventEmitter {
-  constructor(settings) {
+  constructor(settings, pins) {
     super();
     this.settings = settings;
+    this.pins = pins;
     this.terms = new Map(); // id -> { proc, info }
   }
 
@@ -18,7 +19,8 @@ class TerminalManager extends EventEmitter {
     const info = this.terms.get(id)?.info;
     if (!info) throw new Error('Terminal is closed.');
     if (!title?.trim() || title.trim().length > 200) throw new Error('Enter a title of up to 200 characters.');
-    Object.assign(info, { title: title.trim(), pinned: !!pinned, projectId });
+    this.pins.update(info, pinned, info.projectId !== projectId);
+    Object.assign(info, { title: title.trim(), projectId });
     return info;
   }
 

@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { TaskManager } = require('../src/main/tasks');
+const { SessionPins, compareSessions } = require('../src/session-pins.mjs');
 const { readSources } = require('../src/main/projects');
 const { claudeOptions, codexPolicy } = require('../src/main/sessions/policy');
 const fake = require('./fixtures/fake-session');
@@ -73,6 +74,71 @@ test('project settings, membership, title and pins persist. Removing a project l
   assert.equal(again.get(task.id).sessionId, task.sessionId);
   assert.equal(again.events(task.id)[0].text, 'Review changes');
   assert.equal(fs.readFileSync(file, 'utf8'), 'Keep this.');
+});
+
+test('mixed sidebar rows use pin order independent of activity, even when timestamps tie', () => {
+  const pins = new SessionPins();
+  const a = { id: 'a', pinned: true, updatedAt: 20 };
+  const b = { id: 'b', pinned: true, updatedAt: 20 };
+  const term = { id: 'term', createdAt: 30 };
+  const c = { id: 'c', updatedAt: 30 };
+  pins.restore(a);
+  pins.restore(b);
+  pins.update(term, true);
+  pins.update(c, true);
+  b.updatedAt = 40;
+  const rows = [b, c, term, a];
+  assert.deepEqual(rows.sort(compareSessions), [a, b, term, c]);
+  pins.update(term, false);
+  assert.deepEqual(rows.sort(compareSessions), [a, b, c, term]);
+});
+
+test('sidebar pins append, stay in place across activity and reload, and unpin by last activity', async (t) => {
+  const { tm, load } = setup(t);
+  const projectId = tm.projects.save({ name: 'A' }).id;
+  const [a, b, c, d] = ['A', 'B', 'C', 'D'].map(prompt => tm.create({ prompt, projectId }));
+  await Promise.all([a, b, c, d].map(done));
+  const order = manager => manager.list().sort(compareSessions).map(task => task.id);
+  tm.update(b.id, { pinned: true });
+  tm.update(a.id, { pinned: true });
+  tm.send(a.id, 'Follow up');
+  await done(a);
+  assert.deepEqual(order(tm).slice(0, 2), [b.id, a.id]);
+  tm.update(b.id, { pinned: true, title: 'Renamed' });
+  tm.stopAll();
+  const restored = load();
+  restored.save(restored.get(c.id), 100);
+  restored.save(restored.get(d.id), 200);
+  restored.update(c.id, { pinned: true });
+  assert.deepEqual(order(restored), [b.id, a.id, c.id, d.id]);
+  restored.update(c.id, { pinned: false });
+  assert.equal(restored.get(c.id).updatedAt, 100);
+  assert.deepEqual(order(restored), [b.id, a.id, d.id, c.id]);
+  restored.update(b.id, { pinned: false });
+  restored.update(b.id, { pinned: true });
+  assert.deepEqual(order(load()), [a.id, b.id, d.id, c.id]);
+});
+
+test('old pins keep their visible order and moving a pin appends it to the destination', async (t) => {
+  const { tm, load } = setup(t);
+  const projectId = tm.projects.save({ name: 'A' }).id;
+  const [a, b, c] = ['A', 'B', 'C'].map(prompt => tm.create({ prompt, projectId }));
+  await Promise.all([a, b, c].map(done));
+  tm.stopAll();
+  // Existing task files contain a boolean pin but no order.
+  a.pinned = b.pinned = true;
+  tm.save(a, 100);
+  tm.save(b, 200);
+  const restored = load();
+  restored.save(restored.get(a.id), 300);
+  restored.update(c.id, { pinned: true });
+  const groups = (manager, id) => manager.list().filter(task => task.projectId === id).sort(compareSessions).map(task => task.id);
+  assert.deepEqual(groups(load(), projectId), [b.id, a.id, c.id]);
+  restored.update(c.id, { projectId: null });
+  restored.update(b.id, { projectId: null });
+  assert.deepEqual(groups(restored, null), [c.id, b.id]);
+  restored.removeProject(projectId);
+  assert.deepEqual(groups(load(), null), [c.id, b.id, a.id]);
 });
 
 test('project knowledge works with or without the default folder. Edits and moves refresh on resume', async (t) => {
