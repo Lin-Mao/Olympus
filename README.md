@@ -9,7 +9,7 @@ A local desktop workspace for Claude Code and Codex, built around long-running c
 - **Attachments** can be dropped into the conversation, pasted, or added with ＋. Click an image thumbnail before sending to zoom in or use the arrow keys to check other images. Esc returns to the draft. Pasted text over 2,000 characters or 40 lines is attached as a file. **Insert as text** puts it back in the message. Attachments are kept with the session as read-only copies (`tasks/<id>/uploads/` in Olympus's data folder), never written into the work folder, so a project or repository only ever gets the agent's own changes. The agent is given their full paths and read access. Deleting a session moves its uploads to the Trash.
 - **Terminals**: interactive Claude Code, Codex, or shell sessions side by side.
 - **Live**: every open Claude Code and Codex session on this computer, in Olympus or any terminal: which need you, which are running a tool or waiting on the model, and the last hour as colored blocks.
-- **Session cards**: each session keeps a one-line summary of your last request and one of the result, shown in Live, at the top of the conversation and in the sidebar's tooltips.
+- **Session cards**: each session keeps a one-line summary of your last request and one of the result, shown in Live and in the sidebar's tooltips.
 - **History**: browse and search sessions the CLIs saved on disk (`~/.claude/projects`, `~/.codex/sessions`), resume one in a terminal, or continue it in Olympus.
 - **Usage** in the status bar shows your Claude and Codex plan limits and when they reset. The stacked icon in a chat header shows cumulative session tokens. Hover or click for uncached input, cached input and output. Sessions without a complete cache breakdown show combined input and output.
 
@@ -117,7 +117,7 @@ Olympus shows a short local title right away. With automatic cards enabled, a sm
 
 Sidebar search includes the last three automatic titles. Renaming a session yourself clears those aliases and locks the title. Changing only its pin or project keeps the existing naming policy.
 
-When a turn ends, the same small model rewrites the session's card: Haiku for Claude sessions, a small GPT model from Codex's catalog for Codex sessions. It reads an excerpt (the first and latest messages, the last reply, the task list and the names of changed files), which goes only to the provider the session already uses. The call has no tools and is not saved to the CLI's history. It uses a little of your plan; turn it off in **Settings → Sessions → Session activity** and use **Update** on a card when you want one. After an error Olympus waits 10 minutes before trying that provider again. Sessions started outside Olympus have no card yet.
+When a turn ends, the same small model rewrites the session's card: Haiku for Claude sessions, a small GPT model from Codex's catalog for Codex sessions. It reads an excerpt (the first and latest messages, the last reply, the task list and the names of changed files), which goes only to the provider the session already uses. The call has no tools and is not saved to the CLI's history. It uses a little of your plan; turn it off in **Settings → Sessions → Session activity** to manage summaries manually. Open **•••** beside a session in the sidebar or right-click its chat tab, then choose **Summarize session** or **Update summary**. After an error Olympus waits 10 minutes before trying that provider again. Sessions started outside Olympus have no card yet.
 
 ## Profile
 

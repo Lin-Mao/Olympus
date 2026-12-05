@@ -11,7 +11,6 @@ import { createFind } from './find.js';
 import { showDiagrams } from './diagrams.js';
 import { createFollow } from './follow.js';
 import { treeButton, fileList } from './worktree.js';
-import { cardHtml } from './session-card.js';
 import { agentIcon, agentMark, decorateIcons } from './icons.js';
 import { createModelPicker } from './model-picker.js';
 import { esc, renderMarkdown, renderMessage } from './md.js';
@@ -410,7 +409,6 @@ function permissionOptions(selected) {
 
 const sending = new Set();
 const justSent = new Set();    // conversations whose next message should be scrolled to (follow.js)
-const cardsLoading = new Set();
 function draftKey(pid) { return 'new:' + (pid || ''); }
 const workspace = createWorkspace({
   api, state, library, toast, attempt, createChatPane, setView, loadEvents,
@@ -560,11 +558,9 @@ function createChatPane(main, pane) {
         <div class="session-tokens" id="session-tokens" hidden></div>
         ${t.live || busy || t.worktree?.removed ? '' : '<span title="The agent process stopped to save memory. Your next message continues the conversation.">○ Asleep</span>'}
       </div>
-      <div id="chat-card"></div>
       <div class="timeline-wrap"><div class="timeline chat-timeline" id="chat-timeline"></div><nav class="turn-marks" id="turn-marks" aria-label="Your messages" hidden></nav><button class="to-end" id="to-end" hidden>${uiIcon('down')}</button></div>
       ${t.worktree?.removed ? '<p class="muted worktree-archived">The worktree was moved to Trash. This conversation is available for reference.</p>' : composerHtml(false)}`;
     scopeIds();
-    renderCard(t);
 
     $('.session-project', main).onclick = () => library.editSession(t);
     if ($('#c-cwd')) $('#c-cwd').onclick = () => attempt(() => api.openPath(t.cwd));
@@ -637,23 +633,6 @@ function createChatPane(main, pane) {
       : `Move this entire worktree to Trash, including uncommitted and ignored files?\n\n${current.worktree.root}\n\n` +
         'The conversation will become read-only. Unmerged branches are kept. Merged branches may be deleted.');
     $('[data-ok]', m).focus();
-  }
-
-  // The session card: your last request and its result, as of the last finished turn.
-
-  function renderCard(t) {
-    const box = $('#chat-card');
-    if (!box || selected !== t.id) return;
-    box.innerHTML = cardHtml(t, { busy: isBusy(t), loading: cardsLoading.has(t.id), ago });
-    const button = $('[data-card-refresh]', box);
-    if (button) button.onclick = async () => {
-      cardsLoading.add(t.id);
-      renderCard(t);
-      await attempt(() => api.tasks.refreshCard(t.id));
-      cardsLoading.delete(t.id);
-      const now = state.tasks.get(t.id);
-      if (now) renderCard(now);
-    };
   }
 
   // ---------- composer: message, attachments, folders, permissions ----------
@@ -1309,7 +1288,7 @@ function createChatPane(main, pane) {
         const active = main.contains(document.activeElement);
         thread.follow.remember();
         paint(active);
-      } else { thread.updateTokens(t); renderCard(t); updateWorking(thread); refreshComposer(t.id); refreshRequestCards(thread); }
+      } else { thread.updateTokens(t); updateWorking(thread); refreshComposer(t.id); refreshRequestCards(thread); }
     },
   };
 }
@@ -1712,8 +1691,8 @@ async function renderSettings() {
       <label class="field"><span>Default permissions</span><select data-k="defaultAutonomy">${permissionOptions(s.defaultAutonomy)}</select></label>
       <h2>Session activity</h2>
       <label class="field"><span>Put an idle agent to sleep after (minutes)</span><input class="input" type="number" min="1" max="1440" data-k="idleMinutes" value="${s.idleMinutes}" style="width:100px"><div class="hint">The agent process stops to save memory; your next message wakes it with the full conversation.</div></label>
-      <label class="field check"><input type="checkbox" data-k="sessionCards" ${s.sessionCards ? 'checked' : ''}> <span>Write a short title and card for each session: one line for your last request, one for the result</span></label>
-      <p class="hint">When a session starts and after each turn, a small model (Haiku for Claude, a small GPT model for Codex) reads an excerpt and updates them. Titles you write yourself are kept. This uses a little of that provider's plan. When off, you can still update a card by hand.</p>
+      <label class="field check"><input type="checkbox" data-k="sessionCards" ${s.sessionCards ? 'checked' : ''}> <span>Automatically title sessions and summarize the latest exchange</span></label>
+      <p class="hint">When a session starts and after each turn, a small model (Haiku for Claude, a small GPT model for Codex) reads an excerpt and updates them. Titles you write yourself are kept. This uses a little of that provider's plan. View summaries in Live or hover over a session in the sidebar. You can also update a summary from the session’s ••• menu.</p>
     </section>
   </div>`;
   profile = mountProfile($('#settings-Profile', main));

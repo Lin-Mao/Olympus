@@ -19,6 +19,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
   const list = $('#session-list');
   const search = $('#session-search');
   const folded = new Set();
+  const updating = new Set();
   let showArchived = false;
   const project = (id) => state.projects.find((p) => p.id === id);
   const pinnedFirst = (a, b) => Number(!!b.pinned) - Number(!!a.pinned);
@@ -56,11 +57,12 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       </button>
       <button class="library-action" data-action="pin" title="${pin}" aria-label="${pin} · ${esc(t.title)}" aria-pressed="${!!t.pinned}">${icon('pin')}</button>
       <span class="session-end" data-action="open">${end}</span>
-      <button class="library-action" data-action="edit" title="Rename, pin or move session" aria-label="Edit session">•••</button>
+      <button class="library-action" data-action="edit" title="${terminal ? 'Edit terminal' : 'Edit session or update summary'}" aria-label="Edit session">•••</button>
     </div>`;
   }
 
   function render() {
+    syncSummaryButton();
     const q = search.value.toLowerCase().trim();
     const groups = new Map([[null, []]]);
     const archived = [];
@@ -130,9 +132,40 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     if (keyboard) $(`[data-session="${t.id}"] [data-action="pin"]`, list)?.focus();
   }
 
+  function summaryLabel(id) {
+    const t = state.tasks.get(id);
+    if (!t?.turns || isBusy(t) || updating.has(id)) return '';
+    return t.card ? 'Update summary' : 'Summarize session';
+  }
+
+  // The dialog can stay open while a turn finishes or an automatic summary arrives.
+  function syncSummaryButton() {
+    const button = $('[data-card-refresh]');
+    if (!button) return;
+    const id = button.dataset.cardRefresh;
+    const label = summaryLabel(id);
+    button.disabled = !label;
+    button.hidden = !label && !updating.has(id);
+    button.textContent = label || 'Updating…';
+  }
+
+  async function refreshSummary(id) {
+    if (!summaryLabel(id)) return;
+    updating.add(id);
+    syncSummaryButton();
+    try {
+      const saved = await attempt(() => api.tasks.refreshCard(id));
+      if (saved) toast('Session summary updated.');
+      else if (saved === null) toast('No new summary available.');
+    } finally {
+      updating.delete(id);
+      syncSummaryButton();
+    }
+  }
+
   function editSession(t) {
     const terminal = state.terms.get(t.id);
-    modal('Edit session', `
+    const dialog = modal('Edit session', `
       <label class="field"><span>Title</span><input id="session-title" class="input" maxlength="200" value="${esc(t.title)}"></label>
       <label class="field"><span>Project</span><select id="session-project" ${isBusy(t) ? 'disabled' : ''}>${options(t.projectId)}</select>
         <div class="hint">${terminal ? 'Changes apply to this terminal until it closes. Its working directory stays the same.' : isBusy(t) ? 'You can move this session when the turn finishes.' : 'Moving keeps the conversation and its original folder. The new project context applies from the next message.'}</div></label>
@@ -149,6 +182,14 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
         reveal(updated.projectId);
       },
     });
+    if (!terminal) {
+      const button = document.createElement('button');
+      button.className = 'btn ghost';
+      button.dataset.cardRefresh = t.id;
+      button.onclick = () => refreshSummary(t.id);
+      $('.foot', dialog).prepend(button);
+      syncSummaryButton();
+    }
   }
 
   function editProject(p = {}, added = []) {
@@ -259,5 +300,5 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     }
   };
   search.oninput = render;
-  return { render, reveal, project, options, editSession, editProject };
+  return { render, reveal, project, options, editSession, editProject, summaryLabel, refreshSummary };
 }

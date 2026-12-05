@@ -138,16 +138,17 @@ async function drive(win) {
   await js(`document.querySelector('#turn-marks').dispatchEvent(new MouseEvent('mouseleave'))`);
   report.chatClaude = await js(`[...document.querySelectorAll('#chat-timeline .ev.user, #chat-timeline .ev.text')].map(e => e.textContent.trim().slice(0, 60))`);
 
-  // The session card appears after the turn, in the header and the sidebar.
-  await waitFor(`document.querySelector('#chat-card .card-reply')?.textContent === 'Explained routing and active experts'`);
-  assert.equal(await js(`document.querySelector('#chat-card .card-ask').textContent`), 'Learn how <b>mixture of experts</b> works');
-  // The sidebar keeps one line per session; the card is in the tooltip.
-  assert.ok(await js(`document.querySelector('.session-row.selected .session-open').title.includes('Explained routing and active experts')`));
+  // The summary lives in the sidebar tooltip. The conversation has no card row.
+  await waitFor(`document.querySelector('.session-row.selected .session-open')?.title.includes('Explained routing and active experts')`);
+  assert.ok(await js(`document.querySelector('.session-row.selected .session-open').title.includes('Learn how <b>mixture of experts</b> works')`));
+  assert.ok(await js(`document.querySelector('.chat-facts + .timeline-wrap') && !document.querySelector('#chat-card, .session-card')`));
   assert.equal(await js(`document.querySelector('.session-row.selected .session-end').textContent`), 'now');
   assert.ok(await js(`document.querySelector('.session-row.selected').offsetHeight <= 34`));
-  await shot('b2-session-card');
+  await js(`document.querySelector('.session-row.selected [data-action=edit]').click()`);
+  await shot('b2-session-summary-menu');
   await js(`document.querySelector('[data-card-refresh]').click()`);
   await waitFor(`document.querySelector('[data-card-refresh]:not(:disabled)')`);
+  await js(`document.querySelector('.modal [data-x]').click()`);
   report.card = 'passed';
 
   // --- Chat with Codex over app-server.
@@ -178,7 +179,7 @@ async function drive(win) {
     const [m] = await marks(where);
     if (!m || !m[0].startsWith('Codex') || m[1] || !m[2]) throw new Error(`${where}: expected only the Codex mark, got ${JSON.stringify(m)}`);
   }
-  await waitFor(`document.querySelector('#chat-card .card-ask')?.textContent === '分析这篇论文'`);
+  await waitFor(`document.querySelector('.session-row.selected .session-open')?.title.includes('分析这篇论文')`);
   report.chatCodex = await js(`[...document.querySelectorAll('#chat-timeline .ev.text')].map(e => e.textContent.trim())`);
 
   // Speed choices follow the model. Changing an existing session rebuilds the composer.

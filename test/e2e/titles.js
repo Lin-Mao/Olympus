@@ -20,6 +20,7 @@ fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({
 const results = [
   ['same', '工作区与分屏'], ['same', '标签栏按钮'], ['candidate', '会话标题优化'],
   ['confirm', '聊天自动命名'], ['switch', '不能覆盖手动标题'],
+  ['same', '手动刷新'], ['same', '手动生成'],
 ];
 let calls = 0;
 SessionCards.prototype.run = async function (_agent, prompt) {
@@ -41,7 +42,8 @@ app.once('browser-window-created', (_e, win) => {
   const search = q => js(`$('#session-search').value = ${JSON.stringify(q)}; $('#session-search').dispatchEvent(new Event('input'));`);
   async function turn(text, number, expected) {
     await js(`const el = $('#composer textarea'); el.value = ${JSON.stringify(text)}; el.dispatchEvent(new Event('input')); $('#composer [data-send]').click();`);
-    await wait(`$('.card-reply')?.textContent === 'Reply ${number}'`);
+    await wait(`$('.session-row.selected .session-open')?.title.includes('Reply ${number}')`);
+    assert.ok(await js("return !!$('.chat-facts + .timeline-wrap') && !$('#chat-card, .session-card, [data-card-refresh]')"));
     assert.deepEqual(await js("return ['.session-title', '.chat-tab.active .ws-pick span', '.chat-head h1'].map(s=>$(s).textContent)"), [expected, expected, expected]);
   }
   async function run() {
@@ -57,7 +59,28 @@ app.once('browser-window-created', (_e, win) => {
     await search('工作区与分屏');
     assert.equal(await js("return $('.session-row')"), null);
     assert.equal(calls, 5);
-    console.log('Sidebar, tab, header, alias search and manual rename passed. Four turns, five card calls including initial naming.');
+    await search('');
+    await js("$('.session-row.selected [data-action=edit]').click()");
+    assert.equal(await js("return $('[data-card-refresh]').textContent"), 'Update summary');
+    await js("const b = $('[data-card-refresh]'); b.click(); b.click()");
+    await wait("$('.session-open').title.includes('Reply 6') && !$('[data-card-refresh]').disabled");
+    await js("$('.modal [data-x]').click()");
+    assert.equal(await js("return $('.chat-head h1').textContent"), '我的笔记');
+    await search('Reply 6');
+    assert.equal(await js("return $('.session-title').textContent"), '我的笔记');
+    await search('');
+    await js("return window.olympus.settings.set({sessionCards:false})");
+    await js("$('#new-session').click()");
+    await wait("$('#composer textarea')");
+    await js("const el=$('#composer textarea'); el.value='测试手动生成'; el.dispatchEvent(new Event('input')); $('#composer [data-send]').click()");
+    await wait("$('.chat-head') && !$('#c-stop') && $('.session-row.selected')");
+    assert.equal(await js("return !!$('#chat-card, .session-card, [data-card-refresh]')"), false);
+    await js("$('.chat-tab.active').dispatchEvent(new MouseEvent('contextmenu', {bubbles:true}))");
+    assert.equal(await js("return $('.ws-menu button').textContent"), 'Summarize session');
+    await js("$('.ws-menu button').click()");
+    await wait("$('.session-row.selected .session-open').title.includes('Reply 7')");
+    assert.equal(calls, 7);
+    console.log('Titles, sidebar summaries and search, both manual actions and automatic summaries off passed.');
   }
   wc.once('did-finish-load', () => run().then(() => app.exit(0)).catch(e => { console.error(e); app.exit(1); }));
 });

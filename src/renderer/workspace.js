@@ -261,13 +261,17 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       node.onauxclick = e => { if (e.button === 1) close(t); };
       node.ondblclick = () => { t.temporary = false; render(); };
       node.ondragstart = e => { dragTab = t; e.dataTransfer.setData('application/x-olympus-tab', t.key); e.dataTransfer.effectAllowed = 'move'; };
-      node.oncontextmenu = e => menu(e, [
-        ...(!t.chat ? [[t.pinned ? 'Unpin from workspace' : 'Pin to workspace', () => pin(t)]] : []),
-        ['Move to other group', () => move(t, 1 - i)],
-        ['Close tab', () => close(t)],
-        ['Close other tabs', () => { for (const other of tabs) if (t !== other && !other.pinned) w.close(other); render(); }],
-        ['Reopen closed tab', restore],
-      ]);
+      node.oncontextmenu = e => {
+        const summary = t.chat && library.summaryLabel(t.chat);
+        menu(e, [
+          ...(summary ? [[summary, () => library.refreshSummary(t.chat)]] : []),
+          ...(!t.chat ? [[t.pinned ? 'Unpin from workspace' : 'Pin to workspace', () => pin(t)]] : []),
+          ['Move to other group', () => move(t, 1 - i)],
+          ['Close tab', () => close(t)],
+          ['Close other tabs', () => { for (const other of tabs) if (t !== other && !other.pinned) w.close(other); render(); }],
+          ['Reopen closed tab', restore],
+        ]);
+      };
     }
     panes[i].revealTab();
   }
