@@ -170,8 +170,20 @@ app.once('browser-window-created', (_e, win) => {
     await type(left, 'make standalone', true);
     await wait(el('#side .pv-tab[data-rel="report.html"]'));
     await wait('!' + el('#c-del') + '?.disabled');
+    const actions = await js("[...document.querySelectorAll('.chat-actions button')].map(b => [b.getAttribute('aria-label'), b.textContent.trim(), !!b.querySelector('svg')])");
+    assert.deepEqual(actions, [['Continue in a terminal', '', true], ['Archive', '', true], ['Delete…', '', true]]);
+    const aside = await selected();
+    await click('#c-archive');
+    await wait(el('.archived-toggle .count') + ' && !' + el('[data-session="' + aside + '"]'));
+    await click('.archived-toggle');
+    await wait(el('.archived-toggle ~ [data-session="' + aside + '"]'));
+    await sleep(2500);   // past the toast
+    await shot('archived');
+    await click('#c-archive');
+    await wait('!' + el('.archived-toggle') + ' && ' + el('[data-session="' + aside + '"]'));
     await click(pin);
     await click('#c-del');
+    await shot('delete');
     await click('.modal [data-ok]');
     await wait(el('.ws-pin[aria-pressed=true]') + ' && !' + el('.modal') + ' && !' + el('#chat-timeline'));
     await click('.ws-pin');

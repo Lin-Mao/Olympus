@@ -85,7 +85,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       const tab = w.current(i);
       if (!w.current(1 - i) && w.group(i).length === 1) {
         if (tab.chat === 'new') {
-          const other = [...state.tasks.values()].find(t => (t.projectId || null) === pid);
+          const other = [...state.tasks.values()].find(t => !t.archived && (t.projectId || null) === pid);
           if (other) select(other.id, pid, 1 - i);
           else { toggleFiles(true); explorer.search(); toast('Choose a file to view beside this chat.'); }
         }

@@ -29,6 +29,28 @@ async function done(task) {
   assert.equal(task.status, 'done', task.error || task.status);
 }
 
+test('archiving keeps everything, ends the idle process, survives a restart and ends with the next message', async (t) => {
+  const { tm, load } = setup(t);
+  const task = tm.create({ prompt: 'first' });
+  assert.throws(() => tm.update(task.id, { archived: true }), /current turn/);
+  await done(task);
+  const { updatedAt } = task;
+  const events = tm.events(task.id).length;
+  tm.update(task.id, { archived: true });
+  assert.equal(task.live, false);
+  assert.equal(task.updatedAt, updatedAt);
+  const again = load();
+  assert.equal(again.get(task.id).archived, true);
+  assert.equal(again.events(task.id).length, events);
+  tm.update(task.id, { archived: false });
+  assert.equal(task.archived, undefined);
+  tm.update(task.id, { archived: true });
+  tm.send(task.id, 'second');
+  assert.equal(task.archived, undefined);
+  await done(task);
+  assert.ok(tm.events(task.id).length > events);
+});
+
 test('legacy chat and agent records load in Recents and keep their session ids', async (t) => {
   const { tm, dir, load } = setup(t);
   for (const mode of ['chat', 'task']) {

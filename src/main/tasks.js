@@ -192,6 +192,7 @@ class TaskManager extends EventEmitter {
 
   update(id, patch) {
     const t = this.must(id);
+    if (patch.archived !== undefined) return this.setArchived(t, !!patch.archived);
     const title = patch.title === undefined ? t.title : patch.title.trim();
     if (!title || title.length > 200) throw new Error('Enter a session title of up to 200 characters.');
     if (patch.addDirs !== undefined && BUSY.has(t.status)) throw new Error('Wait for the current turn to finish before changing folders.');
@@ -215,6 +216,19 @@ class TaskManager extends EventEmitter {
     this.pins.update(t, patch.pinned, moved);
     // Editing sidebar metadata is not conversation activity.
     this.save(t, dirs ? undefined : t.updatedAt || t.createdAt);
+    return t;
+  }
+
+  // Archiving only takes a session out of the list and ends its idle process. Everything it has stays,
+  // and the next message brings it back (kick). It is not activity, so the time stays too.
+  setArchived(t, archived) {
+    if (archived && (BUSY.has(t.status) || this.worktreeOps.has(t.id))) throw new Error('Wait for the current turn to finish before archiving.');
+    const at = t.updatedAt;
+    if (archived) {
+      t.archived = true;
+      this.closeSession(t.id, { keepFolder: true });
+    } else delete t.archived;
+    this.save(t, at);
     return t;
   }
 
@@ -465,6 +479,7 @@ class TaskManager extends EventEmitter {
   kick(id) {
     const task = this.tasks.get(id);
     if (!task || !task.pending.length || (BUSY.has(task.status) && task.status !== 'queued')) return;
+    delete task.archived;
     const wait = this.waitReason(task);
     if (wait) {
       if (!this.queue.includes(id)) this.queue.push(id);

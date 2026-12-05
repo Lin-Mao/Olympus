@@ -385,6 +385,7 @@ label.field.check > span { display: inline; font-size: 13px; color: var(--text);
 .chat-facts { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 6px 22px 8px; border-bottom: 1px solid var(--line); color: var(--text-3); font-size: 12px; }
 .chat-facts .link { color: var(--text-2); cursor: pointer; }
 .chat-facts .link:hover { color: var(--text); text-decoration: underline; }
+.chat-actions { display: flex; gap: 2px; flex: none; }
 .chat-head .icon-btn.on { background: var(--bg-4); color: var(--text); }
 .icon-btn { border: 1px solid transparent; background: none; color: var(--text-2); width: 28px; height: 26px; border-radius: 6px; cursor: pointer; font-size: 14px; line-height: 1; display: inline-grid; place-items: center; flex: none; }
 .icon-btn:hover:not(:disabled) { background: var(--bg-3); color: var(--text); }
