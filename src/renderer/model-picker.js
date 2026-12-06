@@ -78,8 +78,13 @@ export function createModelPicker({ api, rememberedModel, getPlan }) {
       + `${v.fast ? `<span class="mb-flag fast ${warn ? 'warn' : ''}" title="${esc(warn || speed)}">⚡<span class="mb-speed"> ${esc(speed)}</span></span>` : ''}<span class="mb-caret">⌄</span>`;
   }
 
-  let pop = null;
-  function close() { if (pop) { pop.remove(); pop = null; document.removeEventListener('mousedown', outside, true); } }
+  let pop = null, cleanup;
+  function close() {
+    if (!pop) return;
+    cleanup();
+    pop.remove();
+    pop = cleanup = null;
+  }
   function outside(e) { if (pop && !pop.contains(e.target) && !e.target.closest('[data-model]')) close(); }
 
   // value: { agent, model, effort, fast, fastTier, ultracode }. locked: provider cannot change
@@ -97,13 +102,44 @@ export function createModelPicker({ api, rememberedModel, getPlan }) {
       <div class="mp-body"><div class="mp-providers"></div><div class="mp-list" role="listbox"></div></div>
       <div class="mp-foot"></div>`;
     document.body.appendChild(pop);
+    const pane = anchor.closest('.chat-pane');
+    const trigger = () => anchor.isConnected ? anchor : pane.querySelector('[data-model]');
+    const title = anchor.title;
+    anchor.removeAttribute('title');
     const place = () => {
-      const current = anchor.isConnected ? anchor : document.querySelector('#composer [data-model]');
-      if (!current) return close();
+      if (pop !== panel) return;
+      const current = trigger();
+      if (!current?.getClientRects().length) return close();
       const r = current.getBoundingClientRect();
-      pop.style.maxHeight = `${Math.max(140, r.top - 16)}px`;
-      pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8))}px`;
-      pop.style.bottom = `${window.innerHeight - r.top + 8}px`;
+      const bounds = pane.getBoundingClientRect();
+      if (r.bottom <= bounds.top || r.top >= bounds.bottom) return close();
+      const gap = 8, top = bounds.top + gap, bottom = bounds.bottom - gap;
+      const above = r.top - gap - top, below = bottom - r.bottom - gap;
+      const right = window.innerWidth - r.right - 2 * gap, left = r.left - 2 * gap;
+      // If neither side vertically fits the search, sliders and four rows,
+      // trade some description width for a full list next to the button.
+      const beside = Math.max(above, below) < 320 && Math.max(left, right) >= 340;
+      panel.style.maxWidth = beside ? `${Math.max(left, right)}px` : '';
+      panel.style.maxHeight = `${beside ? bottom - top : Math.max(above, below)}px`;
+      const { offsetWidth: width, offsetHeight: height } = panel;
+      const x = beside ? (right >= left ? r.right + gap : r.left - gap - width) : r.left;
+      const y = beside ? (r.top + r.bottom - height) / 2
+        : below > above ? r.bottom + gap : r.top - gap - height;
+      panel.style.left = `${Math.max(gap, Math.min(x, window.innerWidth - width - gap))}px`;
+      panel.style.top = `${Math.max(top, Math.min(y, bottom - height))}px`;
+    };
+    const observer = new ResizeObserver(place);
+    observer.observe(pane);
+    observer.observe(anchor);
+    pane.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    document.addEventListener('mousedown', outside, true);
+    cleanup = () => {
+      observer.disconnect();
+      pane.removeEventListener('scroll', place, true);
+      window.removeEventListener('resize', place);
+      document.removeEventListener('mousedown', outside, true);
+      if (title) anchor.title = title;
     };
     const input = pop.querySelector('input');
     const apply = async (patch) => {
@@ -206,12 +242,11 @@ export function createModelPicker({ api, rememberedModel, getPlan }) {
     });
     input.oninput = () => { query = input.value; render(); };
     input.onkeydown = (e) => {
-      if (e.key === 'Escape') { close(); anchor.focus(); }
+      if (e.key === 'Escape') { close(); trigger()?.focus({ preventScroll: true }); }
       if (e.key === 'Enter') { e.preventDefault(); pop.querySelector('.mp-row')?.click(); }
     };
-    document.addEventListener('mousedown', outside, true);
     render();
-    input.focus();
+    input.focus({ preventScroll: true });
     await Promise.all([load(v.agent), locked ? null : load(v.agent === 'claude' ? 'codex' : 'claude')]);
     render();
   }
