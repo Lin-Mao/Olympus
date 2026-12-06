@@ -100,6 +100,31 @@ async function drive(win) {
   assert.deepEqual(await texts('.page-about button'), ['InstructionsAdd', 'KnowledgeAdd', 'MemoryView', 'ArtifactsView', 'FolderCPU notesChange']);
   assert.deepEqual(await texts('.project-name'), ['On-die CPU']);
 
+  // The project composer is near the top. Use the space below it, and keep
+  // the picker inside the workspace when the window shrinks while it is open.
+  const model = $('#composer [data-model]');
+  const pickerFits = `(() => {
+    const panel = ${$('#model-pop')};
+    if (!panel) return false;
+    const r = panel.getBoundingClientRect(), pane = ${$('#chat-main')}.getBoundingClientRect();
+    return r.top >= pane.top + 7 && r.bottom <= pane.bottom - 7 && r.left >= 7 && r.right <= innerWidth - 7
+      && panel.querySelector('.mp-list').clientHeight >= 200;
+  })()`;
+  await click('#composer [data-model]');
+  await waitFor(`${pickerFits} && ${$('#model-pop')}.getBoundingClientRect().top >= ${model}.getBoundingClientRect().bottom`);
+  await shot('project-models');
+  const originalSize = win.getSize();
+  win.setSize(900, 560);
+  await waitFor(`innerHeight <= 560 && ${pickerFits}`);
+  // A longer model label leaves slightly less than the picker's normal width.
+  await js(`${model}.style.width = '200px'`);
+  await waitFor(`${pickerFits} && ${$('#model-pop')}.getBoundingClientRect().left >= ${model}.getBoundingClientRect().right`);
+  await shot('project-models-short');
+  await js(`${model}.style.width = ''`);
+  win.setSize(...originalSize);
+  await waitFor(`innerHeight > 560 && ${pickerFits} && ${$('#model-pop')}.getBoundingClientRect().top >= ${model}.getBoundingClientRect().bottom`);
+  await click('#composer [data-model]');
+
   // One thing is edited at a time, and what is typed in the message box stays.
   await fill('#composer [data-input]', 'Unsent question');
   nativeTheme.themeSource = 'light';
@@ -154,6 +179,9 @@ async function drive(win) {
   await say('make a review');
   const [first] = await idle(1);
   assert.equal(await background('.ev.user .bubble'), await background('#rail'));
+  await click('#composer [data-model]');
+  await waitFor(`${pickerFits} && ${$('#model-pop')}.getBoundingClientRect().bottom <= ${model}.getBoundingClientRect().top`);
+  await click('#composer [data-model]');
   // The folder toggles the list without opening the project page or leaving the chat.
   await waitFor(`${$('.project-children .session-row.selected')}?.dataset.session === '${first.id}'`);
   const folder = $('.project-fold');
