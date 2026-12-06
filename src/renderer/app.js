@@ -120,7 +120,7 @@ function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false } = {}) {
 
 // ---------- views ----------
 
-const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, renderTabs, projects: () => projects, showProjects: () => setView('projects') });
+const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, renderTabs, openProject: id => workspace.project(id), projects: () => projects, showProjects: () => setView('projects') });
 const projects = createProjects({
   api, state, el: $('#projects-main'), modal, attempt, toast, ago, tilde, openSession, openMemory, openPage: newSession,
   changed() { projectsChanged(); library.render(); },

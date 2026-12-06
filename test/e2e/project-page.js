@@ -55,6 +55,8 @@ async function drive(win) {
   const fill = (sel, value) => js(`(() => { const f = ${$(sel)}; f.value = ${JSON.stringify(value)}; f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   const side = () => js(`[...document.querySelectorAll('#session-list > .session-row')].map((r) => [r.querySelector('.session-title').firstChild.textContent, r.querySelector('small')?.textContent || ''])`);
   const doIn = (what) => js(`document.querySelector('.project-page [data-do=${what}]').click()`);
+  const pick = (label) => js(`[...document.querySelectorAll('.ws-menu button')].find((b) => b.textContent === ${JSON.stringify(label)}).click()`);
+  const page = async () => { await click('.project-block [data-action=settings]'); await pick('Project page'); await waitFor(`document.querySelector('.project-page')`); };
   const ok = async () => { await js(`document.querySelector('.modal [data-ok]').click()`); await waitFor(`!document.querySelector('.modal')`); };
 
   // A new project opens its page and stays in the sidebar.
@@ -98,16 +100,21 @@ async function drive(win) {
   assert.equal(await js(`${$('#chat-main h1')}.textContent`), 'make a review');
   await click('.project-fold');
   assert.equal(await js(`${$('.project-children .session-row.selected')}.dataset.session`), first.id);
-  await click('.project-toggle');
+  await page();
   await waitFor(`document.querySelectorAll('.page-sessions button').length === 1`);
   await say('approve the benchmark');
   await waitFor(`document.querySelector('.ev.req.open')`);
-  await click('.project-toggle');
+  await page();
   await waitFor(`document.querySelector('.page-sessions .state-waiting')`);
   assert.deepEqual(await texts('.page-sessions button'), ['approve the benchmark Needs you', 'make a review just now']);
   await shot('3-page');
   await js(`document.querySelector('.page-sessions [data-id="${first.id}"]').click()`);
   await waitFor(`document.querySelector('#chat-main h1')?.textContent === 'make a review'`);
+
+  // A project's name goes back to the session you were in, not to the page.
+  await js(`document.querySelector('#session-list .all-projects').click()`);
+  await click('.project-toggle');
+  await waitFor(`document.querySelector('#view-chat.active #chat-main h1')?.textContent === 'make a review' && !document.querySelector('.project-page')`);
 
   // A second project, not kept in the sidebar.
   await click('#new-project');
@@ -142,7 +149,7 @@ async function drive(win) {
   assert.deepEqual(await texts('.project-name'), ['On-die CPU']);
 
   // Taking a project out of the sidebar moves its sessions to Recents, the one that waits first.
-  await click('.project-toggle'); await doIn('pin');
+  await page(); await doIn('pin');
   await waitFor(`!document.querySelector('.project-name')`);
   assert.deepEqual(await side(), [['approve the benchmark', 'On-die CPU'], ['read the survey', 'Reading'], ['make a review', 'On-die CPU']]);
   await shot('4-sidebar');
@@ -165,7 +172,7 @@ async function drive(win) {
   await fill('#session-search', '');
 
   // Renaming and deleting from the page's menu.
-  await click('.project-toggle'); await doIn('more'); await shot('6-menu');
+  await page(); await doIn('more'); await shot('6-menu');
   await js(`[...document.querySelectorAll('.ws-menu button')].find((b) => b.textContent === 'Rename…').click()`);
   await fill('#project-name', 'CPU necessity'); await ok();
   await waitFor(`document.querySelector('.project-page h1').textContent === 'CPU necessity' && document.querySelector('.ws-tab.active').textContent.trim() === 'CPU necessity'`);

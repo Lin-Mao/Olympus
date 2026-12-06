@@ -16,7 +16,7 @@ const icons = {
 };
 function icon(name) { return `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`; }
 
-export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, renderTabs, projects: pages, showProjects }) {
+export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, renderTabs, openProject, projects: pages, showProjects }) {
   const list = $('#session-list');
   const search = $('#session-search');
   const folded = new Set();
@@ -263,8 +263,8 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     switch (action) {
       case 'create': return pages().create();
       case 'projects': return showProjects();
-      case 'settings': return pages().openMenu(e.target, pid);
-      case 'workspace': return newSession(pid);
+      case 'settings': return pages().openMenu(e.target, pid, [['Project page', () => newSession(pid)]]);
+      case 'workspace': folded.delete(pid); return openProject(pid);
       case 'fold':
         if (search.value) { search.value = ''; folded.add(pid); }
         else if (folded.has(pid)) folded.delete(pid); else folded.add(pid);
