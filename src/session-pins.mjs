@@ -19,8 +19,14 @@ export class SessionPins {
   }
 }
 
+const busyStates = new Set(['running', 'queued', 'stopping', 'waiting']);
+export const isBusy = task => busyStates.has(task?.status);
+
 export function compareSessions(a, b) {
   if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
   if (a.pinned) return a.pinOrder - b.pinOrder || a.id.localeCompare(b.id);
+  // A completed turn should never push an unfinished conversation down the list.
+  const busy = isBusy(a);
+  if (busy !== isBusy(b)) return busy ? -1 : 1;
   return (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt);
 }

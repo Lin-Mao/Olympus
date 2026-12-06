@@ -115,6 +115,24 @@ test('mixed sidebar rows use pin order independent of activity, even when timest
   assert.deepEqual(rows.sort(compareSessions), [a, b, c, term]);
 });
 
+test('unfinished sessions follow fixed pins and stay above newer results, by activity within each group', () => {
+  const rows = [
+    { id: 'finished', status: 'done', updatedAt: 90 },
+    { id: 'waiting', status: 'waiting', updatedAt: 30 },
+    { id: 'p2', status: 'running', updatedAt: 40, pinned: true, pinOrder: 2 },
+    { id: 'queued', status: 'queued', updatedAt: 20 },
+    { id: 'p1', status: 'done', updatedAt: 10, pinned: true, pinOrder: 1 },
+    { id: 'failed', status: 'failed', updatedAt: 50 },
+    { id: 'running', status: 'running', updatedAt: 40 },
+    { id: 'stopping', status: 'stopping', updatedAt: 10 },
+    { id: 'stopped', status: 'stopped', updatedAt: 70 },
+  ];
+  const order = () => rows.sort(compareSessions).map(t => t.id);
+  assert.deepEqual(order(), ['p1', 'p2', 'running', 'waiting', 'queued', 'stopping', 'finished', 'stopped', 'failed']);
+  Object.assign(rows.find(t => t.id === 'running'), { status: 'done', updatedAt: 100 });
+  assert.deepEqual(order(), ['p1', 'p2', 'waiting', 'queued', 'stopping', 'running', 'finished', 'stopped', 'failed']);
+});
+
 test('sidebar pins append, stay in place across activity and reload, and unpin by last activity', async (t) => {
   const { tm, load } = setup(t);
   const projectId = tm.projects.save({ name: 'A' }).id;

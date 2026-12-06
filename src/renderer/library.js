@@ -37,6 +37,16 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     $('.session-row.selected', list)?.scrollIntoView({ block: 'nearest' });
   }
 
+  function activity(id, at) {
+    const task = state.tasks.get(id);
+    if (!task || !(at > (task.updatedAt || task.createdAt))) return;
+    task.updatedAt = at;
+    // Avoid rebuilding the list for every step once this conversation leads its group.
+    if (task.pinned) return;
+    const row = $(`[data-session="${CSS.escape(id)}"]`, list);
+    if (row?.previousElementSibling?.matches('.session-row:not(.pinned)')) render();
+  }
+
   // One line per session: provider, title, then the time. A colored dot replaces the time while
   // the session is active or has failed. The card and the full title are in the tooltip.
   function row(t) {
@@ -308,5 +318,5 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     }
   };
   search.oninput = render;
-  return { render, reveal, project, options, editSession, editProject, summaryLabel, refreshSummary };
+  return { render, reveal, activity, project, options, editSession, editProject, summaryLabel, refreshSummary };
 }

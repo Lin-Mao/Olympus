@@ -124,6 +124,13 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   assert.equal(await js(`${sel('.worktree-review [data-merge]')}.disabled`), false);
   await click('.file-row summary');
   await waitFor(`${sel('#review-worktree')}.textContent.trim() === '2 files changed' && ${sel('.session-row.selected .session-tree.changed')}`);
+  // Even while hidden, the pin must occupy its own slot between the branch and timestamp.
+  assert.ok(await js(`(() => {
+    const row = document.querySelector('.session-row.selected');
+    const bounds = selector => row.querySelector(selector).getBoundingClientRect();
+    const pin = bounds('[data-action=pin]');
+    return pin.width > 0 && bounds('.session-tree').right <= pin.left && pin.right <= bounds('.session-end').left;
+  })()`));
   await shot('projects-review');
   await ok();
   await waitFor(`!${sel('.modal')}`);

@@ -1,4 +1,5 @@
 import { createLibrary } from './library.js';
+import { isBusy } from '../session-pins.mjs';
 import { mountMemory, memoryDialog, saveSelection } from './memory-ui.js';
 import { mountProfile } from './profile.js';
 import { createLive, lasted } from './live.js';
@@ -82,7 +83,6 @@ function bytes(n) {
 }
 function agentLabel(a) { return a === 'codex' ? 'Codex' : 'Claude'; }
 const agentBadge = (a) => `<span class="badge ${a}">${agentIcon(a)}${agentLabel(a)}</span>`;   // terminal tabs
-const isBusy = (t) => !!t && ['running', 'queued', 'stopping', 'waiting'].includes(t.status);
 const STATUS_LABEL = { running: 'working', waiting: 'needs you', queued: 'queued', stopping: 'stopping', done: 'idle', failed: 'error', stopped: 'stopped' };
 const AUTONOMY = {
   read: { label: 'Read only', hint: 'Read files, search and discuss without editing files.' },
@@ -1460,6 +1460,8 @@ api.tasks.onUpdate((t) => {
   renderAttention();
 });
 api.tasks.onEvent((id, ev) => {
+  // A running session can emit many events between task snapshots, even when its chat isn't open.
+  library.activity(id, ev.t);
   if (ev.kind === 'usage' && state.view === 'settings') profile?.changed();
   const list = state.events.get(id);
   if (!list) return;

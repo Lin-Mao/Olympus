@@ -50,7 +50,9 @@
 .session-dot { width: 8px; height: 8px; margin-right: 3px; border-radius: 50%; background: currentColor; }
 /* Keep the timestamp's width so the pin stays put even beside a long date. */
 #rail .session-row.pinned [data-action=pin] { color: var(--accent-2); }
-.session-row [data-action=edit], .session-row:not(:hover, :has(:focus-visible)) [aria-pressed=false] { position: absolute; right: 5px; }
+/* Reserve the hidden pin's space beside a branch so the mark stays still on hover. */
+.session-row [data-action=edit],
+.session-row:not(:hover, :has(:focus-visible, .session-tree)) [aria-pressed=false] { position: absolute; right: 5px; }
 .session-row:not(:hover, :has(:focus-visible)) :is([data-action=edit], [aria-pressed=false]) { opacity: 0; pointer-events: none; }
 .session-row:is(:hover, :has(:focus-visible)) .session-end { visibility: hidden; }
 .modal [data-card-refresh] { margin-right: auto; }

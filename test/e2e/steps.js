@@ -41,7 +41,7 @@ async function drive(win) {
   const js = (code) => wc.executeJavaScript(code);
   const shot = async (name) => { await sleep(300); fs.writeFileSync(path.join(outDir, `${name}.png`), (await wc.capturePage()).toPNG()); };
   const waitFor = async (expr) => {
-    for (const end = Date.now() + 10000; Date.now() < end; await sleep(60)) if (await js(`!!(${expr})`)) return;
+    for (const end = Date.now() + 10000; Date.now() < end; await sleep(60)) if (await js(`(async () => !!(await (${expr})))()`)) return;
     throw new Error(`timed out: ${expr}\n${JSON.stringify(await lines())}`);
   };
   // What can be read in the conversation, line by line.
@@ -119,6 +119,25 @@ async function drive(win) {
   await shot('4-stopped');
   nativeTheme.themeSource = 'dark';
   await shot('5-dark');
+
+  // An unopened chat's progress should reach the sidebar before its turn ends.
+  const background = await js("window.olympus.tasks.create({ prompt: 'work in background', autonomy: 'read' })");
+  const first = "document.querySelector('#session-list .session-row')";
+  const backgroundFirst = `${first}?.dataset.session === '${background.id}' && ${first}.querySelector('.state-running')`;
+  await waitFor(backgroundFirst);
+  await waitFor(`window.olympus.tasks.events('${background.id}').then(events => events.some(e => e.kind === 'tool'))`);
+  await say('work on a follow-up');
+  await doing('Read app.js');
+  await waitFor(`${first}.classList.contains('selected') && ${first}.querySelector('.state-running')`);
+  const other = created.find(session => session.task.id === background.id);
+  other.next();
+  await waitFor(backgroundFirst);
+  assert.notEqual(await js("document.querySelector('.session-row.selected').dataset.session"), background.id);
+  // The most recent result belongs below the chat that's still working.
+  other.next(); other.next(); other.next();
+  await waitFor(`window.olympus.tasks.list().then(tasks => tasks.find(t => t.id === '${background.id}').status === 'done')`);
+  await waitFor(`${first}.classList.contains('selected') && ${first}.querySelector('.state-running')`);
+  assert.equal(await js(`${first}.nextElementSibling.dataset.session`), background.id);
   assert.deepEqual(errors, []);
   console.log('steps: passed');
   app.exit(0);
