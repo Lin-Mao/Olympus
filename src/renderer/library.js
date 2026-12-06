@@ -21,7 +21,6 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
   const search = $('#session-search');
   const folded = new Set();
   const updating = new Set();
-  let showArchived = false;
   const project = (id) => state.projects.find((p) => p.id === id);
   const projects = () => [...state.projects].sort(compareProjects);
   let dragged = null;   // the project being moved
@@ -124,11 +123,8 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     const recent = groups.get(null);
     if (recent.length || !q) html += '<div class="library-section">Recents</div>' + (recent.map((t) => row(t, project(t.projectId))).join('') ||
       '<div class="empty-note">Sessions outside these projects appear here.</div>');
-    if (archived.length) {
-      const open = showArchived || !!q;
-      html += `<button class="archived-toggle" data-action="archived" aria-expanded="${open}"><span class="chevron">›</span>Archived<span class="count">${archived.length}</span></button>`
-        + (open ? archived.map((t) => row(t)).join('') : '');
-    }
+    // Archived sessions are on their project's page. Here only a search brings them up.
+    if (q && archived.length) html += '<div class="library-section">Archived</div>' + archived.map((t) => row(t, project(t.projectId))).join('');
     if (q && !shown && !recent.length && !archived.length) html += '<div class="empty-note">No matching projects or sessions.</div>';
     const focused = document.activeElement?.matches('.project-fold') && document.activeElement.closest('[data-project]').dataset.project;
     list.innerHTML = html;
@@ -268,9 +264,6 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       case 'fold':
         if (search.value) { search.value = ''; folded.add(pid); }
         else if (folded.has(pid)) folded.delete(pid); else folded.add(pid);
-        return render();
-      case 'archived':
-        if (search.value) { search.value = ''; showArchived = false; } else showArchived = !showArchived;
         return render();
       case 'open': return openSession(id);
       case 'new': return newSession(pid);

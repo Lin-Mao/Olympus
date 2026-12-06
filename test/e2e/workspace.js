@@ -233,13 +233,16 @@ app.once('browser-window-created', (_e, win) => {
     assert.deepEqual(actions, [['Continue in a terminal', '', true], ['Archive', '', true], ['Delete…', '', true]]);
     const aside = await selected();
     await click('#c-archive');
-    await wait(el('.archived-toggle .count') + ' && !' + el('[data-session="' + aside + '"]'));
-    await click('.archived-toggle');
-    await wait(el('.archived-toggle ~ [data-session="' + aside + '"]'));
+    // Without a project, only a search finds it.
+    await wait('!' + el('[data-session="' + aside + '"]'));
+    await type('#session-search', 'standalone');
+    await wait(el('[data-session="' + aside + '"]'));
+    await type('#session-search', '');
+    await wait('!' + el('[data-session="' + aside + '"]'));
     await sleep(2500);   // past the toast
     await shot('archived');
     await click('#c-archive');
-    await wait('!' + el('.archived-toggle') + ' && ' + el('[data-session="' + aside + '"]'));
+    await wait(el('[data-session="' + aside + '"]'));
     await click(pin);
     await click('#c-del');
     await shot('delete');

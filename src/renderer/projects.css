@@ -9,9 +9,9 @@
 .page-about { grid-area: about; }
 .page-sessions { grid-area: sessions; margin-top: 26px; min-width: 0; }
 .page-sessions h2 { font-size: 12.5px; font-weight: 500; color: var(--text-2); margin: 0 0 4px; }
-.page-about button, .page-sessions button { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; padding: 11px 6px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
-.page-about button:last-child, .page-sessions button:last-child { border-bottom-color: transparent; }
-.page-about button:hover, .page-sessions button:hover { background: var(--bg-3); border-radius: 7px; }
+.page-about button, .page-list button { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; padding: 11px 6px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
+.page-about button:last-child, .page-list > :last-child, .page-row > button { border-bottom-color: transparent; }
+.page-about button:hover, .page-list button:hover { background: var(--bg-3); border-radius: 7px; }
 .page-about .ui-ico, .page-sessions .ui-ico, .page-sessions .agent-mark { flex: none; }
 .page-about .ui-ico, .page-sessions .ui-ico { width: 16px; height: 16px; color: var(--text-2); }
 .about-name { flex: none; }
@@ -61,3 +61,12 @@
 #rail .project-block:is(.drop-before, .drop-after)::after { content: ''; position: absolute; left: 4px; right: 4px; height: 2px; border-radius: 2px; background: var(--accent-2); pointer-events: none; }
 #rail .project-block.drop-before::after { top: -1px; }
 #rail .project-block.drop-after::after { bottom: -1px; }
+
+.page-sessions > .page-archived { display: flex; align-items: center; gap: 5px; margin-top: 22px; padding: 4px 8px 4px 0; border: 0; border-radius: 6px; background: none; color: var(--text-2); font: inherit; font-size: 12.5px; cursor: pointer; }
+.page-sessions > .page-archived:first-child { margin-top: 0; }
+.page-archived:hover { color: var(--text); }
+.page-row { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+.page-row [data-do=open] { flex: 1; width: auto; }
+.page-row .page-title { color: var(--text-2); }
+.page-list .page-row .icon-btn { display: inline-grid; width: 28px; height: 28px; padding: 0; justify-items: center; }
+.page-row:not(:hover, :focus-within) .icon-btn { opacity: 0; }

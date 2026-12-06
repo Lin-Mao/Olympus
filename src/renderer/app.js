@@ -597,7 +597,7 @@ function createChatPane(main, pane) {
     };
     $('#c-archive').onclick = async () => {
       const saved = await attempt(() => api.tasks.update(t.id, { archived: !t.archived }));
-      if (saved) toast(saved.archived ? 'Archived. Find it at the bottom of the sidebar.' : 'Back in the session list.');
+      if (saved) toast(!saved.archived ? 'Back in the session list.' : library.project(t.projectId) ? 'Archived. Find it on the project’s page.' : 'Archived. Search the sidebar to find it.');
     };
     $('#c-del').onclick = () => {
       const kept = [...state.shelf.values()].filter((a) => a.sessionId === t.id).length;

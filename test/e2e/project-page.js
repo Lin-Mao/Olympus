@@ -171,6 +171,21 @@ async function drive(win) {
   assert.deepEqual(await texts('.project-name'), ['Reading']);
   await fill('#session-search', '');
 
+  // An archived session leaves the sidebar and is folded away on the page, from where it comes back.
+  await js(`document.querySelector('[data-session="${first.id}"] .session-open').click()`);
+  await click('#c-archive');
+  await waitFor(`!document.querySelector('[data-session="${first.id}"]')`);
+  await page();
+  await waitFor(`document.querySelector('.page-archived')`);
+  assert.deepEqual(await texts('.page-sessions .page-title'), ['approve the benchmark']);
+  assert.deepEqual(await texts('.page-archived'), ['›Archived1']);
+  await click('.page-archived');
+  assert.deepEqual(await texts('.page-sessions .page-title'), ['approve the benchmark', 'make a review']);
+  await js(`document.querySelector('.page-row [data-do=restore]').focus()`);
+  await sleep(2300); await shot('6-archived');
+  await click('.page-row [data-do=restore]');
+  await waitFor(`!document.querySelector('.page-archived') && document.querySelector('[data-session="${first.id}"]')`);
+
   // Renaming and deleting from the page's menu.
   await page(); await doIn('more'); await shot('6-menu');
   await js(`[...document.querySelectorAll('.ws-menu button')].find((b) => b.textContent === 'Rename…').click()`);

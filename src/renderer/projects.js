@@ -159,12 +159,21 @@ export function createProjects({ api, state, el, modal, attempt, toast, ago, til
       + row('folder', 'folder', 'Folder', p.cwd ? p.cwd.split('/').filter(Boolean).pop() || p.cwd : '', p.cwd ? 'Change' : 'Add');
   }
 
+  const unfolded = new Set();   // projects whose archived sessions are shown
   function sessionsHtml(p) {
-    const list = members(p.id).filter((t) => !t.archived).sort(compareSessions);
-    if (!list.length) return '';
-    return `<h2>Sessions</h2>${list.map((t) => `<button data-do="open" data-id="${t.id}" title="${esc([t.title, cardText(t.card)].filter(Boolean).join('\n\n'))}">
+    const row = (t) => `<button data-do="open" data-id="${t.id}" title="${esc([t.title, cardText(t.card)].filter(Boolean).join('\n\n'))}">
       ${t.agent === 'shell' ? uiIcon('terminal') : agentMark(t.agent)}<span class="page-title">${esc(t.title)}</span>${t.pinned ? uiIcon('pin') : ''}
-      ${STATUS[t.status] ? `<span class="page-state state-${t.status}">${STATUS[t.status]}</span>` : `<span class="page-when">${t.terminal ? (t.status === 'exited' ? 'Exited' : 'Terminal') : esc(ago(at(t)))}</span>`}</button>`).join('')}`;
+      ${STATUS[t.status] ? `<span class="page-state state-${t.status}">${STATUS[t.status]}</span>` : `<span class="page-when">${t.terminal ? (t.status === 'exited' ? 'Exited' : 'Terminal') : esc(ago(at(t)))}</span>`}</button>`;
+    const all = members(p.id).sort(compareSessions);
+    const list = all.filter((t) => !t.archived), archived = all.filter((t) => t.archived);
+    const open = unfolded.has(p.id);
+    return (list.length ? `<h2>Sessions</h2><div class="page-list">${list.map(row).join('')}</div>` : '')
+      + (archived.length ? `<button class="page-archived" data-do="archived" aria-expanded="${open}"><span class="chevron">›</span>Archived<span class="about-detail">${archived.length}</span></button>` : '')
+      + (archived.length && open ? `<div class="page-list">${archived.map((t) => `<div class="page-row">${row(t)}<button class="icon-btn" data-do="restore" data-id="${t.id}" title="Move back to the session list" aria-label="Move back to the session list · ${esc(t.title)}">${uiIcon('restore')}</button></div>`).join('')}</div>` : '');
+  }
+  async function restore(id) {
+    const saved = await attempt(() => api.tasks.update(id, { archived: false }));
+    if (saved) toast('Back in the session list.');
   }
 
   const pageHtml = (p, composer) => `<div class="project-page" data-page="${p.id}"><div class="page-grid">
@@ -190,6 +199,8 @@ export function createProjects({ api, state, el, modal, attempt, toast, ago, til
         pin: () => togglePin(p), more: () => openMenu(button, p.id, [['Session options…', sessionOptions]]),
         instructions: () => instructions(p), knowledge: () => knowledge(p), folder: () => folder(p),
         memory: () => openMemory(p.id), artifacts: () => openArtifacts(), open: () => openSession(button.dataset.id),
+        restore: () => restore(button.dataset.id),
+        archived() { if (!unfolded.delete(p.id)) unfolded.add(p.id); paint(page); },
       })[button.dataset.do]();
     };
     paint(page);
