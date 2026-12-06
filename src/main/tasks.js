@@ -1160,6 +1160,9 @@ class TaskManager extends EventEmitter {
 
   waitingCount() { let n = 0; for (const t of this.tasks.values()) if (t.status === 'waiting') n++; return n; }
 
+  // Conversations that would lose something if Olympus quit now.
+  working() { return this.list().filter((t) => BUSY.has(t.status) || this.live.get(t.id)?.session.background); }
+
   stopAll() { for (const id of [...this.live.keys()]) this.closeSession(id); }
 }
 

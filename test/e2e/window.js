@@ -1,8 +1,8 @@
-// Closing, crashing and reopening the window while sessions and terminals go on in the main process.
+// Closing, crashing and reopening the window while sessions and terminals go on in the main process, and quitting.
 // Fake agents, a plain shell and temporary data; nothing takes the keyboard.
 process.env.OLYMPUS_BACKGROUND = '1';
 process.env.SHELL = '/bin/sh';
-const { app } = require('electron');
+const { app, dialog } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -71,8 +71,26 @@ async function run() {
   await js("$('.rail-btn[data-view=terminals]').click()");
   await wait(screen + ".includes('again-2')");
   assert.equal(opened, 2, 'the same window came back');
-  await js(`await api.terms.close('${term.id}')`);
-  console.log('Window reopened and recovered with its sessions and terminals.');
+
+  // Quitting asks first, once, and says what it would stop. A shell at its prompt does not count.
+  const asked = [];
+  let answer;
+  dialog.showMessageBox = (options) => { asked.push(options.detail); return new Promise((resolve) => { answer = (response) => resolve({ response }); }); };
+  app.quit();
+  app.quit();
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /stops 1 session:\n\n• Long job\n/);
+  answer(0);
+  await sleep(200);
+  await js(`api.terms.write('${term.id}', "/bin/sh -c 'sleep 30; true'\\n")`);
+  await sleep(500);
+  app.quit();
+  assert.match(asked[1], /stops 1 session and 1 terminal:/);
+  const quit = new Promise((resolve) => app.once('will-quit', (e) => { e.preventDefault(); resolve(); }));
+  answer(1);
+  await quit;
+  assert.equal(asked.length, 2);
+  console.log('Window reopened and recovered with its sessions and terminals. Quitting asked first.');
 }
 app.whenReady().then(async () => {
   while (!win) await sleep(50);

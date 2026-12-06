@@ -346,10 +346,36 @@ function notify(t, kind) {
   n.show();
 }
 
+// Quitting ends every session and terminal, and ⌘Q is next to ⌘W. Development copies restart on their own.
+let asking = false;
+let quitting = false;
+function confirmQuit() {
+  const sessions = tasks?.working() || [];
+  const open = terms?.working() || [];
+  const names = [...sessions, ...open].map((x) => x.title);
+  if (dev || !names.length) return true;
+  asking = true;
+  const count = (n, one) => n && `${n} ${one}${n === 1 ? '' : 's'}`;
+  const what = [count(sessions.length, 'session'), count(open.length, 'terminal')].filter(Boolean).join(' and ');
+  if (!background) app.focus({ steal: true });
+  dialog.showMessageBox({
+    type: 'warning', message: 'Quit while work is still running?',
+    detail: `Quitting stops ${what}:\n\n${names.slice(0, 6).map((n) => `• ${n.length > 60 ? `${n.slice(0, 59)}…` : n}`).join('\n')}${names.length > 6 ? `\n• and ${names.length - 6} more` : ''}\n\nClosing the window instead keeps them running.`,
+    buttons: ['Cancel', 'Quit'], defaultId: 0, cancelId: 0,
+  }).catch(() => ({ response: 1 })).then(({ response }) => {
+    asking = false;
+    if (response === 1) { quitting = true; app.quit(); }
+    else if (win.isDestroyed() && process.platform !== 'darwin') createWindow();   // closing it was what asked to quit
+  });
+  return false;
+}
+
 let draining = false;
 let drained = false;
 app.on('before-quit', (event) => {
   if (drained) return;
+  if (asking || (!quitting && !confirmQuit())) { event.preventDefault(); return; }
+  quitting = true;
   if (draining) { event.preventDefault(); return; }
   organizer?.stop();
   quickAsk?.discard();

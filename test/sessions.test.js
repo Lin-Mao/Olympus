@@ -609,7 +609,9 @@ test('an idle session with something still running in the background is not put 
   const t = tm.create({ prompt: 'hello' });
   await until(() => t.status === 'done' && t.context);
   const s = fake.created.at(-1);
+  assert.deepEqual(tm.working(), []);
   s.background = true;
+  assert.deepEqual(tm.working(), [t], 'quitting would end it');
   ctx.mock.timers.enable({ apis: ['setTimeout'] });
   tm.scheduleIdle(t.id);
   ctx.mock.timers.tick(31 * 60000);

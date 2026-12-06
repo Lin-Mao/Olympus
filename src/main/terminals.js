@@ -1,5 +1,6 @@
 // Interactive terminal sessions (Claude Code, Codex, or a plain shell) in pseudo-terminals.
 const { EventEmitter } = require('events');
+const { execFileSync } = require('child_process');
 const crypto = require('crypto');
 const os = require('os');
 const pty = require('node-pty');
@@ -19,6 +20,23 @@ class TerminalManager extends EventEmitter {
 
   // What a new window needs to show the terminals that are there already.
   restore() { return [...this.terms.values()].map(({ info, cols, rows, text, at }) => ({ info, cols, rows, text, at })); }
+
+  // Terminals with something going on: an agent, or a shell that is not just at its prompt. A shell
+  // hands the terminal to the command it runs, also when that is a script for the same shell.
+  working() {
+    const open = [...this.terms.values()].filter((t) => !t.info.exited);
+    const shells = open.filter((t) => t.info.kind === 'shell').map((t) => t.proc.pid);
+    const idle = new Set();
+    if (shells.length && process.platform !== 'win32') {
+      try {
+        for (const line of execFileSync('ps', ['-o', 'pid=,tpgid=', '-p', shells.join(',')], { encoding: 'utf8', timeout: 2000 }).split('\n')) {
+          const [pid, front] = line.trim().split(/\s+/).map(Number);
+          if (pid && pid === front) idle.add(pid);
+        }
+      } catch { /* cannot tell: better to ask */ }
+    }
+    return open.filter((t) => !idle.has(t.proc.pid)).map((t) => t.info);
+  }
 
   update(id, { title, pinned, projectId }) {
     const info = this.terms.get(id)?.info;
