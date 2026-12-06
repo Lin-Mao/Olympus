@@ -60,13 +60,13 @@ async function drive(win) {
   await waitFor(`document.querySelector('.file-thumb img')`);
   for (const n of [0, 1, 2, 3, 4]) { await js(`document.querySelectorAll('.file-thumb')[${n}].scrollIntoView({ block: 'center' })`); await waitFor(`document.querySelectorAll('.file-thumb')[${n}].querySelector('img')`); }
   let all = await cards();
-  // Each where it is first mentioned; the file nobody mentions is only in the cards at the end.
+  // The diagram inserted inline has no duplicate card. The extra CSV stays in Changes.
   assert.deepEqual(all.map((c) => c.name), ['usage.html', 'notes.md', 'plot.png', 'shown.html', 'Page']);
   assert.equal(all[0].after, 'Compare projects in usage.html, which is new.');
   assert.ok(all[1].after.startsWith('The details are in') && all[2].after === all[1].after);
   assert.equal(all[3].after, 'Here it is:');
   assert.deepEqual(all.map((c) => c.h), heights, 'a picture does not change the height of its card');
-  assert.deepEqual((await js(`[...document.querySelectorAll('#chat-timeline .artifact-card .art-name')].map((n) => n.textContent)`)).sort(), ['Web page', 'extra.csv', 'notes.md', 'plot.png', 'shown.html', 'usage.html']);
+  assert.deepEqual((await js(`[...document.querySelectorAll('#chat-timeline .artifact-card .art-name')].map((n) => n.textContent)`)).sort(), ['Web page', 'notes.md', 'plot.png', 'usage.html']);
   assert.ok(!await js(`/visualize|[\\ue000-\\uf8ff]/.test(document.querySelector('#chat-timeline').innerText)`));
 
   // Pages are drawn with their scripts, and could not leave, open windows or stop on a dialog.

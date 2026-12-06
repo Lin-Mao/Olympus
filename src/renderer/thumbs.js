@@ -1,5 +1,5 @@
-// Small previews of the files a reply talks about, where it first mentions them. The cards at the
-// end of the turn stay: those list everything that was made. The pictures come from src/main/thumbs.js
+// Small previews of delivered files where a reply first mentions them. Intermediate
+// files stay in Changes. The pictures come from src/main/thumbs.js
 // and are only asked for once a card is on screen.
 import { esc } from './md.js';
 import { blockKind, blockTitle, kindIcon, kindLabel } from './preview.js';

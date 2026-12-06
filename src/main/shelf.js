@@ -15,17 +15,26 @@ const PREFIX = 'artifact-';
 const WORKING = new Set(['running', 'waiting', 'stopping']);
 
 // How an agent passes on the user's request: lines like this at the very end of a reply.
-const MARK = /(?:(?:^|\n)[ \t]*<!--[ \t]*olympus-artifact:[^\n]*?-->[ \t]*)+\s*$/;
+const MARK = /(?:(?:^|\n)[ \t]*<!--[ \t]*olympus-(?:artifact|deliver):[^\n]*?-->[ \t]*)+\s*$/;
 // Words the user has for it. An agent that adds something nobody asked for is not believed.
 const ASKED = /artifact|成果|产物|工件/i;
-const PROMPT = 'Olympus keeps a short list called Artifacts: documents the user wants to come back to. Never add to it on your own, and writing a report or document is not a request to add it. '
+const PROMPT = 'At the very end of the final answer, list only the files the user asked to receive that you created or changed this turn, in delivery order. '
+  + 'For each, use a separate line exactly <!-- olympus-deliver: PATH --> with its path relative to the working folder. This shows a chat card only. '
+  + 'Include every requested final format. Omit intermediate files, build outputs, test screenshots and implementation files unless requested as deliverables. '
+  + 'For explanatory diagrams use fenced mermaid or svg directly where you discuss them. Do not mark an illustration as a deliverable unless the user wants the file. '
+  + 'For a generated chart or image on disk, put \ue200visualize\ue202{"path":"relative/path.png"}\ue201 on its own line beside its explanation, using the real path. '
+  + 'Olympus keeps a separate short list called Artifacts: documents the user wants to come back to. Never add to it on your own, and writing a report or document is not a request to add it. '
   + 'Only when the user explicitly asks to put a file in Artifacts, end that reply with one line per file, exactly <!-- olympus-artifact: PATH -->. Olympus removes the line and shows that the file was added.';
 
 function takeMarks(text) {
   const found = MARK.exec(text || '');
   if (!found) return { text, files: [] };
-  const files = [...found[0].matchAll(/olympus-artifact:\s*(.*?)\s*-->/g)].map((m) => m[1].replace(/^[`"']|[`"']$/g, '')).filter(Boolean);
-  return { text: text.slice(0, found.index).trimEnd(), files };
+  const files = [], deliveries = [];
+  for (const [, type, raw] of found[0].matchAll(/olympus-(artifact|deliver):[ \t]*(.*?)[ \t]*-->/g)) {
+    const file = raw.replace(/^[`"']|[`"']$/g, '');
+    if (file) (type === 'deliver' ? deliveries : files).push(file);
+  }
+  return { text: text.slice(0, found.index).trimEnd(), files, ...(deliveries.length ? { deliveries } : {}) };
 }
 
 const isFile = (p) => !!p && !!fs.statSync(p, { throwIfNoEntry: false })?.isFile();
@@ -165,9 +174,10 @@ class Shelf extends EventEmitter {
   }
 
   // Take the request out of a reply. Returns what to say in the conversation, one line per file.
-  take(t, ev, done) {
-    const { text, files } = takeMarks(ev.text);
+  take(t, ev, done, outputs) {
+    const { text, files, deliveries = [] } = takeMarks(ev.text);
     ev.text = text;
+    for (const file of deliveries) outputs.add(file);
     const fresh = files.filter((f) => !done.has(f));
     if (!fresh.length) return [];
     const asked = this.asked(t);
@@ -175,8 +185,11 @@ class Shelf extends EventEmitter {
       done.add(f);
       const name = path.basename(f);
       if (!asked) return `Not added to Artifacts: ${name}. To keep it there, choose Add to Artifacts in its menu.`;
-      try { return `${this.add(t.id, path.resolve(t.cwd, f)).added ? 'Added to Artifacts' : 'Already in Artifacts'}: ${name}`; }
-      catch (err) { return `Not added to Artifacts: ${err.message}`; }
+      try {
+        const { added } = this.add(t.id, path.resolve(t.cwd, f));
+        outputs.add(f);
+        return `${added ? 'Added to Artifacts' : 'Already in Artifacts'}: ${name}`;
+      } catch (err) { return `Not added to Artifacts: ${err.message}`; }
     });
   }
 
