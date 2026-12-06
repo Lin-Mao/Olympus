@@ -1,4 +1,5 @@
 import { createLibrary } from './library.js';
+import { mountQuickAsk } from './quick-ask.js';
 import { isBusy } from '../session-pins.mjs';
 import { mountMemory, memoryDialog, saveSelection } from './memory-ui.js';
 import { mountProfile } from './profile.js';
@@ -119,6 +120,7 @@ function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false } = {}) {
 // ---------- views ----------
 
 const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, projectsChanged, renderTabs, openMemory, openProject: id => workspace.project(id) });
+mountQuickAsk({ api, state, toast });
 
 function currentProject() {
   if (state.view === 'terminals') return $('#term-project').value || null;
@@ -297,7 +299,7 @@ function sessionOptions(nc) {
 
 $$('.rail-btn').forEach((b) => { b.onclick = () => setView(b.dataset.view); });
 document.addEventListener('keydown', (e) => {
-  if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.target.closest?.('.modal-back, #model-pop') || $('.image-preview[open]')) return;
+  if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.target.closest?.('.modal-back, #model-pop') || $('.image-preview[open], #quick-ask[open]')) return;
   const tokenDetails = e.key === 'Escape' && $('.token-details:popover-open');
   if (tokenDetails) {
     e.preventDefault();

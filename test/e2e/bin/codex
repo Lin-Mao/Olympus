@@ -66,7 +66,7 @@ rl.on('line', (line) => {
     case 'initialized': break;
     case 'thread/start':
       cwd = params.cwd || cwd; threadId = '0199fake-' + Math.random().toString(16).slice(2, 10);
-      send({ id, result: { thread: { id: threadId }, model: 'gpt-fake', cwd, approvalPolicy: params.approvalPolicy, sandbox: params.sandbox } });
+      send({ id, result: { thread: { id: threadId, ephemeral: !!params.ephemeral }, model: 'gpt-fake', cwd, approvalPolicy: params.approvalPolicy, sandbox: params.sandbox } });
       notify('thread/started', { thread: { id: threadId } });
       break;
     case 'thread/resume':
