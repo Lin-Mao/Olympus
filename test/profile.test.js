@@ -145,6 +145,15 @@ test('day and week bins, leap years, streaks, unknown cache and individual agent
   assert.equal(cal.active, 1);
   assert.equal(cal.weeks.at(-1).cumulative, 120);
   assert.equal(calendar({}, 2024, day, day).dates.length, 366);
+  // Without a year: 52 whole weeks and the current one, with today as the last day.
+  for (const today of ['2027-01-01', '2026-12-15', '2026-12-14', '2026-12-13', '2024-02-29']) {
+    const past = calendar(store.days, null, today, day);
+    assert.deepEqual([past.end, past.dates.at(-1).end, past.weeks.length, past.padding], [today, today, 53, 0], today);
+    assert.equal(new Date(past.start).getUTCDay(), 1);
+    assert.ok(past.dates.length > 364 && past.dates.length <= 371);
+    assert.ok(past.dates.every(d => !d.ahead));
+  }
+  assert.equal(calendar(store.days, null, '2027-01-01', day).weeks.at(-1).cumulative, 460);
   const stats = summarize(store.days, day, '2027-01-01');
   assert.equal(tokens(stats.total), 460);
   assert.equal(stats.hitRate, 0.75);

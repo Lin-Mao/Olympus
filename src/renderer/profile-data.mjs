@@ -28,8 +28,11 @@ export function overview(days, today) {
   return { first: dates[0], sum, peak, longest, current, maxRun };
 }
 
+// One calendar year, or without a year the 53 weeks up to today: full columns, and today comes last.
 export function calendar(days, year, today, first) {
-  const start = Date.UTC(year, 0, 1), end = Date.UTC(year + 1, 0, 1);
+  const now = Date.parse(today);
+  const start = year ? Date.UTC(year, 0, 1) : now - ((new Date(now).getUTCDay() + 6) % 7 + 52 * 7) * DAY;
+  const end = year ? Date.UTC(year + 1, 0, 1) : now + DAY;
   const padding = (new Date(start).getUTCDay() + 6) % 7;
   const weeks = [], dates = [], months = [];
   let cumulative = 0, active = 0;
@@ -41,8 +44,8 @@ export function calendar(days, year, today, first) {
     const n = tokens(entry?.claude) + tokens(entry?.codex);
     const live = d <= today && !!first && d >= first;
     if (entry?.claude || entry?.codex) active++;
-    dates.push({ start: d, end: d, n, live, column });
-    const week = weeks[column] ||= { n: 0, live: false, column };
+    dates.push({ start: d, end: d, n, live, ahead: d > today, column });
+    const week = weeks[column] ||= { n: 0, live: false, ahead: d > today, column };
     if (live) {
       week.start ||= d;
       week.end = d;
@@ -52,7 +55,7 @@ export function calendar(days, year, today, first) {
       week.cumulative = cumulative;
     }
   }
-  return { dates, weeks, months, active, padding };
+  return { start: iso(start), end: iso(end - DAY), dates, weeks, months, active, padding };
 }
 
 function empty() {

@@ -121,7 +121,7 @@ When a turn ends, the same small model rewrites the session's card: Haiku for Cl
 
 ## Profile
 
-Open **Settings → Profile** to see activity from Olympus conversations on this computer. Click your display name to edit it locally. The five figures at the top cover all recorded days. Select a year, day, week or cumulative point to inspect the token breakdown and Insights. **Exact** shows full counts. Expand a ranking to compare runs and runtime. Parallel runs each contribute their own duration.
+Open **Settings → Profile** to see activity from Olympus conversations on this computer. Click your display name to edit it locally. The five figures at the top cover all recorded days. The chart shows the past year, with today as the last square; pick a calendar year beside its title. Select a day, week or cumulative point to inspect the token breakdown and Insights. **Exact** shows full counts. Expand a ranking to compare runs and runtime. Parallel runs each contribute their own duration.
 
 Olympus uses its existing conversation events. It skips imported transcripts and does not scan external CLI history for Profile. Older runs may have incomplete counts or missing settings. Unclassified input has no reliable cache split. A steering message can add usage to the same run.
 

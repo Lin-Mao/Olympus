@@ -93,6 +93,15 @@ app.once('browser-window-created', (_e, win) => {
       env: { ...process.env, OLYMPUS_TEST_SECOND_PROFILE: dir }, timeout: 8000,
     });
     assert.equal(await js("return $('.profile-name').textContent"), 'Demo User');
+    // The past year up to today comes first; a calendar year is a choice.
+    const today = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const last = () => js("return [all('.profile-marks > *').at(-1).getAttribute('aria-label') || '', $('.profile-range').textContent, all('.profile-marks > .ahead').length]");
+    assert.deepEqual([(await last())[0].split(' · ')[0], ...(await last()).slice(1)], [today, 'Past year', 0]);
+    assert.ok(await js("const r = $('.plot-months'); return r.scrollWidth <= r.clientWidth && new Set([...r.children].map(c => c.offsetTop)).size === 1"));
+    await js("const s = $('.profile-heading select'); s.value = new Date().getFullYear(); s.dispatchEvent(new Event('change'))");
+    assert.equal((await last())[1], String(new Date().getFullYear()));
+    await shot('profile-year');
+    await js("const s = $('.profile-heading select'); s.value = ''; s.dispatchEvent(new Event('change'))");
     await shot('profile');
     for (const mode of ['Weekly', 'Cumulative', 'Daily']) {
       await js(`$('[data-view-mode=${mode}]').click(); all('[data-period]').at(-1).click()`);

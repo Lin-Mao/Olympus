@@ -83,21 +83,26 @@ function insights({ groups, total, hitRate }) {
     line('Cache hit rate', hitRate == null ? '—' : (100 * hitRate).toFixed(1) + '%');
 }
 
+// The past year has some dates twice, so name the year unless it is this one.
+const dayLabel = d => d.slice(0, 4) === localDate().slice(0, 4) ? label(d) : dateLabel(d);
 function rangeLabel(mark, view) {
-  if (view === 'Cumulative') return 'Through ' + label(mark.end);
-  if (mark.start === mark.end) return label(mark.start);
-  return label(mark.start) + ' – ' + label(mark.end);
+  if (view === 'Cumulative') return 'Through ' + dayLabel(mark.end);
+  if (mark.start === mark.end) return dayLabel(mark.start);
+  return dayLabel(mark.start) + ' – ' + dayLabel(mark.end);
 }
 
 function chart(cal, view, peak) {
   const daily = view === 'Daily', cumulative = view === 'Cumulative';
   const values = daily ? cal.dates : cal.weeks;
   const columns = cal.weeks.length;
-  const months = cal.months.map(({ name, column }) => `<span style="grid-column:${column + 1} / span 4">${name}</span>`).join('');
+  // A name is about four columns wide. One that starts too late for that ends at the last column.
+  const months = cal.months.map(({ name, column }) => column + 4 > columns
+    ? `<span class="last" style="grid-column:${columns - 3} / span 4">${name}</span>`
+    : `<span style="grid-column:${column + 1} / span 4">${name}</span>`).join('');
   const maximum = daily ? peak : Math.max(1, ...values.map(v => (cumulative ? v.cumulative : v.n) || 0));
   let path = '';
   const marks = values.map((m, i) => {
-    if (!m.live) return '<i class="outside"></i>';
+    if (!m.live) return `<i class="outside${m.ahead ? ' ahead' : ''}"></i>`;
     const n = cumulative ? m.cumulative : m.n;
     const height = 100 * n / maximum;
     const level = n ? Math.min(5, Math.ceil(Math.sqrt(height) / 2)) : 0;
@@ -113,7 +118,8 @@ function chart(cal, view, peak) {
 }
 
 export function mountProfile(root) {
-  let data, year, cal, view = 'Daily', format = 'Compact', selection = -1;
+  let year = null;   // null: the past year, up to today
+  let data, cal, view = 'Daily', format = 'Compact', selection = -1;
   let timer, loading = false, again = false;
   const $ = q => root.querySelector(q);
   const $$ = q => [...root.querySelectorAll(q)];
@@ -121,7 +127,7 @@ export function mountProfile(root) {
     <div class="profile-person">${avatar}<button class="profile-name" title="Edit display name"></button>
       <input class="input" aria-label="Display name" maxlength="60" hidden><small></small></div>
     <div class="profile-stats"></div>
-    <div class="profile-heading"><h3>Token activity <select aria-label="Activity year"></select></h3>${switcher('view-mode', ['Daily', 'Weekly', 'Cumulative'])}</div>
+    <div class="profile-heading"><h3>Token activity <select aria-label="Activity period"></select></h3>${switcher('view-mode', ['Daily', 'Weekly', 'Cumulative'])}</div>
     <div class="profile-graph"></div>
     <div class="profile-scale"><span aria-live="polite"></span><button hidden>Clear selection ×</button>
       <div>Less ${[0,1,2,3,4,5].map(i => `<i class="intensity-${i}"></i>`).join('')} More</div></div>
@@ -153,10 +159,10 @@ export function mountProfile(root) {
 
   function details() {
     const mark = (view === 'Daily' ? cal.dates : cal.weeks)[selection];
-    const start = mark && view !== 'Cumulative' ? mark.start : year + '-01-01';
-    const end = mark?.end || year + '-12-31';
+    const start = mark && view !== 'Cumulative' ? mark.start : cal.start;
+    const end = mark?.end || cal.end;
     const stats = summarize(data.days, start, end);
-    const when = mark ? rangeLabel(mark, view) : String(year);
+    const when = mark ? rangeLabel(mark, view) : year ? String(year) : 'Past year';
     const scope = $('.profile-scale');
     scope.querySelector('span').textContent = mark ? when + ' · ' + number(tokens(stats.total)) + ' tokens' : cal.active + (cal.active === 1 ? ' active day' : ' active days');
     scope.querySelector('button').hidden = !mark;
@@ -181,16 +187,16 @@ export function mountProfile(root) {
   function draw() {
     const today = localDate(), info = overview(data.days, today);
     const current = Number(today.slice(0, 4));
-    year ||= current;
     const years = new Set([current, ...Object.keys(data.days).map(d => Number(d.slice(0, 4)))]);
     const select = $('select');
-    select.innerHTML = [...years].sort((a, b) => b - a).map(y => `<option>${y}</option>`).join('');
-    select.value = year;
-    select.disabled = years.size === 1;
+    select.innerHTML = '<option value="">Past year</option>' + [...years].sort((a, b) => b - a).map(y => `<option>${y}</option>`).join('');
+    select.value = year || '';
     name.textContent = localStorage.getItem('olympus.profileName') || data.name;
     $('.profile-person small').textContent = info.first ? 'Olympus activity since ' + dateLabel(info.first) : 'No recorded activity yet';
     $('.profile-stats').innerHTML = summary(info);
-    cal = calendar(data.days, year, today, info.first);
+    const next = calendar(data.days, year, today, info.first);
+    if (next.start !== cal?.start) selection = -1;   // a new week moved every square
+    cal = next;
     const focus = document.activeElement?.dataset?.period;
     $('.profile-graph').innerHTML = chart(cal, view, info.peak);
     const target = $('[data-period="' + (focus ?? selection) + '"]') || $$('[data-period]').at(-1);
@@ -236,7 +242,7 @@ export function mountProfile(root) {
     } else if (b.dataset.viewMode) { view = b.dataset.viewMode; selection = -1; draw(); }
     else if (b.dataset.format) { format = b.dataset.format; details(); }
   };
-  $('select').onchange = e => { year = +e.target.value; selection = -1; draw(); };
+  $('select').onchange = e => { year = +e.target.value || null; selection = -1; draw(); };
 
   async function refresh() {
     if (!root.isConnected || root.hidden) return;
