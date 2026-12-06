@@ -38,8 +38,8 @@
 .project-name, .session-title, .session-project, .source summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .project-children { border-left: 1px solid var(--line); padding-left: 7px; margin: 0 0 4px 16.5px; }
 .session-row.selected { background: var(--bg-4); }
-#rail .session-open { flex: 1; gap: 8px; padding: 6px 4px 6px 8px; text-align: left; font-size: 13px; }
-#rail .project-children .session-open { padding-block: 3px; }
+#rail .session-open { flex: 1; gap: 8px; padding: 3px 4px 3px 8px; text-align: left; font-size: 13px; }
+#session-list > .session-row { margin-top: 1px; }
 #rail .session-open svg { color: var(--text-2); width: 14px; height: 14px; }
 .session-row { position: relative; }
 .session-row.pinned + .session-row:not(.pinned) { margin-top: 9px; }

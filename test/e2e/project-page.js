@@ -229,6 +229,8 @@ async function drive(win) {
   await page(); await doIn('pin');
   await waitFor(`!document.querySelector('.project-name')`);
   assert.deepEqual(await side(), [['approve the benchmark', 'On-die CPU'], ['read the survey', 'Reading'], ['make a review', 'On-die CPU']]);
+  // Two lines, with the name of the project, take little more than one.
+  assert.deepEqual(await js(`[...document.querySelectorAll('#session-list > .session-row')].map((r) => r.offsetHeight)`), [36, 36, 36]);
   await shot('4-sidebar');
 
   // All projects: what needs you, search, and back into the sidebar.

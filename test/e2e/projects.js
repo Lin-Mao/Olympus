@@ -182,7 +182,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await ok();
   await waitFor(`${sel('#chat-main .session-project')}.textContent === 'No project'`);
   const recent = sel(`#session-list > [data-session="${entry.id}"] .session-open`);
-  assert.equal(await js(`getComputedStyle(${recent}).paddingTop`), '6px');
+  assert.equal(await js(`getComputedStyle(${recent}).paddingTop`), '3px');
   await type('#chat-main [data-input]', 'Resume outside the project');
   await waitFor(`document.querySelectorAll('#chat-timeline .ev.text').length === 3`);
   await choose('.project-block [data-action=settings]', 'Delete project…');
