@@ -225,10 +225,10 @@ async function drive(win) {
   wc.reload(); await sleep(1500);
   assert.deepEqual(await texts('.project-name'), ['On-die CPU']);
 
-  // Taking a project out of the sidebar moves its sessions to Recents, the one that waits first.
+  // Taking a project out of the sidebar moves its sessions to Recents in message order.
   await page(); await doIn('pin');
   await waitFor(`!document.querySelector('.project-name')`);
-  assert.deepEqual(await side(), [['approve the benchmark', 'On-die CPU'], ['read the survey', 'Reading'], ['make a review', 'On-die CPU']]);
+  assert.deepEqual(await side(), [['read the survey', 'Reading'], ['approve the benchmark', 'On-die CPU'], ['make a review', 'On-die CPU']]);
   // Two lines, with the name of the project, take little more than one.
   assert.deepEqual(await js(`[...document.querySelectorAll('#session-list > .session-row')].map((r) => r.offsetHeight)`), [36, 36, 36]);
   await shot('4-sidebar');

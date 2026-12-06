@@ -22,13 +22,13 @@ export class SessionPins {
 const busyStates = new Set(['running', 'queued', 'stopping', 'waiting']);
 export const isBusy = task => busyStates.has(task?.status);
 
+// New and terminal sessions have a creation time but no messages yet.
+export const messageTime = t => t.lastMessageAt ?? t.createdAt ?? t.updatedAt ?? 0;
+
 export function compareSessions(a, b) {
   if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
   if (a.pinned) return a.pinOrder - b.pinOrder || a.id.localeCompare(b.id);
-  // A completed turn should never push an unfinished conversation down the list.
-  const busy = isBusy(a);
-  if (busy !== isBusy(b)) return busy ? -1 : 1;
-  return (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt);
+  return messageTime(b) - messageTime(a) || a.id.localeCompare(b.id);
 }
 
 // Projects in the order you dragged them into; the ones never placed follow by name.
@@ -41,5 +41,5 @@ export function compareProjects(a, b) {
 // Recents while they work or wait for you, when pinned, and for a week after they were last used.
 const RECENT_MS = 7 * 24 * 60 * 60 * 1000;
 export function inRecents(session, now = Date.now()) {
-  return !!session.pinned || session.status === 'live' || isBusy(session) || now - (session.updatedAt || session.createdAt || 0) < RECENT_MS;
+  return !!session.pinned || session.status === 'live' || isBusy(session) || now - messageTime(session) < RECENT_MS;
 }

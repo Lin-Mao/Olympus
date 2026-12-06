@@ -5,7 +5,7 @@ import { agentMark } from './icons.js';
 import { cardText } from './session-card.js';
 import { uiIcon } from './preview.js';
 import { menu } from './workspace.js';
-import { compareSessions } from '../session-pins.mjs';
+import { compareSessions, messageTime } from '../session-pins.mjs';
 import { projectColors } from '../project-colors.mjs';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -16,7 +16,6 @@ const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 export function createProjects({ api, state, el, modal, attempt, toast, ago, tilde, changed, colorChanged, openPage, openSession, openMemory, openArtifacts, sessionOptions }) {
   const get = (id) => state.projects.find((p) => p.id === id);
-  const at = (t) => t.updatedAt || t.createdAt || 0;
   const terminals = () => Array.from(state.terms.values(), ({ info }) => ({ ...info, terminal: true, agent: info.kind, status: info.exited ? 'exited' : 'live' }));
   const members = (id) => [...state.tasks.values(), ...terminals()].filter((t) => t.projectId === id);
   const artifacts = (id) => [...state.shelf.values()].filter((a) => (state.tasks.has(a.sessionId) ? state.tasks.get(a.sessionId).projectId : a.projectId) === id);
@@ -216,7 +215,7 @@ export function createProjects({ api, state, el, modal, attempt, toast, ago, til
   function sessionsHtml(p) {
     const row = (t) => `<button data-do="open" data-id="${t.id}" title="${esc([t.title, cardText(t.card)].filter(Boolean).join('\n\n'))}">
       ${t.agent === 'shell' ? uiIcon('terminal') : agentMark(t.agent)}<span class="page-title">${esc(t.title)}</span>${t.pinned ? uiIcon('pin') : ''}
-      ${STATUS[t.status] ? `<span class="page-state state-${t.status}">${STATUS[t.status]}</span>` : `<span class="page-when">${t.terminal ? (t.status === 'exited' ? 'Exited' : 'Terminal') : esc(ago(at(t)))}</span>`}</button>`;
+      ${STATUS[t.status] ? `<span class="page-state state-${t.status}">${STATUS[t.status]}</span>` : `<span class="page-when">${t.terminal ? (t.status === 'exited' ? 'Exited' : 'Terminal') : esc(ago(messageTime(t)))}</span>`}</button>`;
     const all = members(p.id).sort(compareSessions);
     const list = all.filter((t) => !t.archived), archived = all.filter((t) => t.archived);
     const open = unfolded.has(p.id);
@@ -287,7 +286,7 @@ export function createProjects({ api, state, el, modal, attempt, toast, ago, til
     const q = query.trim().toLowerCase();
     const cards = state.projects.filter((p) => p.name.toLowerCase().includes(q)).map((p) => {
       const list = members(p.id);
-      return { p, list, last: Math.max(0, ...list.map(at)) };
+      return { p, list, last: Math.max(0, ...list.map(messageTime)) };
     });
     const byName = (a, b) => a.p.name.localeCompare(b.p.name);
     cards.sort($('select', el).value === 'name' ? byName : (a, b) => b.last - a.last || byName(a, b));

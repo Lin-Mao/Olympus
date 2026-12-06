@@ -30,6 +30,29 @@ const { writeFileAtomic } = require('./files');
 
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
+// Both providers emit progress as text, then a result for the final answer.
+// Preserve the original send time when a queued message starts or is promoted.
+function messageEventTime(ev) {
+  if (ev.imported) return 0;
+  if (ev.kind === 'user') return ev.sentAt ?? ev.t;
+  if (ev.kind === 'result' && !ev.isError && typeof ev.text === 'string' && ev.text.trim()) return ev.t;
+  return 0;
+}
+
+function restoreMessageTime(task, events) {
+  // Backfill older records. For newer snapshots the log can still be ahead
+  // after an interruption, and the last queued message may have been removed.
+  let at = task.lastMessageAt || 0;
+  for (const msg of task.pending) at = Math.max(at, msg.t || 0);
+  for (let i = events.length - 1; i >= 0; i--) {
+    const ev = events[i];
+    if (task.lastMessageAt && ev.seq && ev.seq <= task.seq) break;
+    const time = messageEventTime(ev);
+    if (Number.isFinite(time)) at = Math.max(at, time);
+  }
+  return at || task.createdAt;
+}
+
 // Olympus-made folders that ended up empty (a plain chat) are removed so ~/Olympus stays tidy.
 function removeIfEmpty(dir) {
   try {
@@ -175,6 +198,7 @@ class TaskManager extends EventEmitter {
         t.addDirs ||= [];
         t.uploadsDir = this.uploadsDir(t.id);
         const events = this.events(t.id);
+        t.lastMessageAt = restoreMessageTime(t, events);
         if (this.activity) for (const ev of events) this.activity.observe(t, ev);
         t.seq = events.reduce((m, e) => Math.max(m, e.seq || 0), 0);
         if (t.autoTitle === undefined) {   // titles used to be the whole first line
@@ -215,9 +239,7 @@ class TaskManager extends EventEmitter {
     } catch { return []; }
   }
 
-  // updatedAt is when something last happened in the conversation: it is the time shown in the sidebar
-  // and the order of the list. Only activity moves it (appendEvent, or `at`), not every save, so going
-  // to sleep, a new model or a pin leaves it alone.
+  // Operational activity is separate from the sidebar's message time.
   save(task, at = task.updatedAt || Date.now()) {
     task.updatedAt = at;
     task.live = this.live.has(task.id);
@@ -243,6 +265,8 @@ class TaskManager extends EventEmitter {
     ev.seq = task.seq;   // lets the UI drop events it already has
     const separator = this.missingNewline.has(task.id) ? '\n' : '';
     fs.appendFileSync(path.join(this.dir, task.id, 'events.jsonl'), separator + JSON.stringify(ev) + '\n');
+    const at = messageEventTime(ev);
+    if (at) task.lastMessageAt = Math.max(task.lastMessageAt || 0, at);
     this.missingNewline.delete(task.id);
     this.activity?.observe(task, ev);
     this.emit('event', task.id, ev);
@@ -439,6 +463,7 @@ class TaskManager extends EventEmitter {
       { kind: 'text', text: answer, t: answeredAt, seq: i * 2 + 2, imported: true },
     ]);
     task.turns = turns.length;
+    task.lastMessageAt = events.at(-1).t || task.createdAt;
     task.seq = events.length;
     task.quickAskPending = true;
     const folder = path.join(this.dir, task.id);
@@ -464,8 +489,10 @@ class TaskManager extends EventEmitter {
   send(id, text, attachments = [], memory) {
     const task = this.must(id);
     if (task.worktree?.removed || this.worktreeOps.has(id)) throw new Error('This worktree is unavailable.');
-    task.pending.push({ id: crypto.randomUUID(), ...this.message(task, text, attachments, memory), t: Date.now() });
-    this.save(task, Date.now());
+    const msg = { id: crypto.randomUUID(), ...this.message(task, text, attachments, memory), t: Date.now() };
+    task.pending.push(msg);
+    task.lastMessageAt = msg.t;
+    this.save(task, msg.t);
     if (!BUSY.has(task.status)) this.kick(id);
     return task;
   }
@@ -494,7 +521,7 @@ class TaskManager extends EventEmitter {
       turn.delivery = this.deliver(task, msg, session, true);
       await turn.delivery;
       if (pendingId) task.pending = task.pending.filter((p) => p !== msg);
-      this.appendEvent(task, { kind: 'user', text: msg.text, files: msg.files, steered: true });
+      this.appendEvent(task, { kind: 'user', text: msg.text, files: msg.files, steered: true, sentAt: msg.t });
       this.save(task);
       return task;
     } finally {
@@ -614,7 +641,7 @@ class TaskManager extends EventEmitter {
     task.status = 'running';
     task.error = null;
     task.turns = (task.turns || 0) + 1;
-    this.appendEvent(task, msg.files?.length ? { kind: 'user', text: msg.text, files: msg.files } : { kind: 'user', text: msg.text });
+    this.appendEvent(task, { kind: 'user', text: msg.text, sentAt: msg.t, ...(msg.files?.length ? { files: msg.files } : {}) });
     this.save(task);
     const turn = this.newTurn(task, msg.text);
     turn.starting = true;

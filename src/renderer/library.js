@@ -3,7 +3,7 @@ import { esc } from './md.js';
 import { agentMark } from './icons.js';
 import { cardText } from './session-card.js';
 import { treeMark } from './worktree.js';
-import { compareProjects, compareSessions, inRecents } from '../session-pins.mjs';
+import { compareProjects, compareSessions, inRecents, messageTime } from '../session-pins.mjs';
 
 const api = window.olympus;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -40,16 +40,6 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     $('.session-row.selected', list)?.scrollIntoView({ block: 'nearest' });
   }
 
-  function activity(id, at) {
-    const task = state.tasks.get(id);
-    if (!task || !(at > (task.updatedAt || task.createdAt))) return;
-    task.updatedAt = at;
-    // Avoid rebuilding the list for every step once this conversation leads its group.
-    if (task.pinned) return;
-    const row = $(`[data-session="${CSS.escape(id)}"]`, list);
-    if (row?.previousElementSibling?.matches('.session-row:not(.pinned)')) render();
-  }
-
   // One line per session: provider, title, then the time. A colored dot replaces the time while
   // the session is active or has failed. The card and the full title are in the tooltip.
   // from: the project to name under a session that is not listed inside it.
@@ -57,7 +47,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     const terminal = t.terminal;
     const active = selectedId();
     const status = { waiting: 'Needs you', running: 'Working', queued: 'Queued', failed: 'Error', stopping: 'Stopping' }[t.status];
-    const when = ago(t.updatedAt || t.createdAt);
+    const when = ago(messageTime(t));
     const end = status ? `<span class="session-dot state-${t.status}" role="img" title="${status}" aria-label="${status}"></span>`
       : !terminal ? esc(when.replace('just now', 'now').replace(' ago', ''))
       : t.status === 'exited' ? 'Exited' : t.agent === 'shell' ? '' : icon('terminal');
@@ -287,5 +277,5 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     }
   };
   search.oninput = render;
-  return { render, reveal, activity, project, options, editSession, summaryLabel, refreshSummary };
+  return { render, reveal, project, options, editSession, summaryLabel, refreshSummary };
 }

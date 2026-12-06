@@ -120,7 +120,7 @@ async function drive(win) {
   nativeTheme.themeSource = 'dark';
   await shot('5-dark');
 
-  // An unopened chat's progress should reach the sidebar before its turn ends.
+  // An unopened chat keeps its place through tool and progress events.
   const background = await js("window.olympus.tasks.create({ prompt: 'work in background', autonomy: 'read' })");
   const first = "document.querySelector('#session-list .session-row')";
   const backgroundFirst = `${first}?.dataset.session === '${background.id}' && ${first}.querySelector('.state-running')`;
@@ -130,14 +130,19 @@ async function drive(win) {
   await doing('Read app.js');
   await waitFor(`${first}.classList.contains('selected') && ${first}.querySelector('.state-running')`);
   const other = created.find(session => session.task.id === background.id);
-  other.next();
-  await waitFor(backgroundFirst);
-  assert.notEqual(await js("document.querySelector('.session-row.selected').dataset.session"), background.id);
-  // The most recent result belongs below the chat that's still working.
+  const selected = await js(`${first}.dataset.session`);
+  const backgroundTask = `window.olympus.tasks.list().then(tasks => tasks.find(t => t.id === '${background.id}'))`;
+  const previous = await js(backgroundTask);
   other.next(); other.next(); other.next();
-  await waitFor(`window.olympus.tasks.list().then(tasks => tasks.find(t => t.id === '${background.id}').status === 'done')`);
-  await waitFor(`${first}.classList.contains('selected') && ${first}.querySelector('.state-running')`);
-  assert.equal(await js(`${first}.nextElementSibling.dataset.session`), background.id);
+  await waitFor(`${backgroundTask}.then(t => t.updatedAt > ${previous.updatedAt})`);
+  assert.equal((await js(backgroundTask)).lastMessageAt, previous.lastMessageAt);
+  assert.equal(await js(`${first}.dataset.session`), selected);
+  // The final answer can move above a still-working session without changing selection.
+  other.next();
+  await waitFor(`${backgroundTask}.then(t => t.status === 'done')`);
+  await waitFor(`${first}.dataset.session === '${background.id}' && !${first}.querySelector('.state-running')`);
+  assert.equal(await js("document.querySelector('.session-row.selected').dataset.session"), selected);
+  assert.ok(await js(`!!${first}.nextElementSibling.querySelector('.state-running')`));
   assert.deepEqual(errors, []);
   console.log('steps: passed');
   app.exit(0);
