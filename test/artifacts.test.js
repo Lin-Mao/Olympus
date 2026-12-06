@@ -115,6 +115,32 @@ test('delivery markers select only real outputs from this turn, in order, withou
   assert.deepEqual(restored.shelf.list(), []);
 });
 
+test('legacy chats restore kept file cards and message time independently of later file events', async t => {
+  const tm = manager();
+  t.after(() => tm.stopAll());
+  const task = tm.create({ prompt: 'office bundle' });
+  await until(() => task.status === 'done');
+  tm.shelf.add(task.id, path.join(task.cwd, 'table.xlsx'));
+  tm.stopAll();
+  const events = tm.events(task.id);
+  const reply = events.findLast(e => e.kind === 'result');
+  const kept = events.find(e => e.kind === 'artifact' && e.rel === 'table.xlsx');
+  const dir = path.join(tm.dir, task.id);
+  const record = JSON.parse(fs.readFileSync(path.join(dir, 'task.json')));
+  delete record.chatFiles;
+  delete record.lastMessageAt;
+  for (const e of events) if (e.kind === 'artifact') e.t = reply.t + 60000;
+  fs.writeFileSync(path.join(dir, 'events.jsonl'), events.map(e => JSON.stringify(e) + '\n').join(''));
+  fs.writeFileSync(path.join(dir, 'task.json'), JSON.stringify(record));
+  const restored = new TaskManager(path.dirname(tm.dir), tm.settings, { sessionFactory: fake.createSession });
+  const chat = restored.get(task.id);
+  assert.deepEqual(chat.chatFiles, [kept.seq]);
+  assert.equal(chat.lastMessageAt, reply.t);
+  restored.setChatFile(chat.id, kept.rel, false, kept.seq);
+  assert.equal(chat.lastMessageAt, reply.t);
+  assert.equal(restored.shelf.list().length, 1);
+});
+
 test('a single output named in the reply is not a delivery without a final marker', async t => {
   const tm = manager();
   t.after(() => tm.stopAll());

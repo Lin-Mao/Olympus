@@ -143,25 +143,32 @@ test('mixed sidebar rows use pin order independent of activity, even when timest
   assert.deepEqual(rows.sort(compareSessions), [a, b, c, term]);
 });
 
-test('unfinished sessions follow fixed pins and stay above newer results, by activity within each group', () => {
+test('only message times order unpinned chats, including across status changes and ties', () => {
   const rows = [
-    { id: 'finished', status: 'done', updatedAt: 90 },
-    { id: 'waiting', status: 'waiting', updatedAt: 30 },
-    { id: 'p2', status: 'running', updatedAt: 40, pinned: true, pinOrder: 2 },
-    { id: 'queued', status: 'queued', updatedAt: 20 },
-    { id: 'p1', status: 'done', updatedAt: 10, pinned: true, pinOrder: 1 },
-    { id: 'failed', status: 'failed', updatedAt: 50 },
-    { id: 'running', status: 'running', updatedAt: 40 },
-    { id: 'stopping', status: 'stopping', updatedAt: 10 },
-    { id: 'stopped', status: 'stopped', updatedAt: 70 },
+    { id: 'finished', status: 'done', lastMessageAt: 90 },
+    { id: 'waiting', status: 'waiting', lastMessageAt: 30 },
+    { id: 'p2', status: 'running', lastMessageAt: 40, pinned: true, pinOrder: 2 },
+    { id: 'queued', status: 'queued', lastMessageAt: 20 },
+    { id: 'p1', status: 'done', lastMessageAt: 10, pinned: true, pinOrder: 1 },
+    { id: 'failed', status: 'failed', lastMessageAt: 50 },
+    { id: 'running', status: 'running', lastMessageAt: 40, updatedAt: 110 },
+    { id: 'stopping', status: 'stopping', lastMessageAt: 10 },
+    { id: 'stopped', status: 'stopped', lastMessageAt: 70 },
   ];
   const order = () => rows.sort(compareSessions).map(t => t.id);
-  assert.deepEqual(order(), ['p1', 'p2', 'running', 'waiting', 'queued', 'stopping', 'finished', 'stopped', 'failed']);
-  Object.assign(rows.find(t => t.id === 'running'), { status: 'done', updatedAt: 100 });
-  assert.deepEqual(order(), ['p1', 'p2', 'waiting', 'queued', 'stopping', 'running', 'finished', 'stopped', 'failed']);
+  const before = ['p1', 'p2', 'finished', 'stopped', 'failed', 'running', 'waiting', 'queued', 'stopping'];
+  assert.deepEqual(order(), before);
+  const working = rows.find(t => t.id === 'running');
+  Object.assign(working, { status: 'done', updatedAt: 150 });
+  assert.deepEqual(order(), before);
+  working.lastMessageAt = 160;
+  assert.deepEqual(order().slice(0, 4), ['p1', 'p2', 'running', 'finished']);
+  working.lastMessageAt = 90;
+  rows.reverse();
+  assert.deepEqual(order().slice(0, 4), ['p1', 'p2', 'finished', 'running']);
 });
 
-test('sidebar pins append, stay in place across activity and reload, and unpin by last activity', async (t) => {
+test('sidebar pins append, stay in place across activity and reload, and unpin by last message', async (t) => {
   const { tm, load } = setup(t);
   const projectId = tm.projects.save({ name: 'A' }).id;
   const [a, b, c, d] = ['A', 'B', 'C', 'D'].map(prompt => tm.create({ prompt, projectId }));
@@ -175,12 +182,14 @@ test('sidebar pins append, stay in place across activity and reload, and unpin b
   tm.update(b.id, { pinned: true, title: 'Renamed' });
   tm.stopAll();
   const restored = load();
-  restored.save(restored.get(c.id), 100);
+  restored.get(c.id).lastMessageAt = 50;
+  restored.get(d.id).lastMessageAt = 60;
+  restored.save(restored.get(c.id), 300);
   restored.save(restored.get(d.id), 200);
   restored.update(c.id, { pinned: true });
   assert.deepEqual(order(restored), [b.id, a.id, c.id, d.id]);
   restored.update(c.id, { pinned: false });
-  assert.equal(restored.get(c.id).updatedAt, 100);
+  assert.equal(restored.get(c.id).updatedAt, 300);
   assert.deepEqual(order(restored), [b.id, a.id, d.id, c.id]);
   restored.update(b.id, { pinned: false });
   restored.update(b.id, { pinned: true });
@@ -445,6 +454,7 @@ test('sessions of projects outside the sidebar stay in Recents while they matter
   const at = (days, more = {}) => inRecents({ status: 'done', updatedAt: now - days * day, ...more }, now);
   assert.deepEqual([at(0), at(6.9), at(7.1)], [true, true, false]);
   for (const more of [{ status: 'waiting' }, { status: 'running' }, { status: 'queued' }, { status: 'live' }, { pinned: true }]) assert.equal(at(30, more), true);
+  assert.equal(at(0, { lastMessageAt: now - 8 * day }), false, 'a tool event does not extend the seven-day window');
   assert.equal(inRecents({ status: 'done', createdAt: now - day }, now), true);
 });
 

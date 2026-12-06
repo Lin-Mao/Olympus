@@ -44,11 +44,16 @@ test('steering can follow immediately, promote a queued file exactly once, and k
   const tm = manager();
   const t = tm.create({ prompt: 'slow first' });
   await tm.steer(t.id, { turn: 1, text: 'only read' });
+  assert.equal(t.lastMessageAt, tm.events(t.id).find(e => e.steered).t);
   const s = fake.created.at(-1);
   tm.send(t.id, 'include this file', [{ name: 'data.txt', data: Buffer.from('data').toString('base64') }]);
   tm.send(t.id, 'afterwards');
   const [pending] = t.pending;
+  const at = t.pending[1].t;
+  assert.equal(t.lastMessageAt, at);
+  await sleep(5);
   await tm.steer(t.id, { turn: 1, pendingId: pending.id });
+  assert.equal(t.lastMessageAt, at, 'promoting an older message must not bump the session');
   assert.deepStrictEqual(s.sent, ['slow first']);
   assert.equal(s.steered[0], 'only read');
   assert.ok(s.steered[1].includes(path.join(t.uploadsDir, 'data.txt')), 'the agent gets the upload\'s full path');
@@ -551,6 +556,67 @@ test('Codex thread snapshots recover missing data, deduplicate and carry exact r
   assert.deepStrictEqual(usage(220, 70), [1420, 1020]);
   assert.deepStrictEqual(usage(230, 250), [1430, null]);
   assert.deepStrictEqual(usage(10, 5), [1440, null]);
+});
+
+test('sidebar time ignores background activity, interruptions and queue dispatch, including on reload', async () => {
+  const tm = manager({ maxParallel: 1 });
+  const a = tm.create({ prompt: 'work on A' });
+  await until(() => tm.events(a.id).some(e => e.kind === 'tool'));
+  const b = tm.create({ prompt: 'work on B' });
+  assert.equal(b.status, 'queued');
+  const sent = b.pending[0].t;
+  const before = a.lastMessageAt;
+  const session = tm.live.get(a.id).session;
+  await sleep(5);
+  for (const kind of ['thinking', 'text', 'tool_result', 'usage', 'note', 'file_change', 'artifact']) {
+    session.emit('event', { kind, text: 'Progress only' });
+  }
+  assert.ok(a.updatedAt > before);
+  assert.equal(a.lastMessageAt, before);
+  await tm.stop(a.id);
+  await until(() => a.status === 'stopped' && b.status === 'running');
+  assert.equal(a.lastMessageAt, before);
+  assert.equal(b.lastMessageAt, sent);
+  assert.ok(b.updatedAt > sent);
+  const dispatched = tm.events(b.id).find(e => e.kind === 'user');
+  assert.equal(dispatched.sentAt, sent);
+  assert.ok(dispatched.t > sent);
+  await tm.stop(b.id);
+  await until(() => b.status === 'stopped');
+  const restored = new TaskManager(path.dirname(tm.dir), tm.settings, { sessionFactory: fake.createSession });
+  assert.equal(restored.get(a.id).lastMessageAt, before);
+  assert.equal(restored.get(b.id).lastMessageAt, sent);
+});
+
+test('old conversations recover only sent messages and final answers, even with newer events', async () => {
+  const tm = manager();
+  const t = tm.create({ prompt: 'hello' });
+  await until(() => t.status === 'done');
+  const answer = tm.events(t.id).find(e => e.kind === 'result');
+  assert.equal(t.lastMessageAt, answer.t);
+  tm.stopAll();
+  const reload = () => new TaskManager(path.dirname(tm.dir), tm.settings, { sessionFactory: fake.createSession }).get(t.id);
+  const file = path.join(tm.dir, t.id, 'task.json');
+  const snapshot = JSON.parse(fs.readFileSync(file, 'utf8'));
+  delete snapshot.lastMessageAt;
+  fs.writeFileSync(file, JSON.stringify(snapshot));
+  const later = answer.t + 500;
+  for (const event of [
+    { kind: 'request' }, { kind: 'request_resolved' }, { kind: 'text', text: 'progress' },
+    { kind: 'result', isError: true, text: 'Stopped.' }, { kind: 'result', text: '  ' },
+    { kind: 'user', imported: true, text: 'from history' }, { kind: 'note' },
+  ]) tm.appendEvent(t, { ...event, t: later });
+  assert.equal(reload().lastMessageAt, answer.t);
+  snapshot.pending = [{ text: 'waiting', t: later + 10 }];
+  fs.writeFileSync(file, JSON.stringify(snapshot));
+  assert.equal(reload().lastMessageAt, later + 10);
+  // Simulate a crash after the reply was appended but before task.json was saved.
+  tm.save(t);
+  tm.appendEvent(t, { kind: 'result', text: 'Final reply', t: later + 20 });
+  tm.appendEvent(t, { kind: 'artifact', t: later + 30 });
+  const restored = reload();
+  assert.equal(restored.lastMessageAt, later + 20);
+  assert.equal(restored.updatedAt, later + 30);
 });
 
 test('only activity in a conversation moves its time and place in the list', async () => {

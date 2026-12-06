@@ -1517,8 +1517,6 @@ api.tasks.onUpdate((t) => {
   renderAttention();
 });
 api.tasks.onEvent((id, ev) => {
-  // A running session can emit many events between task snapshots, even when its chat isn't open.
-  library.activity(id, ev.t);
   if (ev.kind === 'usage' && state.view === 'settings') profile?.changed();
   const list = state.events.get(id);
   if (!list) return;
