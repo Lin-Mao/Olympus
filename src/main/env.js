@@ -6,49 +6,62 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-let shellEnv = null;
+const RETRY_MS = 60 * 1000;
+let shellEnv = null;   // { env, ok, at }
+let reading = null;
 
+// { env, ok }: not ok when the shell did not answer, for example because it was slow to start.
 function readLoginShellEnv() {
   return new Promise((resolve) => {
-    if (process.platform === 'win32') return resolve({ ...process.env });
+    if (process.platform === 'win32') return resolve({ env: { ...process.env }, ok: true });
     const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
     const marker = '__OLYMPUS_ENV__';
     execFile(shell, ['-ilc', `printf '${marker}'; env; printf '${marker}'`],
       { timeout: 8000, maxBuffer: 4 * 1024 * 1024, env: process.env },
       (err, stdout) => {
         const env = { ...process.env };
+        let ok = false;
         if (!err && stdout) {
           const parts = stdout.split(marker);
           if (parts.length >= 3) {
+            ok = true;
             for (const line of parts[1].split('\n')) {
               const i = line.indexOf('=');
               if (i > 0) env[line.slice(0, i)] = line.slice(i + 1);
             }
           }
         }
-        resolve(env);
+        resolve({ env, ok });
       });
   });
 }
 
-async function getEnv() {
-  if (!shellEnv) {
-    shellEnv = await readLoginShellEnv();
-    // Common install locations, in case the shell profile does not export them.
-    const extra = [
-      '/opt/homebrew/bin', '/usr/local/bin',
-      path.join(os.homedir(), '.local/bin'),
-      path.join(os.homedir(), '.npm-global/bin'),
-      path.join(os.homedir(), '.homebrew/bin'),
-      path.join(os.homedir(), '.claude/local'),
-    ];
-    const parts = (shellEnv.PATH || '').split(path.delimiter).filter(Boolean);
-    for (const p of extra) if (!parts.includes(p)) parts.push(p);
-    shellEnv.PATH = parts.join(path.delimiter);
-    shellEnv.TERM = shellEnv.TERM || 'xterm-256color';
-    shellEnv.COLORTERM = 'truecolor';
+async function loadEnv(read) {
+  const { env, ok } = await read();
+  // Common install locations, in case the shell profile does not export them.
+  const extra = [
+    '/opt/homebrew/bin', '/usr/local/bin',
+    path.join(os.homedir(), '.local/bin'),
+    path.join(os.homedir(), '.npm-global/bin'),
+    path.join(os.homedir(), '.homebrew/bin'),
+    path.join(os.homedir(), '.claude/local'),
+  ];
+  const parts = (env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const p of extra) if (!parts.includes(p)) parts.push(p);
+  env.PATH = parts.join(path.delimiter);
+  env.TERM = env.TERM || 'xterm-256color';
+  env.COLORTERM = 'truecolor';
+  shellEnv = { env, ok, at: Date.now() };
+}
+
+// Callers that arrive together share one shell. When it did not answer, what we have is used and the
+// shell is asked again later, so that a slow start does not hide the CLIs until Olympus restarts.
+async function getEnv(read = readLoginShellEnv) {
+  if (!shellEnv || (!shellEnv.ok && Date.now() - shellEnv.at >= RETRY_MS)) {
+    reading ||= loadEnv(read).finally(() => { reading = null; });
+    if (!shellEnv) await reading;
   }
-  return shellEnv;
+  return shellEnv.env;
 }
 
 function which(cmd, envPath) {

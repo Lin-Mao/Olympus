@@ -52,6 +52,7 @@ class ClaudeSession extends EventEmitter {
     this.pending = new Map();   // request id -> { resolve, kind, toolName, input, suggestions }
     this.alwaysAllow = new Set();
     this.turnActive = false;
+    this.background = false;    // commands or agents it left running between turns
     this.closed = false;
     this.stderrTail = '';
   }
@@ -100,6 +101,12 @@ class ClaudeSession extends EventEmitter {
         if (msg.type === 'command_lifecycle' && msg.state === 'started') this.steers.delete(msg.command_uuid);
         if (msg && msg.fast_mode_state !== undefined && (msg.type === 'result' || (msg.type === 'system' && msg.subtype === 'init'))) {
           this.emit('fast', { state: msg.fast_mode_state, reason: msg.fast_mode_disabled_reason || null });
+        }
+        if (msg.type === 'system' && msg.subtype === 'background_tasks_changed') this.background = (msg.tasks || []).some((t) => !t.ambient);
+        // Claude goes on by itself when a background command or agent finishes.
+        if (msg.type === 'assistant' && !msg.parent_tool_use_id && !this.turnActive && !this.input.closed) {
+          this.turnActive = true;
+          this.emit('turnStart');
         }
         for (const ev of this.parser.parseEvent(msg)) {
           // The receipt contains the ID and revision. Do not duplicate the
@@ -205,7 +212,9 @@ class ClaudeSession extends EventEmitter {
     } else if (response.decision === 'allow' || response.decision === 'always') {
       const result = { behavior: 'allow', updatedInput: p.input };
       if (response.decision === 'always') {
-        if (p.suggestions.length) result.updatedPermissions = p.suggestions;
+        // Claude suggests saving the rule in the project's settings, where it would hold for every later
+        // session and terminal. The button says this conversation.
+        if (p.suggestions.length) result.updatedPermissions = p.suggestions.map((s) => ({ ...s, destination: 'session' }));
         else this.alwaysAllow.add(p.toolName);
       }
       p.resolve(result);

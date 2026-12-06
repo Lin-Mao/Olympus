@@ -579,3 +579,66 @@ test('only activity in a conversation moves its time and place in the list', asy
   assert.deepStrictEqual(order(), [old.id, recent.id]);
   await until(() => tm.get(old.id).status === 'done');
 });
+
+test('work the agent starts by itself can be seen, stopped and kept apart from other writers', async () => {
+  const tm = manager({ maxParallel: 4 });
+  const t = tm.create({ prompt: 'hello' });
+  await until(() => t.status === 'done' && t.context);
+  const s = fake.created.at(-1);
+  const go = () => {
+    s.turn = { stopped: false };
+    s.emit('turnStart');
+    s.emit('event', { kind: 'text', text: 'The build finished.' });
+  };
+  go();
+  assert.equal(t.status, 'running');
+  assert.equal(t.turns, 1, 'it answers no new message');
+  const other = tm.create({ cwd: t.cwd, prompt: 'edit the same folder' });
+  assert.equal(other.status, 'queued');
+  tm.send(t.id, 'next');
+  assert.equal(t.pending.length, 1);
+  s.emit('turnEnd', { isError: false, text: '' });
+  await until(() => t.status === 'done' && t.turns === 2 && other.status === 'done');
+  go();
+  await tm.stop(t.id);
+  await until(() => t.status === 'stopped');
+});
+
+test('an idle session with something still running in the background is not put to sleep', async (ctx) => {
+  const tm = manager();
+  const t = tm.create({ prompt: 'hello' });
+  await until(() => t.status === 'done' && t.context);
+  const s = fake.created.at(-1);
+  s.background = true;
+  ctx.mock.timers.enable({ apis: ['setTimeout'] });
+  tm.scheduleIdle(t.id);
+  ctx.mock.timers.tick(31 * 60000);
+  assert.ok(tm.live.has(t.id));
+  s.background = false;
+  ctx.mock.timers.tick(31 * 60000);
+  assert.ok(!tm.live.has(t.id));
+});
+
+test('claude: a turn without a message is announced once, and "in this conversation" stays there', async () => {
+  const s = new ClaudeSession({ agent: 'claude', cwd: '/w', autonomy: 'ask', addDirs: [] }, { env: {} });
+  const seen = [];
+  for (const name of ['turnStart', 'turnEnd']) s.on(name, () => seen.push(name));
+  const reply = (extra) => ({ type: 'assistant', message: { content: [{ type: 'text', text: 'x' }] }, ...extra });
+  s.query = (async function* () {
+    yield { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'a' }] };
+    assert.equal(s.background, true);
+    yield reply({ parent_tool_use_id: 'agent' });
+    yield { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b', ambient: true }] };
+    assert.equal(s.background, false);
+    yield reply(); yield reply();
+    yield { type: 'result', subtype: 'success', result: 'x' };
+  })();
+  await s.read();
+  assert.deepEqual(seen, ['turnStart', 'turnEnd']);
+
+  let request;
+  s.on('request', (r) => { request = r; });
+  const answer = s.canUseTool('Bash', { command: 'npm test' }, { suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm test *' }], behavior: 'allow', destination: 'localSettings' }] });
+  s.respond(request.id, { decision: 'always' });
+  assert.equal((await answer).updatedPermissions[0].destination, 'session');
+});

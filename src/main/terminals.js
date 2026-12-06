@@ -5,15 +5,20 @@ const os = require('os');
 const pty = require('node-pty');
 const { getEnv, resolveAgents } = require('./env');
 
+const KEEP = 200000;   // characters of output kept per terminal, enough to draw its screen again
+
 class TerminalManager extends EventEmitter {
   constructor(settings, pins) {
     super();
     this.settings = settings;
     this.pins = pins;
-    this.terms = new Map(); // id -> { proc, info }
+    this.terms = new Map(); // id -> { proc, info, cols, rows, text: recent output, at: characters so far }
   }
 
   list() { return [...this.terms.values()].map((t) => t.info); }
+
+  // What a new window needs to show the terminals that are there already.
+  restore() { return [...this.terms.values()].map(({ info, cols, rows, text, at }) => ({ info, cols, rows, text, at })); }
 
   update(id, { title, pinned, projectId }) {
     const info = this.terms.get(id)?.info;
@@ -48,8 +53,16 @@ class TerminalManager extends EventEmitter {
       title: title || `${kind === 'shell' ? 'Shell' : kind === 'claude' ? 'Claude' : 'Codex'} · ${dir.split('/').filter(Boolean).pop() || '/'}`,
       createdAt: Date.now(), exited: false, exitCode: null,
     };
-    this.terms.set(id, { proc, info });
-    proc.onData((data) => this.emit('data', id, data));
+    const term = { proc, info, cols, rows, text: '', at: 0 };
+    this.terms.set(id, term);
+    proc.onData((data) => {
+      if (!this.terms.has(id)) return;
+      term.at += data.length;
+      term.text += data;
+      // Start at a line, so as not to cut a control sequence in half.
+      if (term.text.length > KEEP * 2) term.text = term.text.slice(term.text.indexOf('\n', term.text.length - KEEP) + 1).slice(-KEEP);
+      this.emit('data', id, data, term.at);
+    });
     proc.onExit(({ exitCode }) => {
       info.exited = true; info.exitCode = exitCode;
       this.emit('exit', id, exitCode);
@@ -61,7 +74,7 @@ class TerminalManager extends EventEmitter {
 
   resize(id, cols, rows) {
     const t = this.terms.get(id);
-    if (t && !t.info.exited && cols > 0 && rows > 0) { try { t.proc.resize(cols, rows); } catch { /* exited */ } }
+    if (t && !t.info.exited && cols > 0 && rows > 0) { try { t.proc.resize(cols, rows); Object.assign(t, { cols, rows }); } catch { /* exited */ } }
   }
 
   close(id) {

@@ -381,6 +381,7 @@ class LiveMonitor extends EventEmitter {
     if (!this.own.has(t.id) && !BUSY.has(t.status)) return;
     const a = this.ownActivity(t.id);
     if (t.status === 'queued') a.queue(Date.now(), this.queueLabel(t));
+    else if (t.status === 'running' && !a.inTurn) a.turn(Date.now());   // Claude went on by itself
     else if (!BUSY.has(t.status) && a.timeline.last?.state !== 'idle') {
       a.end(Date.now(), { failed: 'Stopped with an error', stopped: 'Stopped' }[t.status] || '');
     }

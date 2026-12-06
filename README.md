@@ -175,6 +175,7 @@ npx electron test/e2e/find.js --out=/tmp/f   # ⌘F in a conversation: folded re
 npx electron test/e2e/follow.js --out=/tmp/w   # where a conversation scrolls as you send, read and get answers
 npx electron test/e2e/run.js --out=/tmp/x   # drives the whole app, saves screenshots
 npx electron test/e2e/workspace.js --out=/tmp/workspace  # tabs, file tree, pinning and session switching
+npx electron test/e2e/window.js  # closing, crashing and reopening the window while sessions and terminals go on
 npx electron test/e2e/titles.js  # scripted topic changes, visible titles and alias search
 npx electron test/e2e/preview.js --out=/tmp/y  # conversations, preview pane, versions, attachments, isolation
 ```

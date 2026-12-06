@@ -20,7 +20,8 @@ class CodexRpc extends EventEmitter {
     const done = (code, err) => {
       if (this.exited) return;
       this.exited = true;
-      lines.flush();
+      // A last line can be a request, which nobody is left to answer.
+      try { lines.flush(); } catch { /* exited */ }
       const reason = err ? err.message : (this.stderrTail.trim().split('\n').slice(-6).join('\n') || `codex app-server exited (${code}).`);
       for (const { reject } of this.calls.values()) reject(new Error(reason));
       this.calls.clear();

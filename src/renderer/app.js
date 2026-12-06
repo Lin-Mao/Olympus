@@ -989,12 +989,13 @@ function createChatPane(main, pane) {
     paintContext(root, t);
     const pend = $('.pending', root);
     const items = t?.pending || [];
-    pend.innerHTML = items.length ? `<div class="pending-head">Queued (${items.length})</div>` + items.map((p, i) => `
+    const queue = items.length ? `<div class="pending-head">Queued (${items.length})</div>` + items.map((p, i) => `
       <div class="pending-item" data-pid="${p.id}">
         <span class="ptext">${esc(p.text || '')}${p.files?.length ? ` <span class="muted">+${p.files.length} file${p.files.length > 1 ? 's' : ''}</span>` : ''}</span>
         ${!busy ? '<button class="btn small" data-now>Send now</button>' : i ? '' : steerButton('data-promote', 'Send this to the running task now')}
         <button class="x" title="Remove from queue">×</button>
       </div>`).join('') : '';
+    if (pend.drawn !== queue) pend.drawn = pend.innerHTML = queue;   // leave it alone while you click
     $$('.pending-item', pend).forEach((el) => {
       $('.x', el).onclick = () => attempt(() => api.tasks.removePending(key, el.dataset.pid));
       const now = $('[data-now]', el);
@@ -1545,40 +1546,63 @@ async function openTerminal({ kind, cwd, resumeId, title, projectId = null }) {
   setView('terminals');
   const info = await attempt(() => api.terms.create({ kind, cwd, resumeId, projectId, title, cols: 120, rows: 32 }));
   if (!info) return;
+  mountTerminal({ info });
+  activateTerm(info.id);
+}
+
+// text: what a terminal from before this window printed, up to `at`.
+function mountTerminal({ info, cols, rows, text = '', at = 0 }) {
   const pane = document.createElement('div');
   pane.className = 'term-pane';
   $('#term-stage').appendChild(pane);
   const term = new window.Terminal({
     fontFamily: 'ui-monospace, "SF Mono", Menlo, monospace', fontSize: 13, lineHeight: 1.15,
     cursorBlink: true, allowProposedApi: true, scrollback: 10000, theme: termTheme(), macOptionIsMeta: true,
+    ...(cols ? { cols, rows } : {}),
   });
   const fit = new window.FitAddon.FitAddon();
   term.loadAddon(fit);
-  term.open(pane);
-  term.onData((d) => api.terms.write(info.id, d));
+  // Old output can hold questions to the terminal, which must not be answered a second time.
+  let replaying = !!text;
+  if (text) term.write(text, () => { replaying = false; });
+  for (const early of earlyOutput.get(info.id) || []) if (early.at > at) term.write(early.data);
+  earlyOutput.delete(info.id);
+  term.onData((d) => { if (!replaying) api.terms.write(info.id, d); });
   term.onResize(({ cols, rows }) => api.terms.resize(info.id, cols, rows));
   // Let Cmd+1/2/3 and Cmd+N reach the app instead of the terminal.
   term.attachCustomKeyEventHandler((e) => !((e.metaKey) && ['1', '2', '3', '4', '5', ',', 'n'].includes(e.key)));
   state.terms.set(info.id, { info, term, fit, pane, lastData: 0 });
-  activateTerm(info.id);
+}
+
+// Terminals run in the main process and outlive this window when it is closed or reloaded.
+async function restoreTerminals() {
+  for (const saved of await attempt(() => api.terms.restore()) || []) if (!state.terms.has(saved.info.id)) mountTerminal(saved);
+  if (!state.activeTerm && state.terms.size) showTerm([...state.terms.keys()].at(-1));
+  library.render();
+}
+
+function showTerm(id) {
+  state.activeTerm = id;
+  for (const [tid, t] of state.terms) t.pane.classList.toggle('active', tid === id);
+  $('#term-empty').style.display = state.terms.size ? 'none' : '';
   renderTabs();
+  fitActiveTerm();
 }
 
 function activateTerm(id) {
   state.activeTerm = id;
   $('#term-project').value = state.terms.get(id)?.info.projectId || '';
   library.reveal($('#term-project').value);
-  for (const [tid, t] of state.terms) t.pane.classList.toggle('active', tid === id);
-  $('#term-empty').style.display = state.terms.size ? 'none' : '';
-  renderTabs();
-  fitActiveTerm();
+  showTerm(id);
   const t = state.terms.get(id);
   if (t) setTimeout(() => t.term.focus(), 20);
 }
 
 function fitActiveTerm() {
   const t = state.terms.get(state.activeTerm);
-  if (t && state.view === 'terminals') requestAnimationFrame(() => { try { t.fit.fit(); } catch { /* hidden */ } });
+  if (!t || state.view !== 'terminals') return;
+  if (!t.term.element) t.term.open(t.pane);   // it measures its font, so not while it is hidden
+  requestAnimationFrame(() => { try { t.fit.fit(); } catch { /* hidden */ } });
 }
 window.addEventListener('resize', fitActiveTerm);
 
@@ -1589,13 +1613,15 @@ function termStatus(t) {
 
 function renderTabs() {
   const tabs = $('#term-tabs');
-  tabs.innerHTML = [...state.terms.values()].map((t) => `
+  const html = [...state.terms.values()].map((t) => `
     <div class="tab ${t.info.id === state.activeTerm ? 'active' : ''}" data-id="${t.info.id}" title="${esc(t.info.cwd)}">
       <span class="dot ${termStatus(t)}"></span>
       ${t.info.kind === 'shell' ? '<span class="badge">sh</span>' : agentBadge(t.info.kind)}
       <span class="t">${esc(t.info.title.replace(/^(Claude|Codex|Shell) · /, ''))}</span>
       <button class="x" title="Close">×</button>
     </div>`).join('');
+  if (tabs.drawn === html) return;   // a tab replaced between press and release loses the click
+  tabs.drawn = tabs.innerHTML = html;
   $$('.tab', tabs).forEach((el) => {
     el.onclick = (e) => {
       if (e.target.classList.contains('x')) closeTerm(el.dataset.id);
@@ -1622,9 +1648,10 @@ function closeTerm(id) {
 
 $$('[data-new-term]').forEach((b) => { b.onclick = () => openTerminal({ kind: b.dataset.newTerm, projectId: $('#term-project').value || null }); });
 
-api.terms.onData((id, data) => {
+const earlyOutput = new Map();   // terminal id -> what arrived before it was mounted here
+api.terms.onData((id, data, at) => {
   const t = state.terms.get(id);
-  if (!t) return;
+  if (!t) { earlyOutput.set(id, [...(earlyOutput.get(id) || []), { data, at }]); return; }
   t.term.write(data);
   const wasIdle = Date.now() - t.lastData >= 1500;
   t.lastData = Date.now();
@@ -2049,11 +2076,13 @@ function renderAttention() {
   $('#sb-waiting').textContent = n ? `${n} waiting for you` : '';
 }
 
-// Clicking a system notification opens that conversation.
-api.onOpen(({ id }) => {
+// Clicking a system notification opens that conversation, also when that had to open a window first.
+let booted = false, openLater = null;
+function openFromOutside(id) {
   openSession(id);
   library.reveal(state.tasks.get(id)?.projectId);
-});
+}
+api.onOpen(({ id }) => { if (booted) openFromOutside(id); else openLater = id; });
 
 // =====================================================================
 // Boot
@@ -2080,6 +2109,9 @@ function setShelf(rows) { state.shelf = new Map(rows.map((a) => [a.id, a])); }
   renderUsage();
   setShelf(await attempt(() => api.artifacts.list()) || []);
   workspace.start();
+  booted = true;
+  if (openLater) openFromOutside(openLater);
+  restoreTerminals();
   api.artifacts.onUpdate((rows) => { setShelf(rows); workspace.shelfChanged(); });
   if (!state.info.agents?.claude && !state.info.agents?.codex) {
     toast('Neither claude nor codex was found. Check Settings.', true);

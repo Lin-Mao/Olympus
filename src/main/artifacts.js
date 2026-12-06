@@ -8,6 +8,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { writeFileAtomic } = require('./files');
 
 const KINDS = {
   '.html': 'html', '.htm': 'html',
@@ -79,7 +80,7 @@ class ArtifactStore {
 
   writeIndex(id, idx) {
     fs.mkdirSync(this.dir(id), { recursive: true });
-    fs.writeFileSync(path.join(this.dir(id), 'index.json'), JSON.stringify(idx));
+    writeFileAtomic(path.join(this.dir(id), 'index.json'), JSON.stringify(idx));
   }
 
   // Record the current contents of a file as a new version if it changed.
@@ -105,8 +106,11 @@ class ArtifactStore {
     if (!fs.existsSync(blobPath)) fs.writeFileSync(blobPath, buf);
     const n = (list.length ? list[list.length - 1].n : 0) + 1;
     list.push({ n, t: Date.now(), size: st.size, hash, blob });
-    if (list.length > MAX_VERSIONS) list.splice(0, list.length - MAX_VERSIONS);
+    const dropped = list.length > MAX_VERSIONS ? list.splice(0, list.length - MAX_VERSIONS) : [];
     this.writeIndex(id, idx);
+    // The same contents can be another version, or another file's.
+    const used = dropped.length && new Set(Object.values(idx.files).flat().map((v) => v.blob));
+    for (const v of dropped) if (!used.has(v.blob)) fs.rmSync(path.join(this.dir(id), v.blob), { force: true });
     return { rel, kind, version: n, versions: list.length, size: st.size };
   }
 

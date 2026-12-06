@@ -130,6 +130,10 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     // Archived sessions are on their project's page. Here only a search brings them up.
     if (q && archived.length) html += '<div class="library-section">Archived</div>' + archived.map((t) => row(t, project(t.projectId))).join('');
     if (q && !shown && !recent.length && !archived.length) html += '<div class="empty-note">No matching projects or sessions.</div>';
+    // Sessions at work report several times a second. A row replaced between press and release loses
+    // the click, so the list is only drawn again when it would look different.
+    if (list.drawn === html) return;
+    list.drawn = html;
     const focused = document.activeElement;
     const fold = focused?.matches('.project-fold') && focused.closest('[data-project]').dataset.project;
     list.innerHTML = html;
@@ -255,7 +259,12 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     const saved = await attempt(() => api.projects.reorder(ids));
     if (saved) state.projects = saved;
   };
-  list.ondragend = () => { dragged = null; unmark(); render(); };
+  list.ondragend = () => {
+    dragged = null;
+    unmark();
+    $('.project-block.dragging', list)?.classList.remove('dragging');
+    render();
+  };
 
   $('#new-session').onclick = () => newSession();
   list.onclick = (e) => {

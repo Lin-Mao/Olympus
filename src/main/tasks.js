@@ -26,6 +26,7 @@ const { Shelf } = require('./shelf');
 const { saveUploads, withAttachmentNote, safeName, PREFIX: UPLOADS } = require('./attachments');
 const { folderKeywords, englishKeywords, slugify } = require('./folder-name');
 const { shortTitle, fromMessage, applyTitle } = require('./titles');
+const { writeFileAtomic } = require('./files');
 
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
@@ -221,7 +222,7 @@ class TaskManager extends EventEmitter {
     task.updatedAt = at;
     task.live = this.live.has(task.id);
     fs.mkdirSync(path.join(this.dir, task.id), { recursive: true });
-    fs.writeFileSync(path.join(this.dir, task.id, 'task.json'), JSON.stringify(task, null, 2));
+    writeFileAtomic(path.join(this.dir, task.id, 'task.json'), JSON.stringify(task, null, 2));
     this.emit('task', task);
   }
 
@@ -615,9 +616,16 @@ class TaskManager extends EventEmitter {
     task.turns = (task.turns || 0) + 1;
     this.appendEvent(task, msg.files?.length ? { kind: 'user', text: msg.text, files: msg.files } : { kind: 'user', text: msg.text });
     this.save(task);
+    const turn = this.newTurn(task, msg.text);
+    turn.starting = true;
+    turn.ready = this.startTurn(task, turn, msg);
+    await turn.ready;
+  }
+
+  newTurn(task, userText) {
     const turn = {
-      start: fileCutoff(task, Date.now()), writes: new Map(), captured: new Set(), starting: true,
-      projectId: task.projectId, userText: msg.text, seq: task.seq,
+      start: fileCutoff(task, Date.now()), writes: new Map(), captured: new Set(),
+      projectId: task.projectId, userText, seq: task.seq,
       // Settings can change while this reply is still streaming.
       activity: {
         models: task.model || 'Default', effort: task.effort || 'default',
@@ -625,8 +633,7 @@ class TaskManager extends EventEmitter {
       },
     };
     this.turnInfo.set(task.id, turn);
-    turn.ready = this.startTurn(task, turn, msg);
-    await turn.ready;
+    return turn;
   }
 
   async startTurn(task, turn, msg) {
@@ -832,6 +839,15 @@ class TaskManager extends EventEmitter {
   wire(id, session, entry) {
     const task = () => this.live.get(id) === entry ? this.tasks.get(id) : null;
     session.on('session', (sid) => { const t = task(); if (t && t.sessionId !== sid) { t.sessionId = sid; this.save(t); } });
+    // The agent went on without a message, so there is work to show, to stop and to keep others out of.
+    session.on('turnStart', () => {
+      const t = task(); if (!t || BUSY.has(t.status)) return;
+      this.clearIdle(id);
+      this.newTurn(t, '');
+      t.status = 'running';
+      t.error = null;
+      this.save(t, Date.now());
+    });
     session.on('event', (ev) => {
       const t = task(); if (!t) return;
       const current = this.turnInfo.get(id);
@@ -1001,7 +1017,9 @@ class TaskManager extends EventEmitter {
     const minutes = Math.max(1, Number(this.settings.get().idleMinutes) || 60);
     e.idleTimer = setTimeout(() => {
       const t = this.tasks.get(id);
-      if (t && !BUSY.has(t.status)) this.closeSession(id);
+      if (!t || BUSY.has(t.status)) return;
+      // Sleeping would end the commands and agents it left running.
+      if (e.session.background) this.scheduleIdle(id); else this.closeSession(id);
     }, minutes * 60000);
     if (e.idleTimer.unref) e.idleTimer.unref();
   }

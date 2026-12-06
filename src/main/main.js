@@ -94,7 +94,18 @@ function createWindow({ front = app.isPackaged && !background } = {}) {
   win.webContents.on('did-start-navigation', details => {
     if (details.isMainFrame && !details.isSameDocument) quickAsk.discard();
   });
-  win.webContents.on('render-process-gone', () => quickAsk.discard());
+  const page = win;
+  let crashedAt = 0;
+  win.webContents.on('render-process-gone', (_event, { reason }) => {
+    quickAsk.discard();
+    if (reason === 'clean-exit') return;
+    console.error('window:', reason);
+    // Sessions and terminals run in this process, so a fresh page picks up where they are.
+    // Not when it keeps crashing.
+    const again = Date.now() - crashedAt < 10000;
+    crashedAt = Date.now();
+    if (!again) setImmediate(() => { if (!page.isDestroyed()) page.webContents.reload(); });
+  });
   win.on('closed', () => quickAsk.discard());
   preview.guardFrames(win.webContents, (url) => shell.openExternal(url));
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
@@ -138,7 +149,7 @@ app.whenReady().then(async () => {
   tasks.shelf.on('update', (rows) => send('artifacts:update', rows));
   tasks.on('attention', (t, kind) => notify(t, kind));
   usage.on('update', (u) => send('usage:update', u));
-  terms.on('data', (id, data) => send('term:data', id, data));
+  terms.on('data', (id, data, at) => send('term:data', id, data, at));
   terms.on('exit', (id, code) => send('term:exit', id, code));
 
   live = new LiveMonitor({ tasks, terms, getEnv });
@@ -275,6 +286,7 @@ app.whenReady().then(async () => {
   });
   handle('term:update', (id, patch) => terms.update(id, { ...patch, projectId: tasks.projects.get(patch.projectId)?.id || null }));
   handle('term:list', () => terms.list());
+  handle('term:restore', () => terms.restore());
   handle('term:close', (id) => terms.close(id));
   ipcMain.on('term:write', (_e, id, data) => terms.write(id, data));
   ipcMain.on('term:resize', (_e, id, cols, rows) => terms.resize(id, cols, rows));
@@ -297,7 +309,13 @@ app.whenReady().then(async () => {
     win.focus();
   });
   live.start();
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow({ front: true }); });
+  // Thumbnails are drawn in hidden windows, so counting windows would not do.
+  app.on('activate', () => { if (win.isDestroyed()) createWindow({ front: !background }); });
+}).catch((err) => {
+  // Otherwise Olympus would stay in the Dock with no window and no reason.
+  console.error(err);
+  if (!background) dialog.showErrorBox('Olympus could not start', `${err.message}\n\nYour data is in ${app.getPath('userData')}.`);
+  app.exit(1);
 });
 
 function updateBadge() {
@@ -317,7 +335,11 @@ function notify(t, kind) {
   if (!body) return;
   const n = new Notification({ title: t.title, body, silent: kind === 'done' });
   n.on('click', () => {
-    if (!win || win.isDestroyed()) return;
+    if (win.isDestroyed()) {   // closed on macOS while the sessions went on
+      createWindow({ front: !background });
+      win.webContents.once('did-finish-load', () => send('app:open', { id: t.id }));
+      return;
+    }
     win.show(); win.focus();
     send('app:open', { id: t.id });
   });

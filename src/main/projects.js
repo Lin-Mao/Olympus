@@ -5,6 +5,7 @@ const path = require('path');
 const { Worker } = require('worker_threads');
 const { isUtf8 } = require('buffer');
 const { isProjectColor } = require('../project-colors.mjs');
+const { writeFileAtomic, readJson } = require('./files');
 
 const MAX_KNOWLEDGE = 64 * 1024;
 
@@ -71,7 +72,7 @@ function projectContext(project) {
 class Projects {
   constructor(dataDir) {
     this.file = path.join(dataDir, 'projects.json');
-    this.items = fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, 'utf8')) : [];
+    this.items = readJson(this.file, []);
     for (const item of this.items) if (!isProjectColor(item.color)) delete item.color;
   }
 
@@ -83,8 +84,7 @@ class Projects {
   }
 
   write(items) {
-    fs.writeFileSync(this.file + '.tmp', JSON.stringify(items, null, 2), { mode: 0o600 });
-    fs.renameSync(this.file + '.tmp', this.file);
+    writeFileAtomic(this.file, JSON.stringify(items, null, 2));
     this.items = items;
   }
 

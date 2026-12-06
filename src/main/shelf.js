@@ -9,6 +9,7 @@ const { EventEmitter } = require('events');
 const fs = require('fs');
 const path = require('path');
 const { kindOf, relInside, resolveInside } = require('./artifacts');
+const { writeFileAtomic, readJson } = require('./files');
 
 const PREFIX = 'artifact-';
 const WORKING = new Set(['running', 'waiting', 'stopping']);
@@ -36,13 +37,12 @@ class Shelf extends EventEmitter {
     this.file = path.join(dataDir, 'artifacts.json');
     this.tasks = tasks;
     this.store = tasks.artifacts;
-    this.items = fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, 'utf8')) : [];
+    this.items = readJson(this.file, []);
     this.seen = new Map();   // id -> size and time of the file when it was last compared
   }
 
   write(items = this.items) {
-    fs.writeFileSync(this.file + '.tmp', JSON.stringify(items, null, 2), { mode: 0o600 });
-    fs.renameSync(this.file + '.tmp', this.file);
+    writeFileAtomic(this.file, JSON.stringify(items, null, 2));
     this.items = items;
     this.emit('update', this.rows());
   }

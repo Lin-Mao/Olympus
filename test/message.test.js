@@ -41,3 +41,12 @@ test('removing a draft quote preserves replies and conversion drops only the quo
   assert.equal(unwrapQuote(draft, 4, true).tail, 'answer two\n\nthird\n\nlast');
   assert.equal(draft.parts.length, 5);
 });
+
+test('lists keep the numbers they were written with, and the lists under them', async () => {
+  const { renderMarkdown } = await import('../src/renderer/md.js');
+  assert.equal(renderMarkdown('1. one\n\n2. two'), '<ol><li>one</li></ol>\n<ol start="2"><li>two</li></ol>');
+  assert.equal(renderMarkdown('1. A\n   - x\n     - deep\n   - y\n2. B'),
+    '<ol><li>A<ul><li>x<ul><li>deep</li></ul></li><li>y</li></ul></li><li>B</li></ol>');
+  assert.equal(renderMarkdown('- a\n  more\n- [x] b'), '<ul><li>a more</li><li class="check done">b</li></ul>');
+  assert.equal(renderMarkdown('1. A\n- x'), '<ol><li>A</li></ol>\n<ul><li>x</li></ul>');
+});

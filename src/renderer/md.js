@@ -46,6 +46,34 @@ function fileSlot(line) {
   return typeof file === 'string' && file ? `<div class="file-slot" data-path="${esc(file)}">${esc(file.split('/').pop())}</div>` : null;
 }
 
+// The list that starts at line i, with the lists indented under its items: [html, the line after it].
+// A blank line or a code block ends a list, so the next part goes on from its own number.
+const ITEM = /^(\s*)(?:[-*+]|(\d+)[.)])\s+(.*)$/;
+function readList(lines, i) {
+  const [, { length: indent }, first] = ITEM.exec(lines[i]);
+  const items = [];
+  while (i < lines.length) {
+    const m = ITEM.exec(lines[i]);
+    if (!m || (items.length && m[1].length < indent)) break;
+    if (items.length && m[1].length > indent + 1) {
+      const [html, next] = readList(lines, i);
+      items.at(-1).under += html;
+      i = next;
+      continue;
+    }
+    if (!m[2] !== !first) break;   // from numbers to bullets, or back
+    const item = { text: m[3], under: '' };
+    i += 1;
+    while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !ITEM.test(lines[i])) { item.text += ' ' + lines[i].trim(); i += 1; }
+    items.push(item);
+  }
+  const html = items.map(({ text, under }) => {
+    const box = text.match(/^\[( |x|X)\]\s+(.*)$/);
+    return box ? `<li class="check ${box[1] === ' ' ? '' : 'done'}">${inline(box[2])}${under}</li>` : `<li>${inline(text)}${under}</li>`;
+  }).join('');
+  return [first ? `<ol${Number(first) === 1 ? '' : ` start="${Number(first)}"`}>${html}</ol>` : `<ul>${html}</ul>`, i];
+}
+
 export function renderMarkdown(src) {
   const lines = esc(src || '').split('\n');
   const out = [];
@@ -76,17 +104,10 @@ export function renderMarkdown(src) {
       out.push(`<table><thead><tr>${head.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${body.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`);
       continue;
     }
-    if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
-      const ordered = /^\s*\d+[.)]/.test(line);
-      const items = [];
-      while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
-        let item = lines[i].replace(/^\s*([-*+]|\d+[.)])\s+/, '');
-        i += 1;
-        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) { item += ' ' + lines[i].trim(); i += 1; }
-        const box = item.match(/^\[( |x|X)\]\s+(.*)$/);
-        items.push(box ? `<li class="check ${box[1] === ' ' ? '' : 'done'}">${inline(box[2])}</li>` : `<li>${inline(item)}</li>`);
-      }
-      out.push(ordered ? `<ol>${items.join('')}</ol>` : `<ul>${items.join('')}</ul>`);
+    if (ITEM.test(line)) {
+      const [html, next] = readList(lines, i);
+      out.push(html);
+      i = next;
       continue;
     }
     if (/^&gt;\s?/.test(line)) {

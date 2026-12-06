@@ -111,6 +111,7 @@ contextBridge.exposeInMainWorld('olympus', {
     update: (id, patch) => call('term:update', id, patch),
     create: (opts) => call('term:create', opts),
     list: () => call('term:list'),
+    restore: () => call('term:restore'),
     close: (id) => call('term:close', id),
     write: (id, data) => ipcRenderer.send('term:write', id, data),
     resize: (id, cols, rows) => ipcRenderer.send('term:resize', id, cols, rows),
