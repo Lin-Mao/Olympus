@@ -11,6 +11,7 @@
 const { protocol, BrowserWindow, dialog } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const { Readable } = require('node:stream');
 const { kindOf, resolveInside } = require('./artifacts');
 
 const { previewRoot } = require('./workspace-files');
@@ -168,7 +169,11 @@ function register({ tasks, artifacts }) {
     const kind = view && u.searchParams.get('as') === 'code' ? 'code' : (kindOf(rel) || 'text');
     if (view) return reply(viewerPage(id, rel, kind, file, v), 'text/html; charset=utf-8');
     if (kind === 'html') return reply(withBridge(fs.readFileSync(file, 'utf8')), 'text/html; charset=utf-8');
-    return reply(fs.createReadStream(file), typeOf(file), { 'content-length': String(st.size) });
+    // Switching sessions can cancel a PDF or image mid-read. Pass Response a
+    // cancellable Web stream directly so its async-iterator adapter cannot
+    // close the response a second time after the frame has been discarded.
+    const body = Readable.toWeb(fs.createReadStream(file), { strategy: { highWaterMark: 1 } });
+    return reply(body, typeOf(file), { 'content-length': String(st.size) });
   });
 }
 

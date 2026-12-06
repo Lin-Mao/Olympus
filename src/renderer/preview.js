@@ -265,7 +265,9 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
     const it = current();
     const box = $('.pv-frame');
     const url = urlFor(id, it.rel, it.kind, { v: s.v, source: s.source, bust: s.bust });
-    if ($('.pv-frame iframe[id]')?.dataset.url === url) return;
+    // Two sessions can independently read the same project URL at different positions.
+    const visible = $('.pv-frame iframe[id]');
+    if (visible?.dataset.url === url && visible.reader === it) return;
     hideAsk();
     for (const f of $$('.pv-frame iframe')) { f.removeAttribute('id'); if (f.classList.contains('loading')) f.remove(); }
     const cached = pdfs.get(it);
@@ -281,6 +283,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
       cached.remove();
     }
     const frame = document.createElement('iframe');
+    frame.reader = it;
     frame.id = primary ? 'left-pv-iframe' : 'pv-iframe';
     frame.onfocus = focus;
     frame.title = it.title || it.rel;

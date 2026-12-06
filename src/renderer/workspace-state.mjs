@@ -1,8 +1,9 @@
-// Tab identity is independent of the pane displaying it. A pin changes visibility,
-// never the session used to look up snapshots or the file's physical location.
+// A file's key names the physical document. Its tab and reading state belong to
+// a chat, independently of the scope that authorizes access to the document.
 export const chatKey = id => 'chat:' + id;
 export const sessionOnly = rel => /^__(uploads|inline)\//.test(rel);
 export const fileKey = (root, rel, source) => 'file:' + (sessionOnly(rel) ? source : root.replace(/\/+$/, '')) + '/' + rel;
+const documentTab = t => !t.chat && !t.term && !t.note;
 
 export class Workspace {
   constructor(saved = {}) {
@@ -10,36 +11,93 @@ export class Workspace {
     this.active = saved.active || [null, null];
     this.focused = saved.focused || 0;
     this.chat = saved.chat || 'new';
-    this.ratio = saved.ratio || .5;
-    this.files = saved.files ?? true;
     this.tree = saved.tree || { expanded: {} };
     this.left = saved.left ?? true;
     this.width = saved.width || 246;
     this.rail = saved.rail || 256;
-    this.follow = saved.follow || {};
     this.closed = [];
+    this.defaultFiles = saved.defaultFiles ?? saved.files ?? true;
+    this.views = Object.assign(Object.create(null), saved.views);
+    if (!saved.views && this.tabs.length) this.migrate(saved);
   }
 
-  tab(key) { return this.tabs.find(t => t.key === key); }
-  visible(t) { return !t.owner || t.pinned || t.owner === this.chat || this.follow[this.chat] === t.key; }
+  view(id = this.chat) {
+    return this.views[id] ??= { files: this.defaultFiles, ratio: .5, zoom: null, selected: [null, null] };
+  }
+  get files() { return this.view().files; }
+  set files(value) { this.view().files = value; }
+  get ratio() { return this.view().ratio; }
+  set ratio(value) { this.view().ratio = value; }
+  get zoom() { return this.view().zoom; }
+  set zoom(value) { this.view().zoom = value; }
+
+  // Old workspaces saved one active pair and sometimes one followed file per chat.
+  // Keep unowned tree tabs with the last chat, without turning them into pins.
+  migrate(saved) {
+    for (const t of this.tabs) {
+      if (documentTab(t)) t.owner ||= this.chat;
+      const view = this.view(t.chat || t.owner || this.chat);
+      view.files = saved.files ?? this.defaultFiles;
+      view.ratio = saved.ratio || .5;
+    }
+    for (const [id, key] of Object.entries(saved.follow || {})) {
+      const t = this.tab(key, id);
+      if (t?.owner === id) this.view(id).selected[t.group] = key;
+    }
+    for (const i of [0, 1]) {
+      const t = this.current(i);
+      if (t?.owner) this.view().selected[i] ||= t.key;
+      if (!t || t.owner) this.active[i] = this.view().selected[i];
+    }
+  }
+
+  // Project tabs are shared. A pinned document in another chat is only a
+  // shortcut until the user chooses it, never a candidate for automatic focus.
+  visible(t) { return !t.owner || t.owner === this.chat; }
+  tab(key, id = this.chat) { return this.tabs.find(t => t.key === key && (!t.owner || t.owner === id)); }
   group(i) { return this.tabs.filter(t => t.group === i && this.visible(t)); }
   current(i = this.focused) { return this.tab(this.active[i]); }
+  pinFor(t) { return this.tabs.find(x => x.pinned && x.key === t.key); }
+  bar(i) {
+    const tabs = this.group(i);
+    for (const pin of this.tabs) {
+      if (!pin.pinned || this.tab(pin.key)) continue;
+      // A collapsed preview must not make its pins unreachable.
+      const dest = this.zoom ?? (this.active[pin.group] ? pin.group : 1 - pin.group);
+      if (dest === i) tabs.push(pin);
+    }
+    return tabs;
+  }
 
-  // A user-selected document or another live chat always wins over an automatic preview.
   reconcile() {
     for (const i of [0, 1]) {
-      const choices = this.group(i);
-      const cur = this.current(i);
-      if (choices.includes(cur)) continue;
-      const previous = choices.find(t => t.key === this.follow[this.chat]);
-      this.active[i] = (previous || choices.at(-1))?.key || null;
+      if (this.current(i)?.group === i) continue;
+      const previous = this.tab(this.view().selected[i]);
+      this.active[i] = previous?.group === i ? previous.key : null;
     }
     if (!this.current()) this.focused = this.active[0] ? 0 : 1;
+    if (!this.active.every(Boolean)) this.zoom = null;
+    if (this.zoom != null) this.focused = this.zoom;
+  }
+
+  selectChat(id, group) {
+    if (id === this.chat) return;
+    const peer = this.current(1 - group);
+    this.chat = id;
+    // Keep a second live chat, note or terminal. A document, even a pin,
+    // must yield to the incoming session's selection (including no preview).
+    if (!peer || documentTab(peer)) this.active[1 - group] = this.view().selected[1 - group];
+    else if (this.zoom !== group) this.zoom = null;
   }
 
   activate(t, focus = true) {
-    if (t.chat) this.chat = t.chat;
-    if (t.owner && !t.pinned) this.follow[this.chat] = t.key;
+    if (!this.visible(t)) return this.openPin(t);
+    if (t.chat) this.selectChat(t.chat, t.group);
+    if (t.owner) {
+      const previous = this.current(t.group);
+      if (t.borrowed && previous?.owner && !previous.borrowed) t.returnTo = previous.key;
+      this.view().selected[t.group] = t.key;
+    }
     this.active[t.group] = t.key;
     if (focus) this.focused = t.group;
     this.reconcile();
@@ -57,47 +115,87 @@ export class Workspace {
     return t;
   }
 
+  started(id) {
+    const t = this.tab(chatKey('new'));
+    if (!t) return;
+    if (this.active[t.group] === t.key) this.active[t.group] = chatKey(id);
+    t.chat = id;
+    t.key = chatKey(id);
+    for (const doc of [...this.tabs, ...this.closed]) if (doc.owner === 'new') doc.owner = id;
+    if (this.views.new) this.views[id] = this.views.new;
+    delete this.views.new;
+    if (this.chat === 'new') this.chat = id;
+    return t;
+  }
+
   openFile(doc, { group, temporary, auto, background } = {}) {
     const existing = this.tab(doc.key);
     if (existing) {
       if (auto) return existing;
-      if (!existing.pinned && !doc.owner) existing.owner = null;
-      else if (!this.visible(existing)) existing.owner = doc.owner;
       if (!temporary) existing.temporary = false;
       this.activate(existing);
       return existing;
     }
     if (auto && !background && this.current(group)) return null;
     if (temporary) {
-      const old = this.group(group).find(t => t.temporary && !t.pinned);
+      // Do not activate an adjacent chat in between replacing two temporary tabs.
+      const old = this.group(group).find(t => t.temporary && !this.pinFor(t));
       if (old) this.tabs.splice(this.tabs.indexOf(old), 1);
     }
-    const tab = { ...doc, group, temporary: !!temporary };
+    const tab = { ...doc, group, temporary: !!temporary && !this.pinFor(doc) };
+    if (documentTab(tab)) tab.owner = this.chat;
     this.tabs.push(tab);
     if (!background) this.activate(tab, !auto);
     return tab;
   }
 
+  openPin(pin) {
+    if (!pin.pinned) return;
+    const chat = this.tab(chatKey(this.chat));
+    const group = chat && this.current(chat.group) === chat ? 1 - chat.group : pin.group;
+    const { key, scope, cwd, rel, kind, title, detached } = pin;
+    return this.openFile({ key, scope, cwd, rel, kind, title, detached, borrowed: true }, { group });
+  }
+
   pin(t) {
-    t.pinned = !t.pinned;
-    t.temporary = false;
-    if (!t.pinned && t.owner && !this.visible(t)) this.reconcile();
+    const pin = this.pinFor(t);
+    if (!pin) {
+      t.pinned = true;
+      t.temporary = false;
+      return;
+    }
+    pin.pinned = false;
+    for (const copy of [...this.tabs]) {
+      if (copy.borrowed && copy.key === pin.key) this.close(copy, false);
+    }
+    this.closed = this.closed.filter(x => !x.borrowed || x.key !== pin.key);
   }
 
   close(t, remember = true) {
     if (!t || !this.tabs.includes(t)) return;
+    if (t.pinned) this.pin(t);
     const i = t.group;
     const before = this.group(i);
     const at = before.indexOf(t);
+    const active = this.current(i) === t;
     this.tabs.splice(this.tabs.indexOf(t), 1);
     if (remember) { this.closed.push(t); this.closed = this.closed.slice(-20); }
-    for (const id of Object.keys(this.follow)) if (this.follow[id] === t.key) delete this.follow[id];
-    if (this.active[i] === t.key) {
-      const next = before[at + 1] || before[at - 1];
-      this.active[i] = next?.key || null;
-      if (next?.chat) this.chat = next.chat;
+    const previous = t.returnTo && this.tab(t.returnTo, t.owner);
+    const back = previous?.group === i ? previous : null;
+    if (t.owner && this.views[t.owner]?.selected[i] === t.key) {
+      const other = back || this.tabs.findLast(x => x.owner === t.owner && x.group === i);
+      this.views[t.owner].selected[i] = other?.key || null;
     }
-    if (t.chat === this.chat) this.chat = this.current(1 - i)?.chat || this.tabs.find(x => x.chat)?.chat || 'new';
+    if (active) {
+      const next = back || before[at + 1] || before[at - 1];
+      this.active[i] = next?.key || null;
+      if (next?.owner) this.view().selected[i] = next.key;
+      if (next?.chat) this.selectChat(next.chat, i);
+    }
+    if (t.chat === this.chat) {
+      const next = this.current(1 - i)?.chat || this.tabs.find(x => x.chat)?.chat || 'new';
+      this.selectChat(next, 1 - i);
+    }
     this.reconcile();
   }
 
@@ -110,6 +208,9 @@ export class Workspace {
     t.temporary = false;
     this.tabs.splice(before ? this.tabs.indexOf(before) : this.tabs.length, 0, t);
     if (old !== group && this.active[old] === t.key) this.active[old] = remaining.at(-1)?.key || null;
+    if (old !== group && t.owner && this.view().selected[old] === t.key) {
+      this.view().selected[old] = remaining.findLast(x => x.owner)?.key || null;
+    }
     this.activate(t);
   }
 }

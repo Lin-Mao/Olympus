@@ -42,7 +42,7 @@ const ADD = { session: ['chat', 'New session'], terminal: ['terminal', 'Terminal
 export function createWorkspace({ api, state, library, toast, attempt, createChatPane, setView, loadEvents, draft, modal, ago, projects, terminals, notes }) {
   const spaces = new Map();
   const detached = new Map();
-  let w, pid, dragTab, dragFile, saveTimer, zoom = null;
+  let w, pid, dragTab, dragFile, saveTimer;
   const container = $('#workspace');
   const source = id => id?.startsWith('artifact-') ? state.shelf.get(id) : id?.startsWith('project-') ? library.project(id.slice(8)) : state.tasks.get(id) || detached.get(id);
   const context = () => ({ w, project: library.project(pid), task: state.tasks.get(w.chat) });
@@ -100,7 +100,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       const tab = w.tab(fileKey(a.cwd, a.rel, a.id));
       if (tab) {
         if (alone ? tab.group : t && !narrow && tab.group !== 1) w.move(tab, alone ? 0 : 1);
-        if (alone && w.current(1)) zoom = 0;
+        if (alone && w.current(1)) w.zoom = 0;
         // Nothing on disk any more: show the last version that was saved.
         if (a.missing) tab.v = a.versions.at(-1);
       }
@@ -198,7 +198,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       api, el: doc, getTask: source, toast, attempt, save, primary: !i,
       focus: () => focus(i), onAsk: (text, file) => quote(i, text, file),
       kept: tab => keptAt(pathOf(tab)), keep: tab => { const a = keptAt(pathOf(tab)); if (a) unkeep(a); else addKept(tab); },
-      open: file => openFile({ ...file, scope: w.current(i).scope }, { group: i, owner: w.current(i).owner }),
+      open: file => openFile({ ...file, scope: w.current(i).scope }, { group: i }),
     });
     el.addEventListener('pointerdown', e => {
       if (!e.target.closest('.ws-head')) focus(i);
@@ -217,7 +217,12 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
         else select('new', pid, 1 - i);
       } else move(tab, 1 - i);
     };
-    el.querySelector('[data-ws=zoom]').onclick = () => { zoom = zoom === i ? null : i; focus(i); layout(); };
+    el.querySelector('[data-ws=zoom]').onclick = () => {
+      const maximize = w.zoom !== i;
+      focus(i);
+      w.zoom = maximize ? i : null;
+      render();
+    };
     el.ondragover = e => {
       if (dragTab || (dragFile && !e.target.closest('.chat-pane'))) {
         e.preventDefault();
@@ -269,9 +274,12 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       const saved = JSON.parse(localStorage.getItem(STORAGE));
       for (const [id, config] of saved?.spaces || []) {
         if (id && !library.project(id)) continue;
-        const space = new Workspace(config);
-        space.tabs = space.tabs.filter(t => valid(t, id));
-        if (!space.tab(chatKey(space.chat))) space.chat = space.tabs.find(t => t.chat)?.chat || 'new';
+        const space = new Workspace({ defaultFiles: !!library.project(id)?.cwd, ...config });
+        const belongs = owner => owner === 'new' || (state.tasks.has(owner) && (state.tasks.get(owner).projectId || null) === id);
+        space.tabs = space.tabs.filter(t => valid(t, id) && (!t.owner || belongs(t.owner)));
+        space.tabs = space.tabs.filter(t => !t.borrowed || space.pinFor(t));
+        for (const owner of Object.keys(space.views)) if (!belongs(owner)) delete space.views[owner];
+        if (!belongs(space.chat)) space.chat = space.tabs.find(t => t.chat)?.chat || 'new';
         space.reconcile();
         spaces.set(id, space);
       }
@@ -285,7 +293,6 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     w = spaces.get(pid);
     state.projectId = pid;
     state.newConv = draft(pid);
-    zoom = null;
   }
   function project(id) {
     enter(id);
@@ -301,13 +308,9 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   }
   function started(id, task) {
     const space = spaces.get(id || null);
-    const tab = space?.tab(chatKey('new'));
+    const tab = space?.started(task.id);
     if (!tab) return;
     const visible = space.current(tab.group) === tab;
-    tab.chat = task.id;
-    tab.key = chatKey(task.id);
-    if (space.chat === 'new') space.chat = task.id;
-    if (visible) space.active[tab.group] = tab.key;
     if (space === w) render(true, visible && w.focused === tab.group);
     save();
   }
@@ -318,9 +321,9 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     const tab = w.current(i);
     w.focused = i;
     if (tab.chat && tab.chat !== w.chat) {
-      w.chat = tab.chat;
-      state.conv.selected = tab.chat;
-      library.render(); explorer.render();
+      w.activate(tab);
+      render();
+      return;
     } else if (previousChat !== tab.chat && !tab.term && !state.activeTerm) {
       // Documents and notes can leave the same chat selected. Terminals refresh via markTerm.
       library.render();
@@ -343,21 +346,20 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     else if (t?.term) terminals.focus(t.term);
   }
   function activate(t) {
-    if (t.rel) t.automatic = false;
-    zoom = null;
+    if (!t.chat) w.zoom = null;
+    if (t.rel && w.visible(t)) t.automatic = false;
     w.activate(t);
     render(false, true);
-    focusTab(t.group);
+    focusTab(w.focused);
   }
   function move(t, i, before) {
-    zoom = null;
+    w.zoom = null;
     w.move(t, i, before);
     render();
   }
   function close(t) {
     if (!t) return;
     if (t.term) { terminals.close(t.term); return; }   // its tab goes when it has ended
-    zoom = null;
     if (t.owner) {
       const session = w.tab(chatKey(t.owner));
       if (session) session.suppressed = state.tasks.get(t.owner)?.turns;
@@ -374,14 +376,14 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   function restore() {
     const t = w.closed.pop();
     if (!t || !valid(t, pid)) return;
-    if (t.owner && !t.pinned) w.openChat(t.owner);
+    if (t.owner && t.owner !== w.chat) w.openChat(t.owner);
     if (!w.tab(t.key)) w.tabs.push(t);
     activate(w.tab(t.key));
   }
 
   function drawTabs(i) {
     const { bar } = panes[i];
-    const tabs = w.group(i);
+    const tabs = w.bar(i);
     const html = tabs.map(t => {
       const task = state.tasks.get(t.chat);
       const page = t.chat === 'new' && library.project(pid);   // the project's own page
@@ -390,24 +392,31 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
         : term ? term.title.replace(/^(Claude|Codex|Shell) · /, '') : t.title;
       const active = w.current(i) === t;
       const icon = page ? uiIcon('folder') : t.note ? uiIcon('note') : term ? (term.kind === 'shell' ? uiIcon('terminal') : agentIcon(term.kind)) : t.chat ? agentIcon(task?.agent || state.newConv.agent) : kindIcon(t.kind);
-      const pinLabel = t.pinned ? 'Unpin from workspace' : 'Pin to workspace';
+      const shortcut = !w.visible(t);
+      const pinned = t.rel && !!w.pinFor(t);
+      const pinLabel = pinned ? 'Unpin from workspace' : 'Pin to workspace';
       const status = ['running', 'waiting', 'queued'].includes(task?.status) ? `<i class="session-dot state-${task.status}"></i>` : '';
       return `<div class="ws-tab ${t.chat ? 'chat-tab' : 'pv-tab'} ${active ? 'active' : ''} ${t.temporary ? 'temporary' : ''}"
-          draggable="true" data-key="${esc(t.key)}" data-rel="${esc(t.rel || '')}" title="${esc(t.rel ? t.cwd + '/' + t.rel : term ? name + '\n' + term.cwd : name)}">
+          draggable="${!shortcut}" data-key="${esc(t.key)}" data-rel="${esc(t.rel || '')}" title="${esc(t.rel ? t.cwd + '/' + t.rel : term ? name + '\n' + term.cwd : name)}">
         <button class="ws-pick ${t.chat ? '' : 'pv-tab-main'}" role="tab" aria-selected="${active}">${icon}<span>${esc(name)}</span>${status}</button>
-        ${t.rel && (active || t.pinned) ? `<button class="ws-pin" title="${pinLabel}" aria-label="${pinLabel}" aria-pressed="${!!t.pinned}">${uiIcon('pin')}</button>` : ''}
-        <button class="ws-x ${t.chat ? '' : 'pv-tab-x'}" aria-label="Close ${esc(name)}">${uiIcon('close')}</button>
+        ${t.rel && (active || pinned) ? `<button class="ws-pin" title="${pinLabel}" aria-label="${pinLabel}" aria-pressed="${pinned}">${uiIcon('pin')}</button>` : ''}
+        ${shortcut ? '' : `<button class="ws-x ${t.chat ? '' : 'pv-tab-x'}" aria-label="Close ${esc(name)}">${uiIcon('close')}</button>`}
       </div>`;
     }).join('');
-    if (bar.snapshot === html) return;
+    if (bar.snapshot === html && tabs.every((t, n) => t === bar.items[n])) return;
     bar.snapshot = html;
+    bar.items = tabs;
     bar.innerHTML = html;
-    for (const node of bar.children) {
-      const t = w.tab(node.dataset.key);
+    for (const [n, node] of [...bar.children].entries()) {
+      const t = tabs[n];
       node.querySelector('.ws-pick').onclick = () => activate(t);
-      node.querySelector('.ws-x').onclick = () => close(t);
       const pinBtn = node.querySelector('.ws-pin');
       if (pinBtn) pinBtn.onclick = () => pin(t);
+      if (!w.visible(t)) {
+        node.oncontextmenu = e => menu(e, [['Open', () => activate(t)], ['Unpin from workspace', () => pin(t)]]);
+        continue;
+      }
+      node.querySelector('.ws-x').onclick = () => close(t);
       node.onauxclick = e => { if (e.button === 1) close(t); };
       node.ondblclick = () => { t.temporary = false; render(); };
       node.ondragstart = e => { dragTab = t; e.dataTransfer.setData('application/x-olympus-tab', t.key); e.dataTransfer.effectAllowed = 'move'; };
@@ -415,12 +424,12 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
         const summary = t.chat && library.summaryLabel(t.chat);
         menu(e, [
           ...(summary ? [[summary, () => library.refreshSummary(t.chat)]] : []),
-          ...(t.rel ? [[t.pinned ? 'Unpin from workspace' : 'Pin to workspace', () => pin(t)]] : []),
+          ...(t.rel ? [[w.pinFor(t) ? 'Unpin from workspace' : 'Pin to workspace', () => pin(t)]] : []),
           ...(t.note ? notes().entries(t.note).slice(0, 3) : []),
           ...(t.chat && terminals.canContinue(t.chat) ? [['Continue in the command line', () => terminals.continue(t.chat, i)]] : []),
           ['Move to other group', () => move(t, 1 - i)],
           ['Close tab', () => close(t)],
-          ['Close other tabs', () => { for (const other of tabs) if (t !== other && !other.pinned) close(other); }],
+          ['Close other tabs', () => { for (const other of tabs) if (t !== other && !w.pinFor(other)) close(other); }],
           ['Reopen closed tab', restore],
         ]);
       };
@@ -437,7 +446,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   function layout() {
     if (!w) return;
     const split = w.active.every(Boolean);
-    if (!split) zoom = null;
+    const zoom = w.zoom;
     const left = w.left;
     document.body.classList.toggle('hide-rail', !left);
     $('#rail').style.width = Math.min(w.rail, split && zoom == null ? innerWidth - 648 : innerWidth * .4) + 'px';
@@ -508,6 +517,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   }
 
   function openFile(file, { owner = null, group, temporary = false, beside = false, auto = false } = {}) {
+    if (auto && owner !== w.chat) return;
     const scope = file.scope || owner;
     const root = source(scope);
     if (!root?.cwd || root.worktree?.removed || (file.cwd && root.cwd !== file.cwd)) return;
@@ -528,15 +538,13 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
         panes[existing.group].viewer.changed();
         return;
       }
-      // A second chat can work on the same document. Reuse the tab without
-      // stealing an independent tab, pin, or historical view.
-      if (w.visible(existing) || existing.v) return;
+      return;
     }
     const chat = w.tab(chatKey(owner));
     const turn = state.tasks.get(owner)?.turns;
     const mode = state.settings.documentPreview;
     if (auto && (mode === 'off' || !chat || state.view !== 'chat' || w.current() !== chat ||
-      chat.suppressed === turn || chat.autoTurn === turn || zoom != null)) return;
+      chat.suppressed === turn || chat.autoTurn === turn || w.zoom != null)) return;
     const narrow = container.clientWidth < 710;
     const origin = chat?.group ?? w.focused;
     let target = group ?? (beside || ((chat || w.current()?.chat) && !narrow) ? 1 - origin : origin);
@@ -547,20 +555,14 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
         if (narrow) return;
         target = 1 - origin;
         const other = w.current(target);
-        if (other && (other.owner !== owner || other.pinned || !other.automatic || other.v)) return;
+        if (other && (other.owner !== owner || w.pinFor(other) || !other.automatic || other.v)) return;
       }
     }
     // From Artifacts: its own versions, also in a tab that is open already.
     if (existing && scope.startsWith('artifact-') && existing.scope !== scope) Object.assign(existing, { scope, versions: [], v: null });
-    zoom = null;
+    w.zoom = null;
     const doc = { key, scope, cwd: root.cwd, title: file.title || rel.split('/').pop(),
       rel, kind, owner, automatic: auto };
-    if (owner && existing && !existing.pinned && !existing.v && !w.visible(existing)) {
-      existing.owner = owner;
-      existing.scope = scope;
-      existing.versions = [];
-      existing.group = target;
-    }
     const tab = w.openFile(doc, { group: target, temporary, background: auto, auto });
     if (auto && mode !== 'tab') w.activate(tab, false);
     if (beside && tab.group !== target) w.move(tab, target);
@@ -583,7 +585,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     const group = from != null ? 1 - from : t?.group ?? 0;
     const tab = w.openChat(t?.chat || 'new', group);
     if (from === tab.group) w.move(tab, group);
-    zoom = null;
+    w.zoom = null;
     render();
     return tab.group;
   }
@@ -619,7 +621,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   // substitute another checkout with a file of the same name.
   function keep(id) {
     if (library.project(pid)?.cwd === state.tasks.get(id)?.cwd) return [];
-    return w.tabs.filter(t => t.scope === id && (!t.owner || t.pinned) && !sessionOnly(t.rel)).map(t => t.rel);
+    return [...new Set(w.tabs.filter(t => t.scope === id && (t.owner !== id || t.pinned) && !sessionOnly(t.rel)).map(t => t.rel))];
   }
   // ---------- terminals and notes ----------
 
@@ -663,7 +665,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   }
   function showTab(tab, group) {
     if (state.view !== 'chat') setView('chat');
-    zoom = null;
+    w.zoom = null;
     const t = w.openFile({ owner: null, ...tab }, { group: group ?? w.focused });
     render();
     focusTab(t.group);
@@ -701,10 +703,24 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
 
   function forget(id) {
     for (const [projectId, space] of spaces) {
+      const visiblePin = space.tabs.find(t => t.owner === id && t.pinned && space.current(t.group) === t);
+      const chat = space.tab(chatKey(id));
+      if (chat) space.close(chat, false);
       for (const t of [...space.tabs]) {
-        if (t.chat === id) { space.close(t, false); continue; }
         if (t.owner === id && !t.pinned) { space.close(t, false); continue; }
-        if (t.owner === id) t.owner = null;
+        if (t.owner === id) {
+          // Keep an explicit pin accessible even after its originating chat is gone.
+          const local = space.tab(t.key);
+          if (local && local !== t) {
+            t.pinned = false;
+            local.pinned = true;
+            local.borrowed = false;
+            space.close(t, false);
+            continue;
+          }
+          t.owner = space.chat;
+          if (t === visiblePin && !space.active.some(Boolean)) space.activate(t);
+        }
         if (t.scope !== id) continue;
         const project = library.project(projectId);
         const other = [...state.tasks.values()].find(task => task.id !== id && (task.projectId || null) === projectId &&
@@ -719,8 +735,8 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
         t.versions = [];
         t.v = null;
       }
-      space.closed = space.closed.filter(t => t.chat !== id && t.scope !== id);
-      delete space.follow[id];
+      space.closed = space.closed.filter(t => t.chat !== id && t.scope !== id && t.owner !== id);
+      delete space.views[id];
       if (space.tree.root === id) space.tree.root = '';
       const livePaths = new Set([library.project(projectId)?.cwd]);
       for (const t of state.tasks.values()) if ((t.projectId || null) === projectId) livePaths.add(t.cwd);
@@ -773,10 +789,10 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     } else if (k === 'g' && w.current()?.chat && panes[w.focused].chat.find.isOpen()) panes[w.focused].chat.find.step(e.shiftKey ? -1 : 1);
     else if (k === 'b') toggleRail();
     else if ((k === ']' || k === '[') && e.shiftKey) {
-      const tabs = w.group(w.focused);
+      const tabs = w.bar(w.focused);
       activate(tabs[(tabs.indexOf(w.current()) + (k === ']' ? 1 : -1) + tabs.length) % tabs.length]);
     } else if (/^[1-9]$/.test(k) && e.altKey) {
-      const tab = w.group(w.focused)[Number(k) - 1];
+      const tab = w.bar(w.focused)[Number(k) - 1];
       if (tab) activate(tab);
     } else return false;
     e.preventDefault?.();

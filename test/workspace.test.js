@@ -17,7 +17,16 @@ test('pinning across sessions then unpinning restores both previews and leaves c
   w.openChat('a');
   w.pin(first);
   w.openChat('b');
+  assert.equal(w.current(1), second);
+  assert.ok(w.bar(1).includes(first));
+  const reading = w.openPin(first);
+  assert.equal(w.current(1), reading);
+  assert.notEqual(reading, first);
+  reading.scroll = { y: 240 };
+  w.openChat('a');
   assert.equal(w.current(1), first);
+  w.openChat('b');
+  assert.equal(w.current(1), reading);
   w.pin(first);
   assert.equal(w.chat, 'b');
   assert.equal(w.current(1), second);
@@ -29,7 +38,7 @@ test('pinning across sessions then unpinning restores both previews and leaves c
   assert.equal(w.current(1), undefined);
 });
 
-test('tree previews share a temporary slot, respect pins, and keep the same tab when reopened', () => {
+test('tree previews share a temporary slot only within their session', () => {
   const w = new Workspace();
   w.openChat('a');
   const preview = key => w.openFile({ key }, { group: 1, temporary: true });
@@ -42,9 +51,103 @@ test('tree previews share a temporary slot, respect pins, and keep the same tab 
   assert.equal(w.group(1).length, 2);
   assert.equal(w.openFile({ key: 'c.pdf' }, { group: 0 }), c);
   w.openChat('b');
-  assert.equal(w.current(1), c);
+  assert.equal(w.current(1), undefined);
+  const next = preview('next.pdf');
+  assert.equal(w.current(1), next);
   assert.equal(w.openFile({ key: 'new' }, { group: 1, auto: true }), null);
+  w.openChat('a');
   assert.equal(w.current(1), c);
+});
+
+test('switching from a tree PDF to a message HTML restores the right file, layout and collapsed state', () => {
+  let w = new Workspace({ files: true });
+  w.openChat('a');
+  w.openFile({ key: 'main.pdf' }, { group: 1, temporary: true });
+  w.files = false;
+  w.ratio = .37;
+  w.left = false;
+  w.zoom = 0;
+  w.openChat('b');
+  assert.deepEqual([w.files, w.ratio, w.left, w.zoom, w.current(1)], [true, .5, false, null, undefined]);
+  w.openFile({ key: 'report.html', owner: 'b' }, { group: 1 });
+  w = new Workspace(JSON.parse(JSON.stringify(w)));
+  w.activate(w.tab('chat:a'));
+  assert.deepEqual([w.files, w.ratio, w.zoom, w.current(1).key], [false, .37, 0, 'main.pdf']);
+  w.openChat('b');
+  assert.deepEqual([w.files, w.ratio, w.zoom, w.current(1).key], [true, .5, null, 'report.html']);
+  w.close(w.current(1));
+  w.openChat('a');
+  w.pin(w.current(1));
+  w.openChat('b');
+  assert.equal(w.current(1), undefined);
+  assert.ok(w.bar(0).some(t => t.key === 'main.pdf'));
+  w.openChat('a');
+  assert.equal(w.current(1).key, 'main.pdf');
+  assert.equal(w.zoom, 0);
+});
+
+test('same physical file can have independent history, reading positions and close actions', () => {
+  const w = new Workspace();
+  w.openChat('a');
+  const a = w.openFile({ key: 'shared', scope: 'a', v: 1, scroll: { y: 20 } }, { group: 1, temporary: true });
+  w.openChat('b');
+  const b = w.openFile({ key: 'shared', scope: 'b', v: 2, scroll: { y: 10 } }, { group: 1, temporary: true });
+  assert.notEqual(a, b);
+  w.openChat('a');
+  assert.equal(w.current(1), a);
+  assert.deepEqual([a.scope, a.v, a.scroll.y], ['a', 1, 20]);
+  w.close(a);
+  w.openChat('b');
+  assert.equal(w.current(1), b);
+  w.openChat('a');
+  assert.equal(w.current(1), undefined);
+});
+
+test('a draft hands its layout, private files and pins to its first real session', () => {
+  const w = new Workspace();
+  w.openChat('new');
+  const tab = w.openFile({ key: 'draft.pdf', scope: 'project-id' }, { group: 1 });
+  w.pin(tab);
+  w.files = false;
+  w.started('sent');
+  assert.equal(tab.owner, 'sent');
+  assert.equal(tab.scope, 'project-id');
+  assert.equal(w.current(1), tab);
+  w.openChat('new');
+  assert.equal(w.files, true);
+  assert.equal(w.current(1), undefined);
+  w.openChat('sent');
+  assert.equal(w.current(1), tab);
+  assert.equal(w.files, false);
+});
+
+test('migrating a project layout prefers the recorded HTML, with old unowned tabs kept locally', () => {
+  const w = new Workspace({
+    chat: 'b', files: false, ratio: .6, active: ['chat:b', 'pdf'],
+    tabs: [{ key: 'chat:a', chat: 'a', group: 0 }, { key: 'chat:b', chat: 'b', group: 0 },
+      { key: 'pdf', group: 1, owner: null }, { key: 'html', group: 1, owner: 'b' },
+      { key: 'guide', group: 1, pinned: true, owner: 'a' }],
+    follow: { b: 'html', a: 'guide' },
+  });
+  assert.equal(w.current(1).key, 'html');
+  assert.equal(w.tab('pdf').owner, 'b');
+  w.openChat('a');
+  assert.equal(w.tab('pdf'), undefined);
+  assert.deepEqual([w.current(1).key, w.files, w.ratio], ['guide', false, .6]);
+  w.openChat('b');
+  assert.equal(w.current(1).key, 'html');
+});
+
+test('another chat, note or terminal in the adjacent pane survives a chat switch', () => {
+  for (const type of ['chat', 'note', 'term']) {
+    const w = new Workspace();
+    w.openChat('a');
+    w.openFile({ key: 'a.pdf' }, { group: 1 });
+    w.openChat('b');
+    const peer = type === 'chat' ? w.openChat('other', 1) : w.openFile({ key: type, [type]: 'other' }, { group: 1 });
+    w.openChat('a');
+    assert.equal(w.current(1), peer);
+  }
 });
 
 test('two chat groups maintain independent selections across reorder, close and restore', () => {

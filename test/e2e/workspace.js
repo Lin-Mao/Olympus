@@ -65,6 +65,62 @@ app.once('browser-window-created', (_e, win) => {
   };
   const left = '#composer [data-input]';
   const pin = '#side .pv-tab.active .ws-pin';
+  async function sessionPreviews() {
+    // A tree-opened PDF must not override the page selected from B's chat card.
+    fs.writeFileSync(path.join(projects[1].cwd, 'main.pdf'), await wc.printToPDF({ pageRanges: '1' }));
+    await switchTo(1);
+    await type(left, 'review paper', true);
+    await wait(el('#chat-timeline .ev.text'));
+    const a = await selected();
+    const pdf = '#side-files .file[data-rel="main.pdf"]';
+    await wait(el(pdf)); await click(pdf);
+    await wait(el('#side .pv-tab.active[data-rel="main.pdf"]'));
+    await click('#explorer [data-hide]');
+    await click('#primary-group [data-ws=zoom]');
+    await click('#primary-group [data-ws=new]');
+    await click('.add-menu [data-add=session]');
+    assert.equal(await exists('#side.open'), false);
+    assert.equal(await exists('#explorer[hidden]'), false);
+    await type(left, 'make report.html', true);
+    const card = '#chat-timeline .artifact-card[data-rel="report.html"]';
+    await wait(el(card));
+    const b = await selected();
+    await ready(b);
+    await wait(el('#side .pv-tab.active[data-rel="report.html"]'));
+    await click('#side .pv-tab.active .pv-tab-x');
+    const thumb = '#chat-timeline .file-thumb[data-rel="report.html"]';
+    await wait(el(thumb + ' img'));
+    await click(thumb);
+    await wait(el('#pv-iframe:not(.loading)') + '?.src.includes("report.html")');
+    const loaded = new Promise(resolve => wc.once('did-finish-load', resolve));
+    wc.reload();
+    await loaded;
+    await ready(b);
+    await wait(el('#pv-iframe:not(.loading)') + '?.src.includes("report.html")');
+    const tab = id => click('#primary-group [data-key="chat:' + id + '"] .ws-pick');
+    for (const select of [tab, open]) {
+      await select(a); await ready(a);
+      assert.equal(await exists('#explorer[hidden]'), true);
+      assert.equal(await exists('#side.open'), false);
+      assert.equal(await exists('#side .pv-tab.active[data-rel="main.pdf"]'), true);
+      await select(b); await ready(b);
+      assert.equal(await exists('#explorer[hidden]'), false);
+      assert.equal(await exists('#side.open .pv-tab.active[data-rel="report.html"]'), true);
+      assert.equal(await exists('#side [data-rel="main.pdf"]'), false);
+    }
+    await click('#side .pv-tab.active .pv-tab-x');
+    await tab(a); await ready(a);
+    await click('#primary-group [data-ws=zoom]');
+    assert.equal(await exists('#side.open .pv-tab.active[data-rel="main.pdf"]'), true);
+    await tab(b); await ready(b);
+    assert.equal(await exists('#side.open'), false);
+    await click(card);
+    await wait(el('#pv-iframe:not(.loading)') + '?.src.includes("report.html")');
+    await tab(a); await ready(a);
+    assert.equal(await exists('#side.open .pv-tab.active[data-rel="main.pdf"]'), true);
+    await tab(b); await ready(b);
+    assert.equal(await exists('#side.open .pv-tab.active[data-rel="report.html"]'), true);
+  }
   const toggle = '[data-ws=rail]';
   const topBar = async host => {
     const layout = await js(`(() => {
@@ -135,6 +191,8 @@ app.once('browser-window-created', (_e, win) => {
     await click(pin);
     await open(b);
     await ready(b);
+    assert.equal(await exists('#side .active[data-rel="chart.svg"]'), true);
+    await click('#side [data-rel="report.html"] .ws-pick');
     assert.equal(await exists('#side .active[data-rel="report.html"]'), true);
     await shot('pinned');
     win.setSize(960, 680);
@@ -292,9 +350,11 @@ app.once('browser-window-created', (_e, win) => {
     assert.equal(await js(el('.pv-tab.active') + '.dataset.rel'), 'Papers/paper.md');
     assert.equal(await exists('#app[data-project-color=sage]'), true);
     await shot('restored');
-    // Keep a manually pinned paper in place while switching sessions and checking recorded outputs.
+    // The paper stays accessible without reopening A's closed preview.
     await open(a);
     await ready(a);
+    assert.equal(await exists('#side.open'), false);
+    await click('#primary-group [data-rel="Papers/paper.md"] .ws-pick');
     assert.equal(await exists('.pv-tab.active[data-rel="Papers/paper.md"]'), true);
     await click('[data-tab=changes]');
     await wait(el('#side-files .file[data-rel="report.html"]'));
@@ -340,6 +400,7 @@ app.once('browser-window-created', (_e, win) => {
     await shot('kept-after-delete');
     const kept = wc.mainFrame.framesInSubtree.find(f => f.url.includes('/report.html'));
     assert.match(await kept.executeJavaScript('document.body.innerText'), /make standalone/);
+    await sessionPreviews();
     assert.deepEqual(errors, []);
     console.log('Project without chat, file preview, temporary tabs, session follow, pin, unpin, switch, dual chat and reload passed.');
   }
