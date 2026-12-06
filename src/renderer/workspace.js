@@ -139,6 +139,13 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     api, state, context, save, toast, toggle: toggleFiles, menu, open: openFile, attach,
     projects, loadEvents, drag: f => { dragFile = f; },
   });
+  const railHead = $('#rail .library-head');
+  const railKey = navigator.platform.startsWith('Mac') ? '⌘B' : 'Ctrl+B';
+  railHead.insertAdjacentHTML('afterbegin', iconButton('rail', 'rail', `Toggle sidebar (${railKey})`));
+  const railButton = railHead.querySelector('[data-ws=rail]');
+  railButton.setAttribute('aria-controls', 'rail');
+  railButton.onclick = toggleRail;
+
   const panes = [0, 1].map(i => {
     const el = document.createElement('section');
     el.className = 'ws-group';
@@ -148,7 +155,6 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     container.append(el);
     el.innerHTML = `
       <header class="ws-head">
-        ${iconButton('rail', 'rail', 'Toggle sessions')}
         <span class="ws-project">${uiIcon('folder')}<span></span></span>
         <div class="ws-tabs" role="tablist" aria-label="Open chats and files"></div>
         ${iconButton('new', 'plus', 'New session in this project')}
@@ -176,7 +182,6 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       if (!e.target.closest('.ws-head')) focus(i);
     }, true);
     el.addEventListener('focusin', e => { if (e.target.matches('textarea')) focus(i); });
-    el.querySelector('[data-ws=rail]').onclick = () => { w.left = !w.left; layout(); save(); };
     el.querySelector('[data-ws=files]').onclick = toggleFiles;
     el.querySelector('[data-ws=new]').onclick = () => select('new', pid, i);
     el.querySelector('[data-ws=split]').onclick = () => {
@@ -374,6 +379,13 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     }
     panes[i].revealTab();
   }
+  function toggleRail() {
+    if (!w) return;
+    w.left = !w.left;
+    layout();
+    save();
+  }
+
   function layout() {
     if (!w) return;
     const split = w.active.every(Boolean);
@@ -393,7 +405,8 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       el.hidden = !w.active[i] || (zoom != null && zoom !== i);
       el.classList.toggle('open', !el.hidden);
       el.classList.toggle('focused', w.focused === i);
-      el.querySelector('[data-ws=rail]').hidden = i === 1 && !panes[0].el.hidden;
+      // Name a colored workspace once. A project page already names its tab.
+      el.querySelector('.ws-project').hidden = w.current(i)?.chat === 'new' || (i === 1 && !panes[0].el.hidden);
       el.querySelector('[data-ws=files]').hidden = i === 0 && split && zoom == null;
       el.querySelector('[data-ws=files]').classList.toggle('on', w.files);
       const zoomBtn = el.querySelector('[data-ws=zoom]');
@@ -401,6 +414,16 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       zoomBtn.innerHTML = uiIcon(zoom == null ? 'expand' : 'shrink');
       zoomBtn.title = zoom == null ? 'Maximize group' : 'Restore split';
     });
+    // Only the leftmost visible header shares space with the native controls.
+    // Zooming the right group can make it the first (and only) visible pane.
+    const first = panes.find(p => !p.el.hidden);
+    const host = left || !first ? railHead : first.el.querySelector('.ws-head');
+    if (host !== railButton.parentElement) {
+      const focused = document.activeElement === railButton;
+      host.prepend(railButton);
+      if (focused) railButton.focus({ preventScroll: true });
+    }
+    railButton.setAttribute('aria-expanded', String(left));
   }
   function render(force = false, focusChat = false) {
     if (!w) return;
@@ -412,7 +435,6 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       drawTabs(i);
       const tab = w.current(i);
       const label = el.querySelector('.ws-project');
-      label.hidden = tab?.chat === 'new';  // The project page tab already shows its name.
       label.lastElementChild.textContent = label.title = library.project(pid)?.name || '';
       main.hidden = !tab?.chat;
       doc.hidden = !tab?.rel;
@@ -616,7 +638,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       if (w.current()?.chat) panes[w.focused].chat.find.open();
       else toast('Find works in conversations, not in files yet.');
     } else if (k === 'g' && w.current()?.chat && panes[w.focused].chat.find.isOpen()) panes[w.focused].chat.find.step(e.shiftKey ? -1 : 1);
-    else if (k === 'b') { w.left = !w.left; layout(); save(); }
+    else if (k === 'b') toggleRail();
     else if ((k === ']' || k === '[') && e.shiftKey) {
       const tabs = w.group(w.focused);
       activate(tabs[(tabs.indexOf(w.current()) + (k === ']' ? 1 : -1) + tabs.length) % tabs.length]);

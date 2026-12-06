@@ -41,12 +41,8 @@
   --project-line: light-dark(color-mix(in srgb,var(--project-folder) 42%,var(--bg)),color-mix(in srgb,var(--project-folder) 32%,var(--bg)));
 }
 #app[data-project-color] #rail { background: var(--project-side); border-color: var(--project-line); }
-#app[data-project-color] .library-head { background: linear-gradient(var(--project-bar) 77px,transparent 77px); padding-top: 32px; row-gap: 4px; }
-#app[data-project-color] #rail :is(#new-session,#quick-open) {
-  color: white; background: #00000014; border-color: #ffffff4d;
-}
-#app[data-project-color] #rail :is(#new-session,#quick-open):hover { background: #00000030; }
-#app[data-project-color] #rail :is(#new-session svg,#new-session kbd,.library-head .badge) { color: white; }
+#app[data-project-color] #rail .library-head :is(button,.badge) { color: white; }
+#app[data-project-color] #rail .library-head button:hover { background: #00000030; }
 #app[data-project-color] #rail .library-search { background: color-mix(in srgb,var(--bg) 65%,var(--project-side)); }
 #app[data-project-color] #rail :is(.library-foot,.project-children) { border-color: var(--project-line); }
 #app[data-project-color] #rail .session-row.selected { background: var(--bg); }
@@ -58,7 +54,7 @@
   & :is(.project-fold,.library-action):is(:hover,:focus-visible) { background: #ffffff24; }
   & .needs { background: var(--bg); border-radius: 8px; padding: 0 5px; }
 }
-#app[data-project-color] :is(.ws-head,.tree-head) {
+#app[data-project-color] :is(.library-head,.ws-head,.tree-head) {
   background: var(--project-bar); color: white; border-color: var(--project-bar);
   & > button, & .ws-tab:not(.active), & .ws-tab:not(.active) button { color: white; }
   & > button:is(.on,:hover:not(:disabled)), & .ws-tab:not(.active):hover { background: #00000025; color: white; }
@@ -73,7 +69,7 @@
 }
 #app[data-project-color] .ws-tab.active { box-shadow: 0 1px 3px #0002; }
 @container group (min-width: 610px) {
-  #app[data-project-color] [data-ws=rail]:not([hidden]) + .ws-project {
+  #app[data-project-color] .ws-project:not([hidden]) {
     display: flex; flex: none; align-items: center; gap: 6px; max-width: 25%; font-weight: 600;
     margin: 0 5px 0 2px; padding-right: 12px; border-right: 1px solid #ffffff55;
   }

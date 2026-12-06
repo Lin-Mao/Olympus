@@ -55,7 +55,9 @@ async function drive(win) {
   assert.ok(await js(`(() => {
     const badge = document.querySelector('.library-head > .badge').getBoundingClientRect();
     const button = document.querySelector('#new-session').getBoundingClientRect();
-    return badge.bottom < button.top && Math.abs(badge.right - button.right) < 1;
+    const inset = parseFloat(getComputedStyle(document.querySelector('.library-head')).paddingLeft);
+    return badge.left >= inset && badge.right < button.left
+      && Math.abs(badge.top + badge.height / 2 - button.top - button.height / 2) < 1;
   })()`));
   const settings = await js('window.olympus.settings.get()');
   assert.equal(settings.notifications, false);

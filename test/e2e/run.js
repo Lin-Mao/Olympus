@@ -87,13 +87,13 @@ async function drive(win) {
   await sleep(1500);
   assert.equal(app.getName(), 'Olympus');
   assert.equal(await js('document.title'), 'Olympus');
-  assert.ok(await js("document.querySelector('.library-head > #new-session:first-child') && !document.querySelector('.library-head > .badge')"));
+  assert.ok(await js("document.querySelector('.library-head > #new-session svg') && !document.querySelector('.library-head > .badge')"));
   assert.ok(await js(`(() => {
     const head = document.querySelector('.library-head');
-    return head.querySelector('#new-session').getBoundingClientRect().top - head.getBoundingClientRect().top === 36
+    return head.offsetHeight === 52 && head.querySelector('#new-session').textContent.trim() === ''
       && getComputedStyle(head).webkitAppRegion === 'drag'
-      && getComputedStyle(head.querySelector('#new-session')).webkitAppRegion === 'no-drag'
-      && getComputedStyle(head.querySelector('.library-search')).webkitAppRegion === 'no-drag';
+      && [...head.querySelectorAll('button')].every(b => getComputedStyle(b).webkitAppRegion === 'no-drag')
+      && document.querySelector('#session-search').getBoundingClientRect().top > head.getBoundingClientRect().bottom;
   })()`));
   assert.equal(await js("document.querySelector('#composer [data-level]').value"), 'ask');
   assert.ok(await js("!document.querySelector('[data-mode], #new-chat-btn, #new-task-btn') && !!document.querySelector('#composer [data-pick]')"));

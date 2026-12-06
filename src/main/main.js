@@ -58,7 +58,10 @@ function createWindow({ front = app.isPackaged && !background } = {}) {
     title: app.getName(),
     icon: appIcon,
     backgroundColor: windowBg(),
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    // Center the native 14pt controls in the renderer's 52pt workspace bar.
+    ...(process.platform === 'darwin' ? {
+      titleBarStyle: 'hidden', trafficLightPosition: { x: 14, y: 19 },
+    } : {}),
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),
       additionalArguments: dev ? ['--olympus-dev'] : [],
@@ -68,6 +71,13 @@ function createWindow({ front = app.isPackaged && !background } = {}) {
       plugins: true, // Chromium's PDF viewer, for PDF previews
     },
   });
+  if (process.platform === 'darwin') {
+    // Reapply on renderer reload as well as native full-screen transitions.
+    const updateInset = () => send('window:traffic-lights', !win.isFullScreen());
+    win.webContents.on('dom-ready', updateInset);
+    win.on('enter-full-screen', updateInset);
+    win.on('leave-full-screen', updateInset);
+  }
   if (!front) win.once('ready-to-show', () => {
     win.showInactive();
     if (process.platform === 'darwin') win.blur(); // sends it to the back; ignored while hidden

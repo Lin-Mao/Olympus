@@ -2068,7 +2068,6 @@ function setShelf(rows) { state.shelf = new Map(rows.map((a) => [a.id, a])); }
   state.settings = await attempt(() => api.settings.get()) || {};
   state.info = await attempt(() => api.info()) || {};
   if (state.info.platform !== 'darwin') {
-    $('#new-session kbd').textContent = 'Ctrl+N';
     $('#new-session').title = 'New session outside a project (Ctrl+N)';
   }
   const tasks = await attempt(() => api.tasks.list()) || [];
