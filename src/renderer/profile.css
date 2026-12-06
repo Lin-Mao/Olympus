@@ -10,6 +10,8 @@
   font-weight: 500; font-size: 13px; color: var(--text-2);
 }
 .settings-tabs svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+/* The selected tab is bolder: keep that width for all of them. */
+.settings-tabs span::after { content: attr(data-label); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
 .settings-tabs button[aria-pressed=true] { color: var(--accent-2); font-weight: 600; }
 .settings-tabs button[aria-pressed=true]::after { content: ""; position: absolute; bottom: -1px; left: 0; right: 0; height: 2px; border-radius: 2px; background: currentColor; }
 .settings-tabs button:hover, .profile button:hover, .memory-project:hover { color: var(--accent-2); }

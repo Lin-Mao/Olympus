@@ -1,4 +1,3 @@
-.settings:has(#settings-Memory:not([hidden])) { max-width: 980px; }
 #settings-Memory{
  --wash:light-dark(#f3f1fb,#27243a);--subtle:light-dark(#f8f9fb,#1b1e25);--edge:light-dark(#ddd9f1,#413d56);
  --brand:light-dark(#51468a,#6757af);--light:light-dark(#fff,#fff);--bad:light-dark(#ac423a,#ffada5);

@@ -103,6 +103,20 @@ app.once('browser-window-created', (_e, win) => {
     await js(`$('[data-format=Exact]').click(); $('[data-group=effort] summary').click();
       $('#settings-main').scrollTop = 2000`);
     assert.match(await js("return $('[data-group=effort]').textContent"), /Runtime/);
+    // The heading and the tabs stay where they are from one tab to the next, scroll bar or not.
+    for (const [width, height] of [[1400, 900], [1400, 1600], [900, 760]]) {
+      win.setSize(width, height);
+      await sleep(200);
+      const places = [];
+      for (const tab of ['Profile', 'Memory', 'General', 'Agents', 'Sessions']) {
+        await js(`$('[data-tab=${tab}]').click()`);
+        await sleep(150);
+        places.push(await js(`const r = $('.settings-tabs').getBoundingClientRect(), h = $('.settings h1').getBoundingClientRect(); return [r.left, r.width, r.top, h.left, ...all('.settings-tabs button').map(b => b.getBoundingClientRect().left)].map(x => x.toFixed(1)).join()`));
+        if (height === 900) await shot('tab-' + tab);
+      }
+      assert.equal(new Set(places).size, 1, `${width}x${height}: ${places.join(' | ')}`);
+    }
+    await js("$('[data-tab=Profile]').click()");
     nativeTheme.themeSource = 'dark';
     win.setSize(900, 760);
     await shot('profile-dark');

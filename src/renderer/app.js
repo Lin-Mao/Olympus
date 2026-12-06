@@ -1825,7 +1825,7 @@ async function renderSettings() {
     <h1>Settings</h1>
     <nav class="settings-tabs" aria-label="Settings">
       ${Object.entries(settingsIcons).map(([tab, icon]) => `<button data-tab="${tab}" aria-controls="settings-${tab}">
-        <svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>${tab}</button>`).join('')}
+        <svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span data-label="${tab}">${tab}</span></button>`).join('')}
     </nav>
     <section id="settings-Profile" class="profile" hidden></section>
     <section id="settings-Memory" hidden><div id="mm-browser"><div id="mm-main"></div></div></section>
