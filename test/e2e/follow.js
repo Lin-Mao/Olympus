@@ -59,10 +59,15 @@ async function drive(win) {
   const near = (a, b, what) => assert.ok(Math.abs(a - b) <= 2, `${what}: ${a}, expected ${b}`);
   await sleep(600);
 
-  // The send button: gray until there is something to send, then an arrow, or a list while it works.
+  // One button switches between Send, Stop and Queue without changing position.
   const button = () => js(`(() => { const b = document.querySelector('#composer [data-send]'); return [b.disabled, b.title, b.textContent.trim(), b.offsetWidth, b.offsetHeight]; })()`);
+  const action = () => js(`(() => {
+    const b = document.querySelector('#composer .tools > [data-send]:last-child');
+    return [b.dataset.icon, b.getAttribute('aria-label'), b.getBoundingClientRect().right, document.querySelectorAll('#composer .send-btn').length];
+  })()`);
   const write = (text) => js(`(() => { const t = document.querySelector('#composer [data-input]'); t.value = ${JSON.stringify(text)}; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   assert.deepEqual(await button(), [true, 'Send · Enter', '', 28, 28]);
+  assert.equal((await action())[0], 'send');
   await shot('0-empty');
   await write('hello');
   assert.deepEqual(await button(), [false, 'Send · Enter', '', 28, 28]);
@@ -80,20 +85,38 @@ async function drive(win) {
   // Sending while reading further up goes to the message, with room below it, and stays through redraws.
   await scroll(40);
   assert.ok((await view()).button);
+  const sendRight = await js("document.querySelector('#composer [data-send]').getBoundingClientRect().right");
   await say('work on split view'); await said('work on split view'); await doing('Read app.js');
   v = await view();
   near(v.message, 14, 'sent message');
   assert.ok(!v.button && v.working > 0 && v.working < v.height, JSON.stringify(v));
   await shot('2-sent');
   const s = created.at(-1);
-  assert.deepEqual((await button()).slice(0, 2), [true, 'Queue · Enter']);
-  await write('later'); assert.equal((await button())[0], false); await shot('2-queue');
+  const stopAction = ['stop', 'Stop this turn · Esc', sendRight, 1];
+  assert.deepEqual(await button(), [false, 'Stop this turn · Esc', '', 28, 28]);
+  assert.deepEqual(await action(), stopAction);
+  assert.ok(await js("!document.querySelector('.chat-head #c-stop')"));
+  await js(`(() => {
+    const clip = new DataTransfer();
+    clip.items.add(new File(['test'], 'note.txt', { type: 'text/plain' }));
+    document.querySelector('#composer textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: clip, cancelable: true }));
+  })()`);
+  await waitFor("document.querySelector('#composer .att-chip')");
+  assert.deepEqual(await action(), ['queue', 'Queue · Enter', sendRight, 1]);
+  await js("document.querySelector('#composer .att-chip .x').click()");
+  assert.deepEqual(await action(), stopAction);
+  await write('later');
+  assert.deepEqual(await button(), [false, 'Queue · Enter', '', 28, 28]);
+  assert.deepEqual(await action(), ['queue', 'Queue · Enter', sendRight, 1]);
+  await shot('2-queue');
   // ⌘↵ shows on what it would send: the text you are writing, otherwise the first queued message.
   const keys = () => js(`['[data-steer]', '[data-promote]'].map((s) => { const b = document.querySelector('#composer ' + s); return !!b?.offsetWidth && b.innerText.trim(); })`);
   assert.deepEqual(await keys(), [process.platform === 'darwin' ? '⌘↵' : 'Ctrl ↵', false]);
   await js(`document.querySelector('#composer [data-send]').click()`);
   await waitFor(`document.querySelector('#composer .pending-item') && !document.querySelector('#composer [data-input]').value`);
   assert.deepEqual((await keys()).map(Boolean), [false, true]);
+  assert.deepEqual(await action(), stopAction);
+  await js("document.querySelector('#composer [data-send]').dispatchEvent(new MouseEvent('click', { detail: 2 }))");
   await shot('2-queued');
   await write('something else');
   assert.deepEqual((await keys()).map(Boolean), [true, false]);
@@ -145,6 +168,17 @@ async function drive(win) {
   await say('approve this'); await waitFor(`document.querySelector('.ev.req.open')`); await sleep(150);
   const card = await js(`(() => { const l = document.querySelector('#chat-timeline').getBoundingClientRect(); const r = document.querySelector('.ev.req.open').getBoundingClientRect(); return r.top >= l.top && r.bottom <= l.bottom; })()`);
   assert.ok(card);
+  // Stopping an approval must not send or discard either the draft or the queue.
+  await say('leave this in the queue');
+  await waitFor("document.querySelector('#composer .pending-item')");
+  await write('unsent draft');
+  assert.ok(await js("document.querySelector('#composer [data-steer]').hidden"));
+  assert.deepEqual(await action(), ['queue', 'Queue · Enter', sendRight, 1]);
+  await js("document.querySelector('#composer [data-input]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  await waitFor("document.querySelector('#composer [data-icon=send]') && document.querySelector('#composer [data-now]')");
+  assert.deepEqual(await button(), [false, 'Send · Enter', '', 28, 28]);
+  assert.equal(await js("document.querySelector('#composer [data-input]').value"), 'unsent draft');
+  assert.equal(await js("document.querySelector('#composer .pending-item .ptext').textContent"), 'leave this in the queue');
   assert.deepEqual(errors, []);
   console.log('follow: passed');
   app.exit(0);

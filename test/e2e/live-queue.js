@@ -91,6 +91,8 @@ app.once('browser-window-created', (_e, win) => {
     await js(`$('${queued}').click()`);
     await wait("$('#chat-timeline .working .dot.queued')");
     assert.match(await js("return $('#chat-timeline .working').textContent"), /Edit introduction/);
+    assert.equal(await js("return $('#composer [data-send][data-icon=stop]').getAttribute('aria-label')"), 'Cancel queued turn · Esc');
+    assert.equal(await js("return all('#composer .send-btn').length"), 1);
     await js(`await api.tasks.stop('${writer.id}'); $('[data-view=live]').click()`);
     await wait(`(await api.tasks.list()).find(t => t.id === '${folder.id}').status === 'done'`);
     await wait(`!$('[data-gid="s:Queued"]') && !$('[data-view=live] .rail-badge')`);
