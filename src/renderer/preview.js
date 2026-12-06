@@ -40,6 +40,7 @@ const LINES = {
   reload: '<path d="M20 11a8 8 0 1 0-2.3 6M20 5v6h-6"/>',
   note: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Zm0 0v6h6M8 13h8M8 17h5"/>',
   chat: '<path d="M4 4h16v13H9l-5 4Z"/>',
+  tune: '<path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/>',
   more: '<path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6"/>',
   chevron: '<path d="m8 10 4 4 4-4"/>',
   history: '<path d="M4 12a8 8 0 1 0 2.5-5.8M4 4.5V9h4.5M12 8v4.5l3 1.7"/>',

@@ -23,6 +23,10 @@
 .page-when { color: var(--text-2); }
 .page-state.state-waiting, .project-card .state-waiting { color: var(--needs-text); }
 .page-state.state-queued, .page-state.state-stopping { color: var(--text-2); }
+/* In the sidebar the dots lead to this page, so its own menu says what it is. */
+.page-options { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 28px; margin-left: 4px; background: var(--bg-2); color: var(--text-2); }
+.page-options:hover { background: var(--bg-3); color: var(--text); }
+.page-options .ui-ico { width: 15px; height: 15px; }
 .project-pin .ui-ico { width: 16px; height: 16px; }
 .project-pin[aria-pressed=true] { color: var(--accent-2); }
 .project-pin[aria-pressed=true] svg { fill: currentColor; }

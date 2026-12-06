@@ -198,7 +198,7 @@ export function createProjects({ api, state, el, modal, attempt, toast, ago, til
   // ---------- one project ----------
 
   const pinButton = (p) => `<button class="icon-btn project-pin" data-do="pin" aria-pressed="${!!p.pinned}" title="${p.pinned ? 'Remove from sidebar' : 'Keep in sidebar'}" aria-label="Keep ${esc(p.name)} in the sidebar">${uiIcon('pin')}</button>`;
-  const headHtml = (p) => `<h1>${esc(p.name)}</h1>${pinButton(p)}<button class="icon-btn" data-do="more" title="More" aria-label="More">${uiIcon('more')}</button>`;
+  const headHtml = (p) => `<h1>${esc(p.name)}</h1>${pinButton(p)}<button class="btn small page-options" data-do="more" title="Color, name and other options" aria-haspopup="menu">${uiIcon('tune')}<span>Options</span></button>`;
 
   function aboutHtml(p) {
     const files = (p.sources || []).length;
