@@ -342,23 +342,13 @@ async function drive(win) {
   await shot('i2-usage-ages');
   await js(`document.body.click()`);
 
-  // --- History: continue a Codex CLI session as a task, with its transcript shown first.
-  await js(`document.querySelector('[data-view=history]').click()`);
-  await sleep(1000);
-  report.histCount = await js(`document.querySelectorAll('#hist-list .item').length`);
-  await js(`[...document.querySelectorAll('#hist-list .item')].find(e => e.textContent.includes('synctex')).click()`);
-  await sleep(500);
-  await shot('j-history');
-  for (const where of ['#hist-list', '#hist-main .facts']) {
-    const m = await marks(where);
-    if (!m.length || m.some(([label, text, svg]) => !label || text || !svg)) throw new Error(`${where}: expected marks without names, got ${JSON.stringify(m)}`);
-  }
-  await js(`document.querySelector('#h-task').click()`);
-  await sleep(300);
-  await js(`(() => { const m = document.querySelector('.modal'); m.querySelector('#m-prompt').value = 'Now add the inverse search keybinding'; m.querySelector('[data-ok]').click(); })()`);
-  await waitFor(`document.querySelector('#view-chat.active #chat-timeline .ev.imported') && document.querySelectorAll('#chat-timeline .ev.text:not(.imported)').length && ${IDLE}`);
-  await shot('j2-continued');
-  report.continued = await js(`({ imported: document.querySelectorAll('#chat-timeline .ev.imported').length, reply: [...document.querySelectorAll('#chat-timeline .ev.text:not(.imported)')].pop()?.textContent.trim().slice(0, 100) })`);
+  // --- A Codex CLI session run outside Olympus is found in the sidebar search, and can be read.
+  await js(`(() => { const i = document.querySelector('#session-search'); i.focus(); i.value = 'inverse search'; i.dispatchEvent(new Event('input')); document.querySelector('.search-outside').click(); })()`);
+  await waitFor(`document.querySelector('[data-action=outside]')`);
+  await js(`document.querySelector('[data-action=outside]').click()`);
+  await waitFor(`document.querySelector('#view-outside.active .outside-talk')?.textContent.includes('via synctex')`);
+  await shot('j-outside');
+  await js(`document.querySelector('#session-search').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   await js(`document.querySelector('[data-view=settings]').click()`);
   await sleep(600);
   await shot('k-settings');

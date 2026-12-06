@@ -275,8 +275,10 @@ async function drive(win) {
   assert.deepEqual(await side(), [['read the survey', 'Reading']]);
   // The sidebar search still finds what is not listed.
   await fill('#session-search', 'reading');
-  assert.deepEqual(await texts('.project-name'), ['Reading']);
+  await waitFor(`document.querySelectorAll('.found-row').length === 2`);
+  assert.deepEqual(await texts('.found-title'), ['Reading', 'read the survey']);
   await fill('#session-search', '');
+  await waitFor(`!document.querySelector('.found-row')`);
 
   // An archived session leaves the sidebar and is folded away on the page, from where it comes back.
   await js(`document.querySelector('[data-session="${first.id}"] .session-open').click()`);

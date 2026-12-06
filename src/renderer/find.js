@@ -2,15 +2,7 @@
 // where one word can turn up hundreds of times. Marks are painted over the text (CSS highlights), so
 // the conversation itself is not touched and can be drawn again underneath.
 import { uiIcon } from './preview.js';
-
-// Where `query` is in `text`: [[start, end], …]. Case does not matter, and any space or line break
-// in the text matches a space.
-export function matches(text, query) {
-  const words = query.trim().split(/\s+/).filter(Boolean);
-  if (!words.length) return [];
-  const re = new RegExp(words.map((w) => w.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')).join('\\s+'), 'giu');
-  return [...text.matchAll(re)].map((m) => [m.index, m.index + m[0].length]);
-}
+import { matches } from '../text-match.mjs';
 
 // Text that runs on over bold, links and code is one piece; a new paragraph or table cell is not.
 const BLOCKS = 'p, li, pre, h1, h2, h3, h4, h5, h6, td, th, blockquote, .file-chip, .bubble > div, .bubble, .md';
@@ -155,9 +147,21 @@ export function createFind({ main, name, thread, leave }) {
     input.select();
   }
 
+  // From the sidebar search: show this text in message `key`, without taking the keyboard.
+  function show(query, key) {
+    if (!thread()) return;
+    bar.hidden = false;
+    slot.classList.add('room');   // the first message would be under the bar
+    input.value = query;
+    refresh();
+    if (!found.length) { close(false); return; }   // only in something that is not shown
+    go(Math.max(0, found.findIndex((f) => f.key === key)));
+  }
+
   function close(back = true) {
     if (!isOpen()) return;
     bar.hidden = true;
+    slot.classList.remove('room');
     resized.disconnect();
     found = [];
     now = -1;
@@ -179,5 +183,5 @@ export function createFind({ main, name, thread, leave }) {
   bar.querySelector('.find-next').onclick = () => step(1);
   bar.querySelector('.find-close').onclick = () => close();
 
-  return { open, close, refresh, step, isOpen };
+  return { open, show, close, refresh, step, isOpen };
 }

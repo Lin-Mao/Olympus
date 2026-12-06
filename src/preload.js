@@ -118,7 +118,6 @@ contextBridge.exposeInMainWorld('olympus', {
     release: (id) => call('tasks:release', id),
     removePending: (id, pid) => call('tasks:removePending', id, pid),
     sendPendingNow: (id, pid) => call('tasks:sendPendingNow', id, pid),
-    continueSession: (opts) => call('tasks:continueSession', opts),
     onUpdate: (fn) => on('task:update', fn),
     onEvent: (fn) => on('task:event', fn),
     onRemoved: (fn) => on('task:removed', fn),
@@ -155,9 +154,9 @@ contextBridge.exposeInMainWorld('olympus', {
     thumb: (id, rel, v) => call('preview:thumb', id, rel, v),
     exportPdf: (id, rel, v) => call('preview:exportPdf', id, rel, v),
   },
-  history: {
-    list: () => call('history:list'),
-    transcript: (file, agent) => call('history:transcript', file, agent),
-    search: (files, q) => call('history:search', files, q),
+  search: {
+    own: (query) => call('search:own', query),
+    outside: (query) => call('search:outside', query),
+    open: (file, agent, at) => call('search:open', file, agent, at),
   },
 });

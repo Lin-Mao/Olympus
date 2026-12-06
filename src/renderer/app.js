@@ -2,6 +2,7 @@ import { createLibrary } from './library.js';
 import { mountQuickAsk } from './quick-ask.js';
 import { createProjects } from './projects.js';
 import { createNotes } from './notes.js';
+import { createOutside } from './outside.js';
 import { isBusy } from '../session-pins.mjs';
 import { mountMemory, memoryDialog, saveSelection } from './memory-ui.js';
 import { mountProfile } from './profile.js';
@@ -48,7 +49,6 @@ const state = {
   terms: new Map(),           // term id -> { info, term, fit, pane }
   activeTerm: null,           // the terminal you are in, if any
   notes: new Map(),           // note id -> its row in the list
-  hist: { sessions: [], agent: 'all', query: '', hits: null, selected: null, loading: false },
 };
 
 // ---------- utilities ----------
@@ -124,6 +124,7 @@ function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false } = {}) {
 const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession,
   openProject: id => workspace.project(id), projects: () => projects, showProjects: () => setView('projects'),
   termsChanged: () => workspace.othersChanged(), activeChat: () => workspace.activeChat(),
+  projectOf: (s) => projectOf(s), outside: () => outside,
 });
 const projects = createProjects({
   api, state, el: $('#projects-main'), modal, attempt, toast, ago, tilde, openSession, openMemory, openPage: newSession,
@@ -150,28 +151,31 @@ function setView(v) {
   if (v === 'projects') projects.showAll();
   if (before === 'notes' && v !== 'notes') notes.exit();
   if (v === 'notes') notes.enter();
-  if (v === 'history' && !state.hist.sessions.length) loadHistory();
   if (v === 'settings') renderSettings();
   live.render();
 }
 
+// A session belongs to a project when it is one of Olympus's in that project, or runs in the project's folder.
+function projectOf(r) {
+  if (r.projectId) return library.project(r.projectId) || null;
+  const cwd = r.cwd || '';
+  return (state.projects || []).find((p) => p.cwd && (cwd === p.cwd || cwd.startsWith(p.cwd.replace(/\/?$/, '/')))) || null;
+}
+
+const outside = createOutside({
+  api, el: $('#view-outside'), attempt, toast, tilde, projectOf,
+  openProject: (id) => workspace.project(id), show: () => setView('outside'),
+});
+
 const live = createLive({
   el: $('#live-main'), badgeButton: $('.rail-btn[data-view="live"]'), tilde, agentLabel,
   isOpen: () => state.view === 'live',
-  // A session belongs to a project when it is one of Olympus's in that project, or runs in the project's folder.
-  projectOf: (r) => {
-    if (r.projectId) return library.project(r.projectId) || null;
-    const cwd = r.cwd || '';
-    return (state.projects || []).find((p) => p.cwd && (cwd === p.cwd || cwd.startsWith(p.cwd.replace(/\/?$/, '/')))) || null;
-  },
+  projectOf,
   // Olympus's own sessions open in place; others can only be read, so show their transcript.
   open: async (r) => {
     if (r.openId) { openSession(r.openId); return; }
     if (!r.file) { toast('This session has no messages yet.'); return; }
-    await loadHistory();
-    if (!state.hist.sessions.some((s) => s.file === r.file)) { toast('This session has no messages yet.'); return; }
-    setView('history');
-    selectSession(r.file);
+    await outside.open(r);
   },
 });
 api.live.onUpdate(live.update);
@@ -191,10 +195,11 @@ function newSession(projectId = null) {
   library.reveal(pid);
 }
 
-function openSession(id) {
+// found: words to show in it, after a search.
+function openSession(id, found) {
   if (state.tasks.has(id)) {
     setView('chat');
-    selectConv(id);
+    selectConv(id, found);
   } else if (state.terms.has(id)) {
     setView('chat');
     workspace.openTerm(id);
@@ -330,8 +335,9 @@ document.addEventListener('keydown', (e) => {
   if (state.view === 'chat' && (state.info.platform !== 'darwin' || e.metaKey) && workspace.shortcut(e)) return;
   if (e.key === '2') { e.preventDefault(); setView(state.view === 'notes' ? 'chat' : 'notes'); return; }
   if (state.view === 'notes' && !e.shiftKey && ['n', 'f'].includes(e.key.toLowerCase())) { e.preventDefault(); if (e.key.toLowerCase() === 'n') notes.add(); else notes.find(); return; }
-  const view = { 4: 'history', 5: 'live', ',': 'settings' }[e.key];
+  const view = { 5: 'live', ',': 'settings' }[e.key];
   if (view) { e.preventDefault(); setView(view); }
+  if (state.view === 'outside' && e.key.toLowerCase() === 'f') { e.preventDefault(); outside.find.open(); }
   if (e.key === '1') { e.preventDefault(); newSession(currentProject()); }
   if (e.key.toLowerCase() === 'n' && !e.shiftKey) { e.preventDefault(); newSession(); }
   if (e.key.toLowerCase() === 'k') { e.preventDefault(); workspace.showRail(); $('#session-search').focus(); }
@@ -444,8 +450,8 @@ const workspace = createWorkspace({
 });
 quoteSelection();
 
-function selectConv(id) {
-  workspace.select(id, id === 'new' ? state.newConv.projectId : state.tasks.get(id)?.projectId);
+function selectConv(id, found) {
+  workspace.select(id, id === 'new' ? state.newConv.projectId : state.tasks.get(id)?.projectId, undefined, found);
 }
 
 const eventLoads = new Map();
@@ -610,7 +616,7 @@ function createChatPane(main, pane) {
       const kept = [...state.shelf.values()].filter((a) => a.sessionId === t.id).length;
       const confirmation = modal('Delete conversation?', `
       <p>“${esc(t.title)}” and its saved file versions will be deleted from Olympus. This cannot be undone.</p>
-      <p class="muted">Attachments go to the Trash.${t.worktree?.removed ? '' : ` Files in <code>${esc(tilde(t.cwd))}</code> are kept.`} ${agentLabel(t.agent)}’s own transcript stays in History.${t.archived ? '' : ' To only clear it from the sidebar, archive it instead.'}${kept ? ` ${kept === 1 ? 'Its document' : `Its ${kept} documents`} in Artifacts will stay, with every version.` : ''}</p>
+      <p class="muted">Attachments go to the Trash.${t.worktree?.removed ? '' : ` Files in <code>${esc(tilde(t.cwd))}</code> are kept.`} ${agentLabel(t.agent)}’s own transcript stays on this computer, where search can find it outside Olympus.${t.archived ? '' : ' To only clear it from the sidebar, archive it instead.'}${kept ? ` ${kept === 1 ? 'Its document' : `Its ${kept} documents`} in Artifacts will stay, with every version.` : ''}</p>
       <div data-affected></div>`, {
         okLabel: 'Delete', danger: true,
         onOk: async back => (await attempt(async () => {
@@ -1642,7 +1648,7 @@ async function closeTerm(id) {
     library.render();
   };
   if (t.info.exited || !await api.terms.busy(id).catch(() => true)) { doClose(); return; }
-  modal('Close terminal?', `<p class="muted">${t.info.kind === 'shell' ? 'The command running in it will be stopped.' : `This ends the running ${agentLabel(t.info.kind)} session. Its conversation stays on this computer and can be resumed.`}</p>`, { okLabel: 'Close', danger: true, onOk: doClose });
+  modal('Close terminal?', `<p class="muted">${t.info.kind === 'shell' ? 'The command running in it will be stopped.' : `This ends the running ${agentLabel(t.info.kind)} session. Its conversation stays on this computer, and search can find it outside Olympus.`}</p>`, { okLabel: 'Close', danger: true, onOk: doClose });
 }
 
 const earlyOutput = new Map();   // terminal id -> what arrived before it was mounted here
@@ -1658,136 +1664,6 @@ api.terms.onExit((id, code) => {
   library.render();
   t.term.write(`\r\n\x1b[2m[process exited with code ${code}]\x1b[0m\r\n`);
 });
-
-// =====================================================================
-// History
-// =====================================================================
-
-async function loadHistory() {
-  state.hist.loading = true;
-  renderHistList();
-  const r = await attempt(() => api.history.list());
-  state.hist.loading = false;
-  if (r) state.hist.sessions = r.sessions;
-  renderHistList();
-}
-
-function filteredSessions() {
-  const { sessions, agent, query, hits } = state.hist;
-  const q = query.trim().toLowerCase();
-  return sessions.filter((s) => {
-    if (agent !== 'all' && s.agent !== agent) return false;
-    if (hits) return hits.has(s.file);
-    if (!q) return true;
-    return (s.title || '').toLowerCase().includes(q) || (s.cwd || '').toLowerCase().includes(q) || (s.firstMessage || '').toLowerCase().includes(q);
-  });
-}
-
-function renderHistList() {
-  const list = $('#hist-list');
-  if (state.hist.loading) { list.innerHTML = '<div class="empty-note">Scanning session files…</div>'; return; }
-  const rows = filteredSessions();
-  if (!state.hist.sessions.length) {
-    const src = state.info?.sources;
-    list.innerHTML = `<div class="empty-note">No sessions found.<br><br>Olympus reads what the CLIs save on disk:<br><code>${esc(tilde(src?.claude || '~/.claude/projects'))}</code><br><code>${esc(tilde(src?.codex || '~/.codex/sessions'))}</code><br><br>Chats in the Claude or ChatGPT apps live on their servers, so they never appear here.</div>`;
-    return;
-  }
-  if (!rows.length) { list.innerHTML = '<div class="empty-note">No matches.</div>'; return; }
-  list.innerHTML = rows.slice(0, 500).map((s) => {
-    const snip = state.hist.hits?.get(s.file);
-    return `<div class="item ${state.hist.selected === s.file ? 'selected' : ''}" data-file="${esc(s.file)}">
-      <div class="body">
-        <div class="title">${esc(s.title)}</div>
-        <div class="meta">${agentMark(s.agent)}<span>${ago(s.updatedAt)}</span><span>·</span><span class="path">${esc(tilde(s.cwd || ''))}</span></div>
-        ${snip ? `<div class="snippet">${highlight(snip, state.hist.query)}</div>` : ''}
-      </div></div>`;
-  }).join('');
-  $$('.item', list).forEach((el) => { el.onclick = () => selectSession(el.dataset.file); });
-}
-
-function highlight(text, q) {
-  const e = esc(text);
-  if (!q) return e;
-  const i = e.toLowerCase().indexOf(esc(q).toLowerCase());
-  return i < 0 ? e : `${e.slice(0, i)}<mark>${e.slice(i, i + esc(q).length)}</mark>${e.slice(i + esc(q).length)}`;
-}
-
-async function selectSession(file) {
-  state.hist.selected = file;
-  renderHistList();
-  const s = state.hist.sessions.find((x) => x.file === file);
-  const main = $('#hist-main');
-  main.innerHTML = `
-    <div class="hist-head">
-      <h1>${esc(s.title)}</h1>
-      <div class="facts">${agentMark(s.agent)}<span>${esc(tilde(s.cwd || 'unknown folder'))}</span>${s.gitBranch ? `<span>⎇ ${esc(s.gitBranch)}</span>` : ''}<span>${new Date(s.updatedAt).toLocaleString()}</span><span>${bytes(s.size)}</span></div>
-      <div class="actions">
-        <button class="btn primary small" id="h-resume" ${s.cwd ? '' : 'disabled'}>Resume in terminal</button>
-        <button class="btn small" id="h-task" ${s.cwd ? '' : 'disabled'}>Continue in Olympus</button>
-        <button class="btn small ghost" id="h-file">Show session file</button>
-      </div>
-    </div>
-    <div class="transcript" id="h-tr"><div class="muted">Loading…</div></div>`;
-  $('#h-resume').onclick = () => openTerminal({ kind: s.agent, cwd: s.cwd, resumeId: s.sessionId, title: `${agentLabel(s.agent)} · ${s.title}` });
-  $('#h-file').onclick = () => api.reveal(s.file);
-  $('#h-task').onclick = () => modal('Continue in Olympus', `
-      <p class="muted" style="margin-top:0">Picks up this conversation in <code>${esc(tilde(s.cwd))}</code> and keeps it going in Olympus. Close any terminal still running it first.</p>
-      <label class="field"><span>Project</span><select id="m-project">${library.options(null)}</select></label>
-      <textarea id="m-prompt" rows="5" placeholder="What should happen next?"></textarea>
-      <label class="field" style="margin-top:10px"><span>Permissions</span><select id="m-aut">${permissionOptions(state.settings.defaultAutonomy)}</select></label>`, {
-    okLabel: 'Continue',
-    onOk: async (m) => {
-      const prompt = $('#m-prompt', m).value.trim();
-      if (!prompt) { toast('Write what should happen next.'); return false; }
-      if ($('#m-aut', m).value === 'full' && !confirm('Full access turns off permission checks and the sandbox. Continue?')) return false;
-      const task = await attempt(() => api.tasks.continueSession({ file: s.file, projectId: $('#m-project', m).value || null, prompt, agent: s.agent, cwd: s.cwd, sessionId: s.sessionId, autonomy: $('#m-aut', m).value, title: s.title }));
-      if (!task) return false;
-      state.tasks.set(task.id, task);
-      setView('chat');
-      selectConv(task.id);
-      library.reveal(task.projectId);
-      return true;
-    },
-  });
-
-  const items = await attempt(() => api.history.transcript(file, s.agent));
-  if (state.hist.selected !== file) return;
-  const tr = $('#h-tr');
-  if (!items || !items.length) { tr.innerHTML = '<div class="muted">No readable messages in this session.</div>'; return; }
-  tr.innerHTML = items.map((it) => {
-    if (it.role === 'user') return `<div class="tr user"><div class="bubble">${renderMessage(it.text)}</div></div>`;
-    if (it.role === 'assistant') return `<div class="tr assistant md">${renderMarkdown(it.text)}</div>`;
-    if (it.role === 'tool') return `<div class="tr tool">▸ ${esc(it.text)}</div>`;
-    return `<div class="tr note">${esc(it.text)}</div>`;
-  }).join('');
-  tr.scrollTop = tr.scrollHeight;
-}
-
-$$('#hist-filter button').forEach((b) => {
-  b.onclick = () => {
-    state.hist.agent = b.dataset.agent;
-    $$('#hist-filter button').forEach((x) => x.classList.toggle('active', x === b));
-    renderHistList();
-  };
-});
-$('#hist-search').oninput = (e) => { state.hist.query = e.target.value; state.hist.hits = null; renderHistList(); };
-$('#hist-search').onkeydown = (e) => { if (e.key === 'Enter') $('#hist-deep').click(); };
-$('#hist-refresh').onclick = loadHistory;
-$('#hist-deep').onclick = async () => {
-  const q = state.hist.query.trim();
-  if (!q) return toast('Type something to search for first.');
-  const files = state.hist.sessions.filter((s) => state.hist.agent === 'all' || s.agent === state.hist.agent).map((s) => s.file);
-  $('#hist-deep').disabled = true;
-  $('#hist-deep').textContent = 'Searching…';
-  const hits = await attempt(() => api.history.search(files, q));
-  $('#hist-deep').disabled = false;
-  $('#hist-deep').textContent = 'Search inside sessions';
-  if (hits) {
-    state.hist.hits = new Map(hits.map((h) => [h.file, h.snippet]));
-    renderHistList();
-    toast(`${hits.length} session${hits.length === 1 ? '' : 's'} mention "${q}"`);
-  }
-};
 
 // =====================================================================
 // Settings
@@ -1878,7 +1754,7 @@ async function renderSettings() {
       <label class="field"><span>While sessions work, ask the accounts for usage at most every (minutes)</span><input class="input" type="number" min="0" max="1440" data-k="usageCheckMinutes" value="${s.usageCheckMinutes ?? 10}" style="width:100px"><div class="hint">Readings that arrive during your conversations are free and always shown. Olympus also asks when you open the usage panel and the last check is over 5 minutes old, and every 5 minutes once a limit is 80% used. It never asks while all sessions are idle. 0 means only when you press Refresh; 5 is the shortest. After a "too many requests" answer it waits, then checks at most once an hour for a day.</div></label>
       <label class="field check"><input type="checkbox" data-k="claudeUsagePolling" ${s.claudeUsagePolling ? 'checked' : ''}> <span>Ask Anthropic for Claude plan usage with Claude Code's sign-in</span></label>
       <p class="hint">Reads the sign-in Claude Code saved (macOS may ask once to allow access to the Keychain item "Claude Code-credentials") and asks Anthropic's usage endpoint, the same one Claude Code and Orca use. It is not a documented API and may change. When off, Olympus still shows the limits Claude reports during your conversations. Codex usage comes from <code>codex app-server</code> with Codex's own sign-in.</p>
-      <h2>Session history sources</h2>
+      <h2>Sessions outside Olympus</h2>
       <p class="hint"><code>${esc(info.sources?.claude || '')}</code><br><code>${esc(info.sources?.codex || '')}</code><br>Set <code>CLAUDE_CONFIG_DIR</code> or <code>CODEX_HOME</code> in your shell profile to change these.</p>
       <p class="hint">App data: <code>${esc(info.dataDir || '')}</code></p>
     </section>

@@ -11,7 +11,7 @@ A local desktop workspace for Claude Code and Codex, built around long-running c
 - **Notes** (⌘2): ideas, to-dos and things to come back to, for you only. They are never sent to an agent.
 - **Live**: every open Claude Code and Codex session on this computer, in Olympus or any terminal: which need you, which are running a tool or waiting on the model, and the last hour as colored blocks.
 - **Session cards**: each session keeps a one-line summary of your last request and one of the result, shown in Live and in the sidebar's tooltips.
-- **History**: browse and search sessions the CLIs saved on disk (`~/.claude/projects`, `~/.codex/sessions`), resume one in a terminal, or continue it in Olympus.
+- **Search**: find what was said in any session from the sidebar, including sessions the CLIs saved on disk (`~/.claude/projects`, `~/.codex/sessions`).
 - **Usage** in the status bar shows your Claude and Codex plan limits and when they reset. The stacked icon in a chat header shows cumulative session tokens. Hover or click for uncached input, cached input and output. Sessions without a complete cache breakdown show combined input and output.
 
 Each conversation keeps one agent process for as long as you talk to it. **Send**, **Stop** and **Queue** share one button. While a turn is running, an empty composer shows the stop square. Adding text or an attachment switches it to **Queue**. Enter queues the follow-up and ⌘Enter (Ctrl+Enter on Windows and Linux) steers the current turn. Esc stops work or cancels a queued start without clearing your draft or pending messages. When the agent asks for permission or needs an answer, respond in the conversation. An idle agent is put to sleep after an hour and wakes with the full conversation on your next message.
@@ -22,7 +22,9 @@ Olympus uses the sign-ins you already have, so it runs on your existing subscrip
 
 ## Projects and sessions
 
-Click the pencil icon in the sidebar’s top bar for a standalone **New session** (⌘N or Ctrl+N), or use **+** beside a project to start there. The lightning bubble opens **Quick Ask**. The sidebar toggle stays at the left edge of the workspace when the sidebar is closed. **Terminals**, **History** and **Settings** are at the bottom of the sidebar. Search the sidebar by title, project, provider or folder with ⌘K or Ctrl+K. **History** also searches the contents of saved CLI transcripts.
+Click the pencil icon in the sidebar’s top bar for a standalone **New session** (⌘N or Ctrl+N), or use **+** beside a project to start there. The lightning bubble opens **Quick Ask**. The sidebar toggle stays at the left edge of the workspace when the sidebar is closed. **Live**, **Terminals** and **Settings** are at the bottom of the sidebar.
+
+**Search sessions** (⌘K or Ctrl+K) looks in titles, project names and what you and the agents said, not in command output. A result opens the conversation at the first match, with the others in its find bar. The button in the search box adds sessions run outside Olympus, which you can read but not continue here; their header leads to the project they belong to. With no words typed it lists the latest of them. Esc ends the search. Nothing is sent to a model.
 
 **Quick Ask** (⇧⌘N or Ctrl+Shift+N) can search the web and read public pages when needed. Search terms and URLs may reach external services. Minimize the panel to keep working. A green dot means a reply is in progress, blue marks an unread answer, and red indicates an error. The purple background means you can return to the conversation. Closing the panel discards it. Choose **Save as chat** to keep it in Recents.
 

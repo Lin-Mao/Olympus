@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="live.css">
   <link rel="stylesheet" href="profile.css">
   <link rel="stylesheet" href="memory.css">
+  <link rel="stylesheet" href="search.css">
   <link rel="stylesheet" href="projects.css">
   <link rel="stylesheet" href="preview.css">
   <link rel="stylesheet" href="workspace.css">
@@ -35,8 +36,6 @@
           <svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Zm0 0v6h6M8 13h8M8 17h5"/></svg>Notes</button>
         <button class="rail-btn" data-view="live" title="What every session is doing (⌘5)">
           <svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Live</button>
-        <button class="rail-btn" data-view="history" title="CLI history (⌘4)">
-          <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2"/></svg>History</button>
         <button class="rail-btn" data-view="settings" title="Settings (⌘,)">
           <svg viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>Settings</button>
       </div>
@@ -62,26 +61,8 @@
       <main class="main" id="live-main"></main>
     </section>
 
-    <!-- History -->
-    <section class="view" id="view-history">
-      <aside class="sidebar wide">
-        <div class="sidebar-head col">
-          <div class="row">
-            <h2>History</h2>
-            <button id="hist-refresh" class="btn small ghost" title="Rescan">Refresh</button>
-          </div>
-          <div class="seg" id="hist-filter">
-            <button class="active" data-agent="all">All</button>
-            <button data-agent="claude" data-icon="claude">Claude</button>
-            <button data-agent="codex" data-icon="codex">Codex</button>
-          </div>
-          <input id="hist-search" class="input" placeholder="Filter by title, folder or first message">
-          <button id="hist-deep" class="btn small ghost">Search inside sessions</button>
-        </div>
-        <div id="hist-list" class="list"></div>
-      </aside>
-      <main class="main" id="hist-main"></main>
-    </section>
+    <!-- A session run outside Olympus, read only -->
+    <section class="view" id="view-outside"></section>
 
     <!-- Settings -->
     <section class="view" id="view-settings">

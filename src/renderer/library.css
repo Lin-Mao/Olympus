@@ -124,9 +124,6 @@
 .size.over { color: var(--err); }
 #remove-project { margin-right: auto; }
 @media (max-width: 1150px) {
-  #view-history .sidebar { width: 268px; }
-  .hist-head .actions, .hist-head .facts { flex-wrap: wrap; }
-  .hist-head .facts .path { overflow-wrap: anywhere; }
   #rail .rail-btn { font-size: 12px; gap: 3px; }
 }
 

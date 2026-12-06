@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const found = async (text, query) => {
-  const { matches } = await import('../src/renderer/find.js');
+  const { matches } = await import('../src/text-match.mjs');
   return matches(text, query).map(([a, b]) => text.slice(a, b));
 };
 

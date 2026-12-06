@@ -8,6 +8,7 @@ const { TaskManager } = require('./tasks');
 const { ActivityStore } = require('./activity');
 const { TerminalManager } = require('./terminals');
 const history = require('./history');
+const { SessionSearch } = require('./search');
 const { getEnv, resolveAgents } = require('./env');
 const { UsageService } = require('./usage');
 const { ModelCatalog } = require('./models');
@@ -273,13 +274,6 @@ app.whenReady().then(async () => {
   handle('tasks:release', (id) => tasks.releaseForTerminal(id));
   handle('tasks:removePending', (id, pid) => tasks.removePending(id, pid));
   handle('tasks:sendPendingNow', (id, pid) => tasks.sendPendingNow(id, pid));
-  handle('tasks:continueSession', async (opts) => {
-    // Continue a CLI session from History: show its transcript, then resume it.
-    const imported = history.transcript(opts.file, opts.agent).filter((i) => i.role !== 'note').map((i) => (
-      i.role === 'user' ? { kind: 'user', text: i.text } : i.role === 'assistant' ? { kind: 'text', text: i.text } : { kind: 'note', text: i.text }
-    ));
-    return tasks.create({ ...opts, importedEvents: imported });
-  });
 
   // Usage
   handle('usage:get', () => usage.get());
@@ -317,10 +311,11 @@ app.whenReady().then(async () => {
   ipcMain.on('term:write', (_e, id, data) => terms.write(id, data));
   ipcMain.on('term:resize', (_e, id, cols, rows) => terms.resize(id, cols, rows));
 
-  // History
-  handle('history:list', async () => history.listSessions(await getEnv()));
-  handle('history:transcript', (file, agent) => history.transcript(file, agent));
-  handle('history:search', async (files, q) => history.searchContent(files, q));
+  // Search in sessions, Olympus's own and those the CLIs saved on their own
+  const search = new SessionSearch({ tasks, getEnv });
+  handle('search:own', (query) => search.own(query));
+  handle('search:outside', (query) => search.outside(query));
+  handle('search:open', (file, agent, at) => history.open(file, agent, at));
 
   // Make sure the default task folder exists.
   fs.mkdirSync(settings.get().taskRoot, { recursive: true });

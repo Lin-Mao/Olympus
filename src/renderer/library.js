@@ -3,6 +3,7 @@ import { esc } from './md.js';
 import { agentMark } from './icons.js';
 import { cardText } from './session-card.js';
 import { hasDraft } from './draft.js';
+import { createSessionSearch } from './session-search.js';
 import { treeMark } from './worktree.js';
 import { compareProjects, compareSessions, inRecents, messageTime } from '../session-pins.mjs';
 
@@ -19,25 +20,26 @@ const icons = {
 };
 function icon(name) { return `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`; }
 
-export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, termsChanged, openProject, projects: pages, showProjects, activeChat }) {
+export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, termsChanged, openProject, projects: pages, showProjects, activeChat, projectOf, outside }) {
   const list = $('#session-list');
-  const search = $('#session-search');
   const folded = new Set();
   const updating = new Set();
   const project = (id) => state.projects.find((p) => p.id === id);
   const projects = () => [...state.projects].sort(compareProjects);
   let dragged = null;   // the project being moved
+  const input = $('#session-search');
+  const search = createSessionSearch({ api, state, box: input.closest('.library-search'), input, ago, attempt, projects, projectOf, changed: render });
 
   function options(selected) {
     return '<option value="">No project</option>' + projects().map((p) =>
       `<option value="${p.id}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
   }
 
-  const selectedId = () => (state.view === 'chat' ? state.activeTerm || state.conv.selected : null);
+  const selectedId = () => (state.view === 'chat' ? state.activeTerm || state.conv.selected : state.view === 'outside' ? outside().current() : null);
 
   function reveal(id) {
     folded.delete(id);
-    search.value = '';
+    search.clear();
     render();
     $('.session-row.selected', list)?.scrollIntoView({ block: 'nearest' });
   }
@@ -87,18 +89,15 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     syncSummaryButton();
     pages().refresh();
     if (dragged) return;   // drawing the list again would end the drag; it is drawn when that ends
-    const q = search.value.toLowerCase().trim();
+    if (search.active()) { draw(search.html(selectedId())); return; }
     const groups = new Map([[null, []]]);
-    const archived = [];
     const sessions = [...state.tasks.values(), ...Array.from(state.terms.values(), ({ info }) =>
       ({ ...info, terminal: true, agent: info.kind, status: info.exited ? 'exited' : 'live' }))];
     sessions.sort(compareSessions);
     for (const t of sessions) {
       const p = project(t.projectId);
-      if (q && ![t.title, ...(t.titleAliases || []), t.agent, t.terminal ? 'terminal' : 'session', t.cwd, ...(t.addDirs || []), p?.name, t.card?.goal, t.card?.progress].some((v) => v?.toLowerCase().includes(q))) continue;
-      if (t.archived) { archived.push(t); continue; }
-      // While searching, every match is listed under its project.
-      const key = p && (p.pinned || q) ? p.id : null;
+      if (t.archived) continue;   // on the page of its project, and in search
+      const key = p?.pinned ? p.id : null;
       if (p && !key && !inRecents(t) && t.id !== selectedId()) continue;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(t);
@@ -109,15 +108,14 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     </div>`;
     let shown = 0;
     for (const p of projects()) {
-      if (!p.pinned && !q) continue;
+      if (!p.pinned) continue;
       const members = groups.get(p.id) || [];
-      if (q && !members.length && !p.name.toLowerCase().includes(q)) continue;
       shown++;
-      const expanded = !folded.has(p.id) || !!q;
+      const expanded = !folded.has(p.id);
       const foldLabel = expanded ? 'Collapse sessions' : 'Expand sessions';
       const waiting = members.filter((t) => t.status === 'waiting').length;
       html += `<div class="project-block" data-project="${p.id}">
-        <div class="project-row" draggable="${!q}"${p.color ? ` data-project-color="${esc(p.color)}"` : ''}>
+        <div class="project-row" draggable="true"${p.color ? ` data-project-color="${esc(p.color)}"` : ''}>
           <button class="project-fold" data-action="fold" aria-expanded="${expanded}" title="${foldLabel}" aria-label="${foldLabel} in ${esc(p.name)}">${icon(expanded ? 'folderOpen' : 'folder')}</button>
           <button class="project-toggle" data-action="workspace" aria-current="${state.projectId === p.id && state.view === 'chat'}" title="Open ${esc(p.name)}">
             <span class="project-name">${esc(p.name)}</span>
@@ -130,14 +128,15 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
           '<button class="empty-project" data-action="new">+ New session</button>'}</div>` : ''}
       </div>`;
     }
-    if (!state.projects.length && !q) html += '<button class="add-project" data-action="create">Create a project</button>';
-    else if (!shown && !q) html += '<button class="empty-project" data-action="projects">Pin a project to keep it here</button>';
+    if (!state.projects.length) html += '<button class="add-project" data-action="create">Create a project</button>';
+    else if (!shown) html += '<button class="empty-project" data-action="projects">Pin a project to keep it here</button>';
     const recent = groups.get(null);
-    if (recent.length || !q) html += '<div class="library-section">Recents</div>' + (recent.map((t) => row(t, project(t.projectId))).join('') ||
+    html += '<div class="library-section">Recents</div>' + (recent.map((t) => row(t, project(t.projectId))).join('') ||
       '<div class="empty-note">Sessions outside these projects appear here.</div>');
-    // Archived sessions are on their project's page. Here only a search brings them up.
-    if (q && archived.length) html += '<div class="library-section">Archived</div>' + archived.map((t) => row(t, project(t.projectId))).join('');
-    if (q && !shown && !recent.length && !archived.length) html += '<div class="empty-note">No matching projects or sessions.</div>';
+    draw(html);
+  }
+
+  function draw(html) {
     // Sessions at work report several times a second. A row replaced between press and release loses
     // the click, so the list is only drawn again when it would look different.
     if (list.drawn === html) return;
@@ -284,15 +283,14 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       case 'settings': return pages().openMenu(e.target, pid, [['Project page', () => newSession(pid)]]);
       case 'workspace': folded.delete(pid); return openProject(pid);
       case 'fold':
-        if (search.value) { search.value = ''; folded.add(pid); }
-        else if (folded.has(pid)) folded.delete(pid); else folded.add(pid);
+        if (folded.has(pid)) folded.delete(pid); else folded.add(pid);
         return render();
-      case 'open': return openSession(id);
+      case 'open': return openSession(id, search.target(id));
+      case 'outside': return outside().open(search.other(e.target.closest('[data-file]').dataset.file));
       case 'new': return newSession(pid);
       case 'pin': return togglePin(state.tasks.get(id) || state.terms.get(id).info, e.detail === 0);
       case 'edit': return editSession(state.tasks.get(id) || state.terms.get(id).info);
     }
   };
-  search.oninput = render;
   return { render, reveal, draftChanged, project, options, editSession, summaryLabel, refreshSummary };
 }

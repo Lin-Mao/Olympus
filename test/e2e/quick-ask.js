@@ -90,7 +90,7 @@ app.once('browser-window-created', (_e, win) => {
     assert.equal(await js("return $('.session-row')"), null);
     assert.deepEqual(await js("const d=$('#composer [data-input]');return [d.value,d.selectionStart,document.activeElement===d]"), ['original draft',4,true]);
     assert.equal(await js("return (await api.tasks.list()).length"), 0);
-    assert.equal(await js("return (await api.history.list()).sessions.length"), 0);
+    assert.equal(await js("return (await api.search.outside('')).length"), 0);
     assert.deepEqual(fs.readdirSync(path.join(dir, 'tasks')), []);
     await js("$('#quick-open').click()");
     await status('read');

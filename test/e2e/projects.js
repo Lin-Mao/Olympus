@@ -168,8 +168,9 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await click('#composer [data-remove-dir]');
   await waitFor(`!${sel('.extra-folders .chip')}`);
   await fill('#session-search', 'DECODE PERFORMANCE');
-  assert.equal(await js("document.querySelectorAll('#session-list .session-row').length"), 1);
+  await waitFor(`document.querySelectorAll('.found-row').length === 1`);
   await fill('#session-search', '');
+  await waitFor(`!document.querySelector('.found-row')`);
   await click('.project-block .project-row [data-action=new]');
   await fill('#composer [data-input]', 'Unsent research draft');
   await click('#new-session');

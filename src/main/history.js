@@ -69,7 +69,7 @@ function walkJsonl(root, maxDepth, out = [], depth = 0) {
 function claudeMeta(file) {
   const lines = parseLines(readHead(file));
   let cwd = null; let sessionId = path.basename(file, '.jsonl'); let title = null; let first = null; let startedAt = null; let gitBranch = null;
-  let count = 0;
+  let count = 0; let subagent = false;
   for (const ev of lines) {
     if (ev.type === 'summary' && ev.summary && !title) title = ev.summary;
     if ((ev.type === 'custom-title' || ev.type === 'ai-title') && (ev.customTitle || ev.title)) title = ev.customTitle || ev.title;
@@ -77,13 +77,14 @@ function claudeMeta(file) {
     if (ev.gitBranch && !gitBranch) gitBranch = ev.gitBranch;
     if (ev.sessionId) sessionId = ev.sessionId;
     if (ev.timestamp && !startedAt) startedAt = Date.parse(ev.timestamp) || null;
+    if (ev.isSidechain) { subagent ||= !first; continue; }
     if (ev.type === 'user' && !ev.isMeta && ev.message) {
       const t = textOf(ev.message.content);
       if (!isScaffold(t)) { count += 1; if (!first) first = t; }
     }
     if (ev.type === 'assistant') count += 1;
   }
-  return { agent: 'claude', sessionId, cwd, title: oneLine(title || first || '(no messages)'), firstMessage: oneLine(first, 400), gitBranch, startedAt, messagesInHead: count };
+  return { agent: 'claude', sessionId, cwd, title: oneLine(title || first || '(no messages)'), firstMessage: oneLine(first, 400), gitBranch, subagent: subagent && !first, startedAt, messagesInHead: count };
 }
 
 function claudeTranscript(file) {
@@ -212,26 +213,19 @@ function sessionMeta(file, agent) {
   return metaCache.get(file);
 }
 
-function transcript(file, agent) {
-  const items = agent === 'codex' ? codexTranscript(file) : claudeTranscript(file);
-  return items.length > 600 ? [{ role: 'note', text: `Showing the last 600 of ${items.length} entries.` }, ...items.slice(-600)] : items;
+// What was said in a session: your messages and the replies, without the steps in between.
+function messages(file, agent) {
+  return (agent === 'codex' ? codexTranscript(file) : claudeTranscript(file)).filter((m) => m.role !== 'tool');
 }
 
-// Full-text search inside session files. Returns the files that contain the query.
-async function searchContent(files, query) {
-  const q = query.toLowerCase();
-  const hits = [];
-  for (const file of files) {
-    try {
-      const text = await fs.promises.readFile(file, 'utf8');
-      const i = text.toLowerCase().indexOf(q);
-      if (i >= 0) {
-        const snippet = text.slice(Math.max(0, i - 60), i + q.length + 80).replace(/\\n/g, ' ').replace(/\s+/g, ' ');
-        hits.push({ file, snippet });
-      }
-    } catch { /* skip */ }
-  }
-  return hits;
+// One session to read, around message `at` (default: its end). start: how many messages come before.
+const SHOWN = 400;
+function open(file, agent, at = null) {
+  const all = messages(file, agent);
+  const last = Math.max(0, all.length - SHOWN);
+  const start = at == null ? last : Math.min(last, Math.max(0, at - 40));
+  const { title, cwd } = sessionMeta(file, agent);
+  return { file, agent, title, cwd, updatedAt: fs.statSync(file).mtimeMs, start, total: all.length, messages: all.slice(start, start + SHOWN) };
 }
 
-module.exports = { listSessions, sessionMeta, transcript, searchContent, sources };
+module.exports = { listSessions, sessionMeta, messages, open, sources };

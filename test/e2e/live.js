@@ -79,7 +79,7 @@ module.exports = async function testLive({ js, waitFor, shot, projCwd }) {
   status('idle');
   await waitFor(`${row('Outside')}?.dataset.state === 'idle'`);
   await js(`${row('Outside')}.click()`);
-  await waitFor(`document.querySelector('#view-history.active #h-tr')?.textContent.includes('benchmarks')`);
+  await waitFor(`document.querySelector('#view-outside.active .outside-talk')?.textContent.includes('benchmarks')`);
   // Back to the conversation that needs an answer.
   await js(`document.querySelector('[data-view=live]').click()`);
   await js(`${row('Mixture of experts')}.click()`);

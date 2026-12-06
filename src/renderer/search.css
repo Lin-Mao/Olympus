@@ -1,0 +1,31 @@
+/* Search in sessions: the box, its results in the sidebar, and a session read outside Olympus */
+#rail > .library-search { padding: 5px 5px 5px 10px; min-height: 32px; box-sizing: border-box; }
+#rail .search-outside { display: grid; place-items: center; flex: none; width: 26px; height: 22px; color: var(--text-2); visibility: hidden; }
+#rail .library-search:is(:focus-within, .active) .search-outside { visibility: visible; }
+#rail .search-outside:hover { background: var(--bg-4); color: var(--text); }
+#rail .search-outside[aria-pressed=true] { background: var(--bubble); color: var(--accent-2); }
+#rail .search-outside svg { width: 14px; height: 14px; }
+#rail .found-row { display: flex; align-items: flex-start; gap: 8px; width: 100%; margin-top: 1px; padding: 6px 8px; border-radius: 8px; text-align: left; color: var(--text); }
+#rail .found-row:hover { background: var(--bg-3); }
+#rail .found-row.selected { background: var(--bg-4); }
+#rail .found-row > :is(.agent-mark, svg) { flex: none; margin-top: 3px; }
+#rail .found-row > svg { width: 14px; height: 14px; color: var(--accent-2); }
+#rail .found-row svg.agent-ico { width: 14px; height: 14px; }
+.found-text { flex: 1; min-width: 0; }
+.found-top { display: flex; align-items: center; gap: 8px; }
+.found-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 19px; }
+.found-when { flex: none; font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.found-about { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; line-height: 15px; color: var(--text-2); }
+.found-said { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; font-size: 12px; line-height: 1.45; color: var(--text-2); overflow-wrap: anywhere; }
+.found-row mark { padding: 0 1px; border-radius: 3px; background: color-mix(in srgb, var(--warn) 34%, transparent); color: inherit; }
+
+#view-outside { position: relative; flex-direction: column; min-width: 0; }
+.outside-main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.outside-head { display: flex; align-items: center; gap: 10px; min-height: 52px; box-sizing: border-box; padding: 8px 20px; border-bottom: 1px solid var(--line); -webkit-app-region: drag; }
+.outside-head .btn { display: inline-flex; align-items: center; gap: 6px; flex: none; -webkit-app-region: no-drag; }
+.outside-head .btn svg { width: 14px; height: 14px; color: var(--accent-2); }
+.outside-head h1 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
+.outside-about { margin-left: auto; flex: none; font-size: 12px; color: var(--text-2); }
+.outside-talk { flex: 1; min-height: 0; overflow-y: auto; outline: 0; padding: 22px max(22px, calc((100% - 820px) / 2)) 40px; }
+.outside-more { margin: 0 0 16px; text-align: center; font-size: 12px; color: var(--text-2); }
+.find-slot.room + * :is(.chat-timeline, .outside-talk) { padding-top: 60px; }

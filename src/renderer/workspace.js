@@ -301,10 +301,13 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     render();
     library.reveal(pid);
   }
-  function select(id, projectId, group) {
+  async function select(id, projectId, group, found) {
     enter(projectId);
-    w.openChat(id, group);
-    render(false, true);
+    const tab = w.openChat(id, group);
+    render(false, !found);
+    if (!found) return;
+    await loadEvents(id);
+    if (w.current(tab.group) === tab) panes[tab.group].chat.find.show(found.query, 'e' + found.at);
   }
   function started(id, task) {
     const space = spaces.get(id || null);

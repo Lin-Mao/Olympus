@@ -49,19 +49,18 @@ test('lists Claude and Codex sessions with metadata', () => {
   assert.strictEqual(x.title, 'Add PDF sync scrolling');
 });
 
-test('transcripts skip scaffolding and sidechains', () => {
-  const c = history.transcript(claudeFile, 'claude');
-  assert.deepStrictEqual(c.map((i) => i.role), ['user', 'assistant', 'tool']);
-  assert.strictEqual(c[2].text, 'Read: /Users/mao/proj/sim.py');
-  const x = history.transcript(codexFile, 'codex');
-  assert.deepStrictEqual(x.map((i) => i.role), ['user', 'tool', 'assistant']);
-  assert.strictEqual(x[1].text, 'shell: bash -lc rg synctex');
+test('reading a session shows what was said, not the steps, scaffolding or side work', () => {
+  assert.deepStrictEqual(history.messages(claudeFile, 'claude').map((m) => [m.role, m.text]), [['user', 'Why does expert dispatch hang?'], ['assistant', 'Looking.']]);
+  assert.deepStrictEqual(history.messages(codexFile, 'codex').map((m) => [m.role, m.text]), [['user', 'Add PDF sync scrolling'], ['assistant', 'Implemented via synctex.']]);
+  const s = history.open(codexFile, 'codex');
+  assert.deepStrictEqual([s.title, s.cwd, s.start, s.total, s.messages.length], ['Add PDF sync scrolling', '/Users/mao/latex', 0, 2, 2]);
 });
 
-test('full-text search finds content', async () => {
-  const hits = await history.searchContent([claudeFile, codexFile], 'SYNCTEX');
-  assert.strictEqual(hits.length, 1);
-  assert.strictEqual(hits[0].file, codexFile);
+test('a long session opens around the message that was found, or at its end', () => {
+  const file = path.join(tmp, 'long.jsonl');
+  jsonl(file, Array.from({ length: 1000 }, (_, i) => ({ type: 'user', sessionId: 'long', cwd: '/w', timestamp: '2026-12-01T10:00:00Z', message: { role: 'user', content: `message ${i}` } })));
+  const at = (n) => { const s = history.open(file, 'claude', n); return [s.start, s.messages.length, s.messages[(n ?? 999) - s.start].text]; };
+  assert.deepStrictEqual([at(5), at(500), at(null)], [[0, 400, 'message 5'], [460, 400, 'message 500'], [600, 400, 'message 999']]);
 });
 
 test('missing directories are fine', () => {
