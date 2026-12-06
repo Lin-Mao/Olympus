@@ -51,6 +51,18 @@ app.once('browser-window-created', (_e, win) => {
   };
   const row = title => `all('.note-row').find(r => r.querySelector('b').textContent === ${JSON.stringify(title)})`;
   const PAGE = '.notes-main', TAB = '.ws-group.open .note-pane:not([hidden])';
+  async function checkPin(box, pinned) {
+    const selector = box + ' [data-pin]';
+    await wait(`$('${selector}')?.getAttribute('aria-pressed') === '${pinned}'`);
+    const label = pinned ? 'Unpin' : 'Pin to top';
+    const [title, aria, fill, color, listFill] = await js(`
+      const button = $('${selector}'), icon = getComputedStyle(button.querySelector('svg'));
+      const mark = $('.note-row.on .note-top svg');
+      return [button.title, button.ariaLabel, icon.fill, icon.color, mark && getComputedStyle(mark).fill];
+    `);
+    assert.deepEqual([title, aria, fill], [label, label, pinned ? color : 'none']);
+    if (box === PAGE) assert.equal(listFill, pinned ? color : null);
+  }
   const lines = box => js(`return all('${box} .cm-line').map(l => l.textContent)`);
   const add = async (kind, group = '#primary-group') => { await click(`${group} [data-ws=new]`); await wait(`$('.add-menu [data-add=${kind}]')`); await click(`.add-menu [data-add=${kind}]`); };
 
@@ -98,8 +110,23 @@ app.once('browser-window-created', (_e, win) => {
     await wait(`$('${PAGE} .note-picture img')?.naturalWidth === 240`);
     assert.match(read('读书 list.md') + '![](assets/image-', /!\[\]\(assets\/image-/);
     assert.equal(fs.readdirSync(path.join(folder, 'assets')).length, 1);
-    nativeTheme.themeSource = 'light'; await shot('1-page');
-    nativeTheme.themeSource = 'dark'; await shot('2-page-dark'); nativeTheme.themeSource = 'light';
+    nativeTheme.themeSource = 'light';
+    await checkPin(PAGE, false);
+    await click(PAGE + ' [data-pin]');
+    await checkPin(PAGE, true);
+    await shot('1-page');
+    // Exercise the generic icon-button hover rule without moving the user's pointer.
+    await cdp('DOM.enable');
+    await cdp('CSS.enable');
+    const { root } = await cdp('DOM.getDocument');
+    const { nodeId } = await cdp('DOM.querySelector', { nodeId: root.nodeId, selector: PAGE + ' [data-pin]' });
+    await cdp('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['hover'] });
+    nativeTheme.themeSource = 'dark'; await shot('2-page-dark');
+    await checkPin(PAGE, true);
+    await cdp('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
+    await click(PAGE + ' [data-pin]');
+    await checkPin(PAGE, false);
+    nativeTheme.themeSource = 'light';
 
     // An untouched new note is gone when you turn away, one with words is not.
     await press('n', 'KeyN', 4);
@@ -145,6 +172,8 @@ app.once('browser-window-created', (_e, win) => {
     await js(`const t = $('${TAB} .note-title'); t.focus(); t.value = 'Control group'; t.blur()`);
     await wait("$('.ws-tab.active .ws-pick').textContent === 'Control group'");
     assert.equal(await js(`return $('${TAB} .note-project').textContent`), 'AWS Sonic IR');
+    await click(TAB + ' [data-pin]');
+    await checkPin(TAB, true);
 
     // A terminal beside it, in the project's folder.
     await add('terminal');
@@ -163,11 +192,15 @@ app.once('browser-window-created', (_e, win) => {
     await wait(row('Control group'));
     await js(`${row('Control group')}.click()`);
     await wait(`$('${PAGE} .cm-line')?.textContent === 'Try without communication'`);
+    await checkPin(PAGE, true);
+    await click(PAGE + ' [data-pin]');
+    await checkPin(PAGE, false);
     await js(`$('${PAGE} .cm-content').focus()`);
     await js("const s = getSelection(); s.selectAllChildren($('.notes-main .cm-line')); s.collapseToEnd()"); await sleep(80);
     await type('!');
     await press('2', 'Digit2', 4);
     await wait(`$('${TAB} .cm-line').textContent === 'Try without communication!'`);
+    await checkPin(TAB, false);
     await until(() => read('Control group.md') === 'Try without communication!');
 
     // Reload: both tabs are there again, the terminal with what it said.

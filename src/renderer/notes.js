@@ -6,6 +6,7 @@ import { menu } from './workspace.js';
 
 const SAVE_MS = 400;
 const LAST = 'olympus.notes.last';
+const pinLabel = pinned => pinned ? 'Unpin' : 'Pin to top';
 
 export function createNotes({ api, state, el, toast, attempt, ago, projectName, beside, inTab, show, changed }) {
   const docs = new Map();      // id -> { id, title, state, base, dirty, saving, timer, view }
@@ -139,18 +140,21 @@ export function createNotes({ api, state, el, toast, attempt, ago, projectName, 
     box.classList.add('note');
     box.innerHTML = `<div class="note-bar"><span class="note-project"></span><span class="spacer"></span>
       ${page ? '<button class="btn small ghost" data-beside>Open beside chat</button>' : ''}
-      <button class="icon-btn" data-pin title="Pin to the top of the list" aria-label="Pin to the top of the list">${uiIcon('pin')}</button>
+      <button class="icon-btn" data-pin>${uiIcon('pin')}</button>
       <button class="icon-btn" data-more title="More" aria-label="More">${uiIcon('more')}</button></div>
       <div class="note-paper"><input class="note-title" aria-label="Title" autocomplete="off" spellcheck="false"><div class="note-text"></div></div>`;
     const $ = (s) => box.querySelector(s);
     const title = $('.note-title');
+    const pin = $('[data-pin]');
     let view = null, doc = null, wanted = null, focusNext = false;
 
     function paint() {
       const row = doc && state.notes.get(doc.id);
       if (!row) return;
       $('.note-project').textContent = projectName(row.projectId) || '';
-      $('[data-pin]').setAttribute('aria-pressed', row.pinned);
+      pin.setAttribute('aria-pressed', row.pinned);
+      pin.title = pinLabel(row.pinned);
+      pin.setAttribute('aria-label', pin.title);
       const untitled = /^Untitled( \d+)?$/.test(doc.title);
       title.placeholder = untitled ? doc.title : 'Untitled';
       if (document.activeElement !== title) title.value = untitled ? '' : doc.title;
@@ -206,7 +210,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, projectName, 
       view.dispatch({ selection: { anchor: view.state.doc.length } });
       view.focus();
     };
-    $('[data-pin]').onclick = () => attempt(() => api.notes.pin(doc.id, !state.notes.get(doc.id)?.pinned));
+    pin.onclick = () => attempt(() => api.notes.pin(doc.id, !state.notes.get(doc.id)?.pinned));
     if (page) $('[data-beside]').onclick = () => beside(doc.id);
     $('[data-more]').onclick = (e) => menu(e, entries(doc.id));
     const self = { show: showNote, paint, focus: focusText, get id() { return doc?.id; } };
@@ -217,7 +221,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, projectName, 
   function entries(id) {
     const row = state.notes.get(id);
     return [
-      [row.pinned ? 'Unpin' : 'Pin to the top', () => attempt(() => api.notes.pin(id, !row.pinned))],
+      [pinLabel(row.pinned), () => attempt(() => api.notes.pin(id, !row.pinned))],
       ['Show in Finder', () => api.reveal(row.path)],
       ['Open in default app', () => api.openPath(row.path)],
       ['Move to Trash', () => remove(id)],
