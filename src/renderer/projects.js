@@ -6,6 +6,7 @@ import { cardText } from './session-card.js';
 import { uiIcon } from './preview.js';
 import { menu } from './workspace.js';
 import { compareSessions } from '../session-pins.mjs';
+import { projectColors } from '../project-colors.mjs';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -13,7 +14,7 @@ const SORT = 'olympus.projects.sort';
 const STATUS = { waiting: 'Needs you', running: 'Working', queued: 'Queued', failed: 'Error', stopping: 'Stopping' };
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
-export function createProjects({ api, state, el, modal, attempt, toast, ago, tilde, changed, openPage, openSession, openMemory, openArtifacts, sessionOptions }) {
+export function createProjects({ api, state, el, modal, attempt, toast, ago, tilde, changed, colorChanged, openPage, openSession, openMemory, openArtifacts, sessionOptions }) {
   const get = (id) => state.projects.find((p) => p.id === id);
   const at = (t) => t.updatedAt || t.createdAt || 0;
   const terminals = () => Array.from(state.terms.values(), ({ info }) => ({ ...info, terminal: true, agent: info.kind, status: info.exited ? 'exited' : 'live' }));
@@ -23,11 +24,11 @@ export function createProjects({ api, state, el, modal, attempt, toast, ago, til
   // ---------- editing ----------
 
   // Saves over the latest copy, so that two edits never undo each other.
-  async function save(id, patch) {
+  async function save(id, patch, redraw = changed) {
     const saved = await attempt(() => api.projects.save({ ...get(id), ...patch }));
     if (!saved) return null;
     state.projects = [saved, ...state.projects.filter((p) => p.id !== saved.id)];
-    changed();
+    redraw();
     return saved;
   }
 
@@ -134,11 +135,63 @@ export function createProjects({ api, state, el, modal, attempt, toast, ago, til
     if (saved && !saved.pinned) toast('Removed from the sidebar. Click Projects to find it.');
   }
 
+  // The workspace, including file-only tabs, belongs to the project even without a selected chat.
+  let preview = null;
+  function applyColor() {
+    const app = $('#app');
+    const p = state.view === 'chat' ? get(state.projectId) : null;
+    const color = preview && preview.id === p?.id ? preview.color : p?.color;
+    if ((app.dataset.projectColor || null) === (color || null)) return;
+    if (color) app.dataset.projectColor = color;
+    else delete app.dataset.projectColor;
+  }
+
+  function colorMenu(anchor, p) {
+    const choices = [[null, 'Default'], ...Object.entries(projectColors)];
+    const entries = choices.map(([color, name]) => [name, () => {
+      // A color change only needs the sidebar and theme refreshed. Leave both editors mounted.
+      const current = get(p.id);
+      if (current && (current.color || null) !== color) save(p.id, { color }, colorChanged);
+    }]);
+    menu(anchor, entries, (box, close) => {
+      box.classList.add('project-colors');
+      box.setAttribute('role', 'group');
+      box.setAttribute('aria-label', 'Project color · ' + p.name);
+      const buttons = [...box.children];
+      const clear = () => { preview = null; applyColor(); };
+      buttons.forEach((button, i) => {
+        const [color] = choices[i];
+        button.dataset.projectColor = color || '';
+        button.setAttribute('aria-pressed', color === (p.color || null));
+        button.onfocus = button.onpointermove = () => {
+          if (preview?.color === color) return;
+          preview = { id: p.id, color };
+          applyColor();
+        };
+        button.onkeydown = e => {
+          const last = buttons.length - 1;
+          const next = {
+            ArrowUp: Math.max(0, i - 2), ArrowDown: !i ? 1 : i + 2 > last ? i : i + 2,
+            ArrowLeft: Math.max(0, i - 1), ArrowRight: Math.min(last, i + 1), Home: 0, End: last,
+          }[e.key];
+          if (next === undefined) return;
+          e.preventDefault();
+          buttons[next].focus();
+        };
+      });
+      box.onpointerleave = clear;
+      box.addEventListener('focusout', e => { if (e.relatedTarget && !box.contains(e.relatedTarget)) close(); });
+      return clear;
+    });
+  }
+
   // button: what was clicked; the menu opens under it.
   function openMenu(button, id, more = []) {
     const p = get(id);
     const { left, bottom } = button.getBoundingClientRect();
-    menu({ preventDefault() {}, clientX: left, clientY: bottom + 4 }, [...more,
+    const anchor = { preventDefault() {}, clientX: left, clientY: bottom + 4 };
+    menu(anchor, [...more,
+      ['Project color', () => colorMenu(anchor, p)],
       [p.pinned ? 'Remove from sidebar' : 'Keep in sidebar', () => togglePin(p)],
       ['Rename…', () => rename(p)], ['Delete project…', () => remove(p)]]);
   }
@@ -242,13 +295,14 @@ export function createProjects({ api, state, el, modal, attempt, toast, ago, til
       const count = (status) => list.filter((t) => t.status === status).length;
       const waiting = count('waiting'), running = count('running');
       const about = waiting ? `<span class="state-waiting">${waiting} ${waiting === 1 ? 'needs' : 'need'} you</span>` : running ? `<span class="state-running">${running} working</span>` : last ? esc(ago(last)) : 'No sessions yet';
-      return `<div class="project-card" data-card="${p.id}"><button data-do="page"><span class="card-ico">${uiIcon('folder')}</span>
+      return `<div class="project-card" data-card="${p.id}"${p.color ? ` data-project-color="${esc(p.color)}"` : ''}><button data-do="page"><span class="card-ico">${uiIcon('folder')}</span>
         <span class="card-text"><span class="page-title">${esc(p.name)}</span><span class="page-when">${about}</span></span></button>${pinButton(p)}</div>`;
     }).join('') || `<p class="muted">${q ? 'No matching projects.' : 'A project keeps related sessions together, with their own instructions, knowledge and folder.'}</p>`);
   }
 
   // Called whenever the sidebar is drawn: the same things changed.
   function refresh() {
+    applyColor();
     for (const page of $$('.project-page')) paint(page);
     if (state.view === 'projects') paintAll();
   }

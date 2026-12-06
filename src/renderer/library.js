@@ -109,7 +109,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       const foldLabel = expanded ? 'Collapse sessions' : 'Expand sessions';
       const waiting = members.filter((t) => t.status === 'waiting').length;
       html += `<div class="project-block" data-project="${p.id}">
-        <div class="project-row" draggable="${!q}">
+        <div class="project-row" draggable="${!q}"${p.color ? ` data-project-color="${esc(p.color)}"` : ''}>
           <button class="project-fold" data-action="fold" aria-expanded="${expanded}" title="${foldLabel}" aria-label="${foldLabel} in ${esc(p.name)}">${icon(expanded ? 'folderOpen' : 'folder')}</button>
           <button class="project-toggle" data-action="workspace" aria-current="${state.projectId === p.id && state.view === 'chat'}" title="Open ${esc(p.name)}">
             <span class="project-name">${esc(p.name)}</span>

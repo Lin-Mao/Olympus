@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
 const { isUtf8 } = require('buffer');
+const { isProjectColor } = require('../project-colors.mjs');
 
 const MAX_KNOWLEDGE = 64 * 1024;
 
@@ -71,6 +72,7 @@ class Projects {
   constructor(dataDir) {
     this.file = path.join(dataDir, 'projects.json');
     this.items = fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, 'utf8')) : [];
+    for (const item of this.items) if (!isProjectColor(item.color)) delete item.color;
   }
 
   get(id) {
@@ -103,6 +105,9 @@ class Projects {
     const sources = (input.sources || []).map(({ name, text }) => ({ name: path.basename(name), text: String(text) }));
     checkSize(notes + sources.map((s) => s.name + s.text).join(''));
     const project = { id: old?.id || crypto.randomUUID(), name, cwd, instructions, notes, sources, pinned: !!input.pinned, ...(old && 'order' in old ? { order: old.order } : {}) };
+    // Omitting the preference preserves it when another field changes. Default clears it.
+    const color = input.color === undefined ? old?.color : input.color;
+    if (isProjectColor(color)) project.color = color;
     this.write([project, ...this.items.filter((p) => p.id !== project.id)]);
     return project;
   }

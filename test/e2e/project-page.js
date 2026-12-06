@@ -56,6 +56,12 @@ async function drive(win) {
   const side = () => js(`[...document.querySelectorAll('#session-list > .session-row')].map((r) => [r.querySelector('.session-title').firstChild.textContent, r.querySelector('small')?.textContent || ''])`);
   const doIn = (what) => js(`document.querySelector('.project-page [data-do=${what}]').click()`);
   const pick = (label) => js(`[...document.querySelectorAll('.ws-menu button')].find((b) => b.textContent === ${JSON.stringify(label)}).click()`);
+  const colors = async (selector = '.project-block [data-action=settings]') => {
+    await click(selector); await pick('Project color');
+    await waitFor(`document.querySelectorAll('.project-colors button').length === 13`);
+  };
+  const theme = () => js(`${$('#app')}.dataset.projectColor || null`);
+  const background = sel => js(`getComputedStyle(${$(sel)}).backgroundColor`);
   const page = async () => { await click('.project-block [data-action=settings]'); await pick('Project page'); await waitFor(`document.querySelector('.project-page')`); };
   const ok = async () => { await js(`document.querySelector('.modal [data-ok]').click()`); await waitFor(`!document.querySelector('.modal')`); };
 
@@ -96,17 +102,58 @@ async function drive(win) {
 
   // One thing is edited at a time, and what is typed in the message box stays.
   await fill('#composer [data-input]', 'Unsent question');
+  nativeTheme.themeSource = 'light';
+  await waitFor('matchMedia("(prefers-color-scheme: light)").matches');
+  const neutral = await background('.ws-head');
+  await colors();
+  assert.equal(await theme(), null);
+  assert.equal(await js(`${$('.project-colors [aria-pressed=true]')}.textContent`), 'Default');
+  await js(`window.draftInput = ${$('#composer [data-input]')}`);
+  // Preview every swatch without writing anything, then cancel.
+  const previewColors = () => js(`[...document.querySelectorAll('.project-colors button')].map(b => {
+    b.dispatchEvent(new PointerEvent('pointermove'));
+    return getComputedStyle(document.querySelector('.ws-head')).backgroundColor;
+  })`);
+  const bars = await previewColors();
+  assert.equal(new Set(bars).size, 13);
+  assert.equal((await js('window.olympus.projects.list()'))[0].color, undefined);
+  wc.debugger.attach('1.3');
+  try {
+    await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await js(`${$('.project-colors [aria-pressed=true]')}.focus();
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))`);
+    assert.equal(await theme(), 'blue');
+  } finally {
+    wc.debugger.detach();
+  }
+  await js("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
+  assert.equal(await background('.ws-head'), neutral);
+  await colors('.page-head [data-do=more]');
+  await pick('Sage');
+  await waitFor(`${$('#app')}.dataset.projectColor === 'sage'`);
+  assert.equal(await background('.ws-head'), 'rgb(64, 116, 92)');
+  assert.equal(await background('#composer [data-send]'), await background('.ws-head'));
+  assert.ok(await js(`window.draftInput === ${$('#composer [data-input]')}`));
+  await colors();
+  await shot('color-menu');
+  await pick('Default');
+  await waitFor(`!${$('#app')}.dataset.projectColor`);
+  assert.equal(await background('.ws-head'), neutral);
+  await colors(); await pick('Mist blue');
+  await waitFor(`${$('#app')}.dataset.projectColor === 'blue'`);
   await doIn('instructions'); await fill('#project-instructions', 'Answer in Chinese.'); await shot('2-instructions'); await ok();
   await doIn('knowledge'); await fill('#project-notes', 'Use 64 experts.'); await ok();
   await waitFor(`document.querySelector('.page-about').textContent.includes('Notes')`);
   assert.deepEqual((await texts('.page-about button')).slice(0, 2), ['InstructionsEdit', 'KnowledgeNotesEdit']);
   assert.equal(await js(`${$('#composer [data-input]')}.value`), 'Unsent question');
   const [p] = await js('window.olympus.projects.list()');
+  assert.equal(p.color, 'blue');
   assert.deepEqual([p.instructions, p.notes, p.cwd, p.pinned], ['Answer in Chinese.', 'Use 64 experts.', cwd, true]);
 
   // Sessions start from the page and are listed on it.
   await say('make a review');
   const [first] = await idle(1);
+  assert.equal(await background('.ev.user .bubble'), await background('#rail'));
   // The folder toggles the list without opening the project page or leaving the chat.
   await waitFor(`${$('.project-children .session-row.selected')}?.dataset.session === '${first.id}'`);
   const folder = $('.project-fold');
@@ -136,12 +183,19 @@ async function drive(win) {
   // A project's name goes back to the session you were in, not to the page.
   await click('#session-list .all-projects');
   await waitFor(`document.querySelector('#view-projects.active .project-card')`);
+  assert.equal(await theme(), null);
+  assert.equal(await js(`${$('.project-card')}.dataset.projectColor`), 'blue');
   await click('.project-toggle');
   await waitFor(`document.querySelector('#view-chat.active #chat-main h1')?.textContent === 'make a review' && !document.querySelector('.project-page')`);
 
   // A second project, not kept in the sidebar.
   await click('#new-project');
   await fill('#project-name', 'Reading'); await ok();
+  assert.equal(await theme(), null);
+  await colors(); await pick('Amber');
+  await waitFor(`${$('.project-row')}.dataset.projectColor === 'amber'`);
+  assert.equal(await theme(), null);
+  assert.equal(await js(`${$('.project-page h1')}.textContent`), 'Reading');
   await doIn('pin');
   await waitFor(`document.querySelectorAll('.project-name').length === 1`);
   await say('read the survey');
@@ -220,6 +274,13 @@ async function drive(win) {
   await shot('7-narrow');
   await js(`document.querySelector('.project-page').style.maxWidth = ''`);
   nativeTheme.themeSource = 'dark';
+  await waitFor('matchMedia("(prefers-color-scheme: dark)").matches');
+  assert.equal(await background('.ws-head'), 'rgb(112, 75, 10)');
+  await colors();
+  const darkBars = await previewColors();
+  assert.equal(new Set([...bars.slice(1), ...darkBars.slice(1)]).size, 24);
+  await js("document.body.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}))");
+  assert.equal(await theme(), 'amber');
   await shot('8-dark');
   await js(`document.querySelector('#session-list .all-projects').click()`);
   await shot('9-all-dark');

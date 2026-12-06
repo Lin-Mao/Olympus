@@ -1,0 +1,94 @@
+/* One preset has a folder color and a deeper surface for white labels in each appearance. */
+[data-project-color=blue]       { --project-folder: light-dark(#6385b3,#90b0d8); --project-surface: light-dark(#41689b,#334f7b); }
+[data-project-color=teal]       { --project-folder: light-dark(#559b9b,#81bdbb); --project-surface: light-dark(#277677,#205b60); }
+[data-project-color=sage]       { --project-folder: light-dark(#729c86,#9dc4a9); --project-surface: light-dark(#40745c,#305944); }
+[data-project-color=terracotta] { --project-folder: light-dark(#c18768,#dca183); --project-surface: light-dark(#a45935,#804430); }
+[data-project-color=rose]       { --project-folder: light-dark(#b97d91,#d79eb0); --project-surface: light-dark(#a04e6c,#773f56); }
+[data-project-color=lavender]   { --project-folder: light-dark(#8876b5,#b09cd8); --project-surface: light-dark(#715699,#564379); }
+[data-project-color=indigo]     { --project-folder: light-dark(#747fc2,#a2aceb); --project-surface: light-dark(#494f99,#373b76); }
+[data-project-color=olive]      { --project-folder: light-dark(#969d58,#bcc685); --project-surface: light-dark(#6b722d,#505823); }
+[data-project-color=amber]      { --project-folder: light-dark(#c39947,#e1bd73); --project-surface: light-dark(#90670d,#704b0a); }
+[data-project-color=burgundy]   { --project-folder: light-dark(#b65a64,#e18c90); --project-surface: light-dark(#923641,#702936); }
+[data-project-color=walnut]     { --project-folder: light-dark(#a07b66,#c7a994); --project-surface: light-dark(#705143,#51382f); }
+[data-project-color=graphite]   { --project-folder: light-dark(#78818e,#adb6c3); --project-surface: light-dark(#505965,#383f4a); }
+
+.ws-menu.project-colors { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; width: 288px; }
+.project-colors button { display: flex; align-items: center; gap: 8px; padding: 8px; }
+.project-colors button::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: light-dark(var(--project-surface),var(--project-folder)); }
+.project-colors button:first-child { grid-column: 1 / -1; }
+.project-colors button:first-child::before { background: linear-gradient(135deg,var(--bg) 46%,var(--text-3) 47% 53%,var(--bg) 54%); border: 1px solid var(--line-strong); }
+.project-colors button[aria-pressed=true]::after { content: "✓"; margin-left: auto; font-weight: 600; }
+
+/* Project icons keep their own colors even in another project's sidebar. */
+#rail .project-row[data-project-color] .project-fold svg {
+  color: light-dark(var(--project-surface),var(--project-folder)); fill: var(--project-folder); stroke-width: 1.4;
+}
+#rail .project-row[data-project-color] .project-fold path[fill] { fill: var(--project-folder); fill-opacity: 1; }
+.project-card[data-project-color] .card-ico {
+  color: light-dark(var(--project-surface),var(--project-folder));
+  background: color-mix(in srgb,var(--project-folder) 18%,var(--bg));
+}
+.project-card[data-project-color] .card-ico svg { fill: var(--project-folder); }
+
+/* Only #app carries the current workspace theme. Leave global surfaces, documents,
+   model marks, status colors and the uncustomized theme alone. */
+.ws-project { display: none; }
+#app[data-project-color] {
+  --project-bar: var(--project-surface);
+  --project-ink: light-dark(color-mix(in srgb,var(--project-surface) 78%,var(--text)),var(--project-folder));
+  --project-side: light-dark(color-mix(in srgb,var(--project-folder) 26%,var(--bg)),color-mix(in srgb,var(--project-surface) 49%,var(--bg)));
+  --project-panel: light-dark(color-mix(in srgb,var(--project-folder) 11%,var(--bg)),color-mix(in srgb,var(--project-surface) 27%,var(--bg)));
+  --project-line: light-dark(color-mix(in srgb,var(--project-folder) 42%,var(--bg)),color-mix(in srgb,var(--project-folder) 32%,var(--bg)));
+}
+#app[data-project-color] #rail { background: var(--project-side); border-color: var(--project-line); }
+#app[data-project-color] .library-head { background: linear-gradient(var(--project-bar) 77px,transparent 77px); padding-top: 32px; row-gap: 4px; }
+#app[data-project-color] #rail :is(#new-session,#quick-open) {
+  color: white; background: #00000014; border-color: #ffffff4d;
+}
+#app[data-project-color] #rail :is(#new-session,#quick-open):hover { background: #00000030; }
+#app[data-project-color] #rail :is(#new-session svg,#new-session kbd,.library-head .badge) { color: white; }
+#app[data-project-color] #rail .library-search { background: color-mix(in srgb,var(--bg) 65%,var(--project-side)); }
+#app[data-project-color] #rail :is(.library-foot,.project-children) { border-color: var(--project-line); }
+#app[data-project-color] #rail .session-row.selected { background: var(--bg); }
+#app[data-project-color] #rail .project-row:has([aria-current=true]) {
+  background: var(--project-bar);
+  & button { color: white; }
+  & .project-fold svg { color: white; fill: #ffffff30; stroke-width: 1.8; }
+  & .project-fold path[fill] { fill: #ffffff30; }
+  & :is(.project-fold,.library-action):is(:hover,:focus-visible) { background: #ffffff24; }
+  & .needs { background: var(--bg); border-radius: 8px; padding: 0 5px; }
+}
+#app[data-project-color] :is(.ws-head,.tree-head) {
+  background: var(--project-bar); color: white; border-color: var(--project-bar);
+  & > button, & .ws-tab:not(.active), & .ws-tab:not(.active) button { color: white; }
+  & > button:is(.on,:hover:not(:disabled)), & .ws-tab:not(.active):hover { background: #00000025; color: white; }
+  & .ws-tab:not(.active) .kind { color: white; }
+  & .ws-tab:not(.active) .agent-ico { background: var(--bg); box-shadow: 0 0 0 2px var(--bg); border-radius: 50%; }
+  & .ws-tab:not(.active) :is(.ws-x:hover,.ws-pin:hover,.ws-pin[aria-pressed=true]) { background: #ffffff38; }
+  & .ws-tab:not(.active) .session-dot { box-shadow: 0 0 0 2px var(--bg); }
+  & .ws-tab:not(.active) .state-queued { background: var(--bg); }
+}
+#app[data-project-color] :is(.ws-head,.tree-head,.library-head,.project-row:has([aria-current=true])) > button:focus-visible {
+  outline: 2px solid white;
+}
+#app[data-project-color] .ws-tab.active { box-shadow: 0 1px 3px #0002; }
+@container group (min-width: 610px) {
+  #app[data-project-color] [data-ws=rail]:not([hidden]) + .ws-project {
+    display: flex; flex: none; align-items: center; gap: 6px; max-width: 25%; font-weight: 600;
+    margin: 0 5px 0 2px; padding-right: 12px; border-right: 1px solid #ffffff55;
+  }
+  .ws-project span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+}
+#app[data-project-color] #explorer { background: var(--project-panel); border-color: var(--project-line); }
+#app[data-project-color] .chat-pane {
+  & :is(.chat-head,.chat-facts) { background: var(--project-panel); border-color: var(--project-line); }
+  & .chat-facts { color: var(--text-2); }
+  & .session-project { color: var(--project-ink); border-color: var(--project-line); font-weight: 550; }
+  & .session-project:hover { background: var(--bg); }
+  & .page-head :is(h1,.project-pin[aria-pressed=true]) { color: var(--project-ink); }
+  & .ev.user .bubble { --bubble: var(--project-side); --bubble-line: var(--project-line); }
+  & .composer2 { background: var(--project-panel); border-color: var(--project-folder); }
+  & .composer2:focus-within { border-color: var(--project-ink); }
+  & .composer-settings { border-color: var(--project-line); }
+  & .send-btn { --accent: var(--project-bar); }
+}

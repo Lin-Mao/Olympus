@@ -9,19 +9,22 @@ const STORAGE = 'olympus.workspaces.v1';
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const iconButton = (action, icon, label) => `<button class="icon-btn" data-ws="${action}" title="${label}" aria-label="${label}">${uiIcon(icon)}</button>`;
 
-export function menu(e, entries) {
+let dismissMenu;
+export function menu(e, entries, prepare) {
   e.preventDefault();
-  document.querySelector('.ws-menu')?.remove();
+  dismissMenu?.();
   const box = document.createElement('div');
   box.className = 'ws-menu';
   const controller = new AbortController();
-  const close = () => { box.remove(); controller.abort(); };
+  const close = () => { dismissMenu = null; controller.abort(); box.remove(); cleanup?.(); };
   for (const [name, run] of entries) {
     const b = document.createElement('button');
     b.textContent = name;
     b.onclick = () => { close(); run(); };
     box.append(b);
   }
+  const cleanup = prepare?.(box, close);
+  dismissMenu = close;
   document.body.append(box);
   box.style.left = Math.max(4, Math.min(e.clientX, innerWidth - box.offsetWidth - 8)) + 'px';
   box.style.top = Math.max(4, Math.min(e.clientY, innerHeight - box.offsetHeight - 8)) + 'px';
@@ -29,7 +32,7 @@ export function menu(e, entries) {
   document.addEventListener('pointerdown', ev => { if (!box.contains(ev.target)) close(); }, { signal, capture: true });
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.stopImmediatePropagation(); close(); } }, { signal, capture: true });
   window.addEventListener('blur', close, { signal });
-  box.firstElementChild?.focus();
+  (box.querySelector('[aria-pressed=true]') || box.firstElementChild)?.focus();
 }
 
 export function createWorkspace({ api, state, library, toast, attempt, createChatPane, setView, loadEvents, draft, modal, ago, projects }) {
@@ -146,6 +149,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     el.innerHTML = `
       <header class="ws-head">
         ${iconButton('rail', 'rail', 'Toggle sessions')}
+        <span class="ws-project">${uiIcon('folder')}<span></span></span>
         <div class="ws-tabs" role="tablist" aria-label="Open chats and files"></div>
         ${iconButton('new', 'plus', 'New session in this project')}
         ${iconButton('split', 'split', 'Split or move tab to other group')}
@@ -404,9 +408,12 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     if (!w.active.some(Boolean)) w.openChat('new');
     state.conv.selected = w.chat;
     layout();
-    panes.forEach(({ main, chat, doc, viewer }, i) => {
+    panes.forEach(({ el, main, chat, doc, viewer }, i) => {
       drawTabs(i);
       const tab = w.current(i);
+      const label = el.querySelector('.ws-project');
+      label.hidden = tab?.chat === 'new';  // The project page tab already shows its name.
+      label.lastElementChild.textContent = label.title = library.project(pid)?.name || '';
       main.hidden = !tab?.chat;
       doc.hidden = !tab?.rel;
       chat.show(tab?.chat ? tab : null, force, focusChat && i === w.focused);

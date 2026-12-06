@@ -6,7 +6,8 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { TaskManager } = require('../src/main/tasks');
 const { SessionPins, compareProjects, compareSessions, inRecents } = require('../src/session-pins.mjs');
-const { readSources } = require('../src/main/projects');
+const { readSources, Projects, projectContext } = require('../src/main/projects');
+const { projectColors } = require('../src/project-colors.mjs');
 const { claudeOptions, codexPolicy } = require('../src/main/sessions/policy');
 const fake = require('./fixtures/fake-session');
 
@@ -70,6 +71,33 @@ test('legacy chat and agent records load in Recents and keep their session ids',
     assert.equal(restored.sessionId, old.sessionId);
     assert.equal(restored.live, false);
   }
+});
+
+test('project color stays local, survives edits and reordering, and defaults safely for older or unknown settings', (t) => {
+  const { tm, cwd, dir } = setup(t);
+  const p = tm.projects.save({ name: 'Notes', pinned: true, cwd, instructions: 'Answer in Chinese' });
+  const other = tm.projects.save({ name: 'Other', cwd });
+  assert.equal(p.color, undefined);
+  assert.equal(Object.keys(projectColors).length, 12);
+  for (const color of Object.keys(projectColors)) {
+    const saved = tm.projects.save({ ...p, color });
+    assert.equal(saved.color, color);
+    assert.equal(projectContext(saved), projectContext(p));
+  }
+  tm.projects.reorder([other.id, p.id]);
+  tm.projects.save({ ...p, name: 'Drafts' });
+  const restored = new Projects(dir);
+  assert.equal(restored.get(p.id).color, 'graphite');
+  assert.equal(restored.get(p.id).order, 1);
+  assert.equal(restored.get(other.id).color, undefined);
+  assert.deepEqual(fs.readdirSync(cwd), []);
+  restored.save({ ...restored.get(p.id), color: null });
+  assert.equal(new Projects(dir).get(p.id).color, undefined);
+  for (const color of ['constructor', '#fff', ['blue']]) {
+    assert.equal(restored.save({ ...p, color }).color, undefined);
+  }
+  restored.write([{ ...p, color: 'future-preset' }]);
+  assert.equal(new Projects(dir).get(p.id).color, undefined);
 });
 
 test('project settings, membership, title and pins persist. Removing a project leaves files and conversations', async (t) => {

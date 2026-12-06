@@ -27,6 +27,7 @@ fs.writeFileSync(path.join(tmp, 'settings.json'), JSON.stringify({
   sessionCards: false, usageCheckMinutes: 0, claudeUsagePolling: false,
   claudePath: path.join(__dirname, 'bin/claude'), codexPath: path.join(__dirname, 'bin/codex'),
 }));
+projects[0].color = 'sage';
 fs.writeFileSync(path.join(tmp, 'projects.json'), JSON.stringify(projects));
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -70,6 +71,7 @@ app.once('browser-window-created', (_e, win) => {
     await wait(el('.file[data-rel="Papers/paper.md"]'));
     await click('.file[data-rel="Papers/paper.md"]');
     await wait(el('#pv-iframe') + '?.src.includes("project-")');
+    assert.equal(await exists('#app[data-project-color=sage]'), true);
     assert.equal(await js('window.olympus.tasks.list().then(x=>x.length)'), 0);
     await shot('project');
     const frame = wc.mainFrame.framesInSubtree.find(f => f.url.startsWith('olympus-preview://project-'));
@@ -111,6 +113,7 @@ app.once('browser-window-created', (_e, win) => {
     await type(left, 'my private draft');
     await switchTo(1);
     await wait(el(left));
+    assert.equal(await exists('#app[data-project-color]'), false);
     assert.equal(await js(el(left) + '.value'), '');
     await switchTo(0);
     await ready(a);
@@ -197,6 +200,8 @@ app.once('browser-window-created', (_e, win) => {
     assert.equal(await exists('#right-composer .draft-quote'), false);
     assert.equal(await js(el(right) + '.value'), 'Right-hand reply');
     await shot('two-chats');
+    assert.equal(await js("new Set([...document.querySelectorAll('.ws-head,.tree-head,.project-row:has([aria-current=true])')].map(n => getComputedStyle(n).backgroundColor)).size"), 1);
+    assert.equal(await js("getComputedStyle(document.querySelector('#composer')).backgroundColor"), await js("getComputedStyle(document.querySelector('#right-composer')).backgroundColor"));
     await click('#side .chat-tab.active .ws-x');
     await wait(el('.file[data-rel="Papers/paper.md"]'));
     await click('.file[data-rel="Papers/paper.md"]');
@@ -208,6 +213,7 @@ app.once('browser-window-created', (_e, win) => {
     await wait(el('#side .ws-pin[aria-pressed=true]'));
     await wait(el('.file[data-rel="Papers/paper.md"]'));
     assert.equal(await js(el('.pv-tab.active') + '.dataset.rel'), 'Papers/paper.md');
+    assert.equal(await exists('#app[data-project-color=sage]'), true);
     await shot('restored');
     // Keep a manually pinned paper in place while switching sessions and checking recorded outputs.
     await open(a);
@@ -226,6 +232,7 @@ app.once('browser-window-created', (_e, win) => {
     // Separate chats and their associated tabs from the current project.
     await click('#new-session');
     await wait(el(left));
+    assert.equal(await exists('#app[data-project-color]'), false);
     await type(left, 'make standalone', true);
     await wait(el('#side .pv-tab[data-rel="report.html"]'));
     await wait('!' + el('#c-del') + '?.disabled');

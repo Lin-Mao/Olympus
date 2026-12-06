@@ -124,6 +124,7 @@ const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
 const projects = createProjects({
   api, state, el: $('#projects-main'), modal, attempt, toast, ago, tilde, openSession, openMemory, openPage: newSession,
   changed() { projectsChanged(); library.render(); },
+  colorChanged: library.render,
   openArtifacts: () => workspace.showArtifacts(), sessionOptions: () => sessionOptions(state.newConv),
 });
 mountQuickAsk({ api, state, toast });
