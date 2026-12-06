@@ -201,6 +201,7 @@ app.whenReady().then(async () => {
     return result.canceled ? [] : readSources(result.filePaths);
   });
   handle('tasks:update', (id, patch) => tasks.update(id, patch));
+  handle('tasks:chatFile', (id, rel, visible, seq) => tasks.setChatFile(id, rel, visible, seq));
 
   // Tasks
   handle('tasks:list', () => tasks.list());

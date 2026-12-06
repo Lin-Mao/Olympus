@@ -4,7 +4,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { TaskManager } = require('../src/main/tasks');
-const { ArtifactStore, relInside, resolveInside, kindOf, changedSince } = require('../src/main/artifacts');
+const { ArtifactStore, relInside, resolveInside, kindOf, documentState, changedSince } = require('../src/main/artifacts');
+const { changes } = require('../src/main/workspace-files');
 const { saveUploads, withAttachmentNote } = require('../src/main/attachments');
 const { claudeOptions } = require('../src/main/sessions/policy');
 const fake = require('./fixtures/fake-session');
@@ -45,6 +46,92 @@ test('documents made without a tool call are picked up when the turn ends', asyn
   const t = tm.create({ prompt: 'script a chart' });
   await until(() => tm.get(t.id).status === 'done');
   assert.deepStrictEqual(artifacts(tm, t.id).map((a) => a.rel), ['chart.svg']);
+});
+
+test('old figures dated in the future are not outputs of a new turn in a shared directory', async t => {
+  const tm = manager();
+  t.after(() => tm.stopAll());
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-shared-'));
+  const figures = path.join(cwd, 'paper', 'source', 'figures');
+  fs.mkdirSync(figures, { recursive: true });
+  const future = new Date(Date.now() + 4 * 3600000);
+  for (let i = 0; i < 55; i++) {
+    const file = path.join(figures, 'fig_' + i + '.pdf');
+    fs.writeFileSync(file, 'pre-existing figure');
+    fs.utimesSync(file, future, future);
+  }
+  const task = tm.create({ cwd, prompt: 'script a chart' });
+  await until(() => task.status === 'done');
+  assert.deepEqual(artifacts(tm, task.id).map(e => e.rel), ['chart.svg']);
+  assert.deepEqual(changes(tm, task.id).map(f => f.rel), ['chart.svg']);
+  assert.deepEqual(tm.files(task.id).filter(f => f.newer).map(f => f.rel), ['chart.svg']);
+  assert.equal(tm.shelf.items.length, 0);
+  tm.send(task.id, 'nothing to write');
+  await until(() => task.status === 'done');
+  assert.equal(artifacts(tm, task.id).length, 1);
+});
+
+test('a preserved mtime does not hide newly created or replaced documents', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-preserved-'));
+  const first = path.join(root, 'a.pdf'), second = path.join(root, 'b.html');
+  fs.writeFileSync(first, 'old');
+  fs.utimesSync(first, 100, 100);
+  const before = documentState(root);
+  fs.writeFileSync(second, 'new');
+  fs.renameSync(second, first);
+  fs.writeFileSync(second, 'summary');
+  for (const file of [first, second]) fs.utimesSync(file, 100, 100);
+  assert.deepEqual(changedSince(root, before).sort(), [first, second]);
+});
+
+test('delivery markers select only real outputs from this turn, in order, without collecting them', async t => {
+  const tm = manager();
+  t.after(() => tm.stopAll());
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-delivery-'));
+  const cwd = path.join(root, 'work');
+  fs.mkdirSync(cwd);
+  fs.writeFileSync(path.join(root, 'outside.pdf'), 'not part of the task');
+  fs.writeFileSync(path.join(cwd, 'old.md'), 'old document');
+  const task = tm.create({ cwd, prompt: 'office bundle' });
+  await until(() => task.status === 'done');
+  const events = tm.events(task.id);
+  const cards = record => record.chatFiles.map(seq => events.find(e => e.seq === seq).rel);
+  const main = ['final report.docx', 'table.xlsx', 'talk.pptx'];
+  assert.deepEqual(cards(task), main);
+  assert.deepEqual(changes(tm, task.id).map(f => f.rel).sort(), [...main, 'build.py', 'draft.pdf'].sort());
+  assert.deepEqual(tm.shelf.list(), []);
+  assert.ok(!events.some(e => e.text?.includes('olympus-deliver')));
+  const at = task.updatedAt;
+  tm.setChatFile(task.id, 'table.xlsx', false);
+  tm.setChatFile(task.id, 'draft.pdf', true);
+  assert.throws(() => tm.setChatFile(task.id, '../outside.pdf', true));
+  assert.throws(() => tm.setChatFile(task.id, 'old.md', true));
+  assert.throws(() => tm.setChatFile(task.id, 'draft.pdf', true, 9999));
+  assert.equal(task.updatedAt, at);
+  tm.stopAll();
+  const restored = new TaskManager(path.dirname(tm.dir), tm.settings, { sessionFactory: fake.createSession });
+  assert.deepEqual(cards(restored.get(task.id)), ['final report.docx', 'talk.pptx', 'draft.pdf']);
+  assert.equal(changes(restored, task.id).length, 5);
+  assert.deepEqual(restored.shelf.list(), []);
+});
+
+test('a single output named in the reply is not a delivery without a final marker', async t => {
+  const tm = manager();
+  t.after(() => tm.stopAll());
+  const task = tm.create({ prompt: 'work on a document' });
+  await until(() => tm.live.get(task.id)?.session.next);
+  const session = tm.live.get(task.id).session;
+  fs.writeFileSync(path.join(task.cwd, 'scratch.md'), 'notes');
+  session.emit('event', { kind: 'text', text: 'Working.\n<!-- olympus-deliver: scratch.md -->' });
+  const text = 'I consulted scratch.md.';
+  session.emit('event', { kind: 'text', text });
+  session.emit('event', { kind: 'result', text });
+  session.emit('turnEnd', { isError: false, text });
+  await until(() => task.status === 'done');
+  assert.deepEqual(task.chatFiles, []);
+  assert.deepEqual(changes(tm, task.id).map(file => file.rel), ['scratch.md']);
+  tm.setChatFile(task.id, 'scratch.md', true);
+  assert.equal(task.chatFiles.length, 1);
 });
 
 test('attachments are read-only copies kept with the session, never in the work folder', async () => {
@@ -142,5 +229,5 @@ test('inline previews and kinds', () => {
   fs.writeFileSync(path.join(root, 'node_modules', 'x.html'), '');
   fs.writeFileSync(path.join(root, 'a.html'), '');
   fs.writeFileSync(path.join(root, 'a.py'), '');
-  assert.deepStrictEqual(changedSince(root, 0).map((p) => path.basename(p)), ['a.html']);
+  assert.deepStrictEqual(changedSince(root, new Map()).map((p) => path.basename(p)).sort(), ['a.html', 'a.py']);
 });

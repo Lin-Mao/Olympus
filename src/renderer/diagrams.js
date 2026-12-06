@@ -142,9 +142,11 @@ export function showDiagrams(md, { open, resize }) {
       e.currentTarget.setAttribute('aria-pressed', String(!pre.hidden));
     };
 
+    let size;
     const fill = (pic) => {
       figure.classList.remove('waiting');
       if (!pic) { pre.hidden = false; shown.delete(redraw); figure.replaceWith(pre); return; }   // its code says more than a blank
+      size = { width: pic.width, height: pic.height };
       img.src = pic.src;
       // The final size is known before the image has loaded, so nothing moves when it does.
       img.style.aspectRatio = `${pic.width} / ${pic.height}`;
@@ -158,7 +160,11 @@ export function showDiagrams(md, { open, resize }) {
     const show = (pic) => {
       if (!pic?.then) { fill(pic); return; }
       if (!img.src) figure.classList.add('waiting');
-      pic.then((p) => { if (figure.isConnected) resize(figure, () => fill(p)); else if (p) fill(p); });
+      pic.then((p) => {
+        // Recoloring a diagram of the same size must not scroll a reader near the end.
+        if (figure.isConnected && (!p || size?.width !== p.width || size?.height !== p.height)) resize(figure, () => fill(p));
+        else if (p) fill(p);
+      });
     };
     const redraw = () => {
       if (!figure.isConnected) shown.delete(redraw); else show(draw(kind, code));

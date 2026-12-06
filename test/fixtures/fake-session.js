@@ -42,9 +42,10 @@ class FakeSession extends EventEmitter {
     const turn = this.turn;
     const reply = async () => {
       if (turn.stopped) return;
-      this.emit('event', { kind: 'text', text: turn.replyText || `Reply to: ${text}` });
+      const message = [turn.replyText || `Reply to: ${text}`, ...(turn.deliver || []).map(file => `<!-- olympus-deliver: ${file} -->`)].join('\n');
+      this.emit('event', { kind: 'text', text: message });
       this.emit('event', { kind: 'usage', inputTokens: 100, cachedInputTokens: 75, outputTokens: 10, costUsd: this.cost += 0.01 });
-      this.emit('event', { kind: 'result', text: turn.replyText || `Reply to: ${text}`, isError: false });
+      this.emit('event', { kind: 'result', text: message, isError: false });
       this.emit('rateLimit', { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.42, resetsAt: 1900000000 }, seven_day: { utilization: 0.18, resetsAt: 1900500000 } } });
       this.emit('turnEnd', { isError: false, text });
       this.readContext().then((c) => this.emit('context', c));
@@ -65,6 +66,7 @@ class FakeSession extends EventEmitter {
       });
       setTimeout(() => this.emit('request', { id, kind: 'question', questions: [{ id: 'Which format?', header: 'Format', question: 'Which format?', multiSelect: false, options: [{ label: 'Markdown', description: 'Plain text' }, { label: 'LaTeX', description: 'For the paper' }] }] }), 20);
     } else if (/^make /i.test(text)) {
+      turn.deliver = ['report.html'];
       const file = require('path').join(this.task.cwd, 'report.html');
       setTimeout(() => {
         this.emit('event', { kind: 'tool', id: 'w1', name: 'Write', summary: file });
@@ -73,6 +75,7 @@ class FakeSession extends EventEmitter {
         reply();
       }, 20);
     } else if (/^docs/i.test(text)) {
+      turn.deliver = ['notes.md'];
       const fs = require('fs'); const p = require('path');
       setTimeout(() => {
         fs.writeFileSync(p.join(this.task.cwd, 'data.csv'), 'model,experts,latency_ms\n"Mixtral, 8x7B",8,41.5\nDeepSeek-V3,256,38.2\n');
@@ -90,6 +93,7 @@ class FakeSession extends EventEmitter {
       this.turn.replyText = 'Here is a small page:\n\n```html\n<!doctype html><html><head><title>Mini chart</title></head><body><h1>Mini chart</h1><p id="c"></p><script>document.getElementById("c").textContent = "scripts run: " + (1 + 1)</script></body></html>\n```';
       setTimeout(reply, 30);
     } else if (/^script /i.test(text)) {
+      turn.deliver = ['chart.svg'];
       setTimeout(() => {
         require('fs').writeFileSync(require('path').join(this.task.cwd, 'chart.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
         reply();
@@ -105,7 +109,28 @@ class FakeSession extends EventEmitter {
         '### Drawing', '```svg\n<svg viewBox="0 0 200 80" onload="window.parent.hacked = 1"><title>Two boxes</title><script>window.hacked = 1</script><rect width="80" height="60"/><image href="https://example.com/x.png"/><use xlink:href="#a"/></svg>\n```',
         'That is ' + text].join('\n\n');
       setTimeout(reply, 30);
+    } else if (/^office bundle/i.test(text)) {
+      const fs = require('fs'), path = require('path');
+      for (const file of ['draft.pdf', 'build.py', 'final report.docx', 'table.xlsx', 'talk.pptx']) {
+        fs.writeFileSync(path.join(this.task.cwd, file), 'example output');
+      }
+      turn.replyText = 'Prepared the final files using build.py and draft.pdf.';
+      turn.deliver = ['final report.docx', 'table.xlsx', 'talk.pptx', 'talk.pptx', 'missing.pdf', '../outside.pdf', 'old.md'];
+      setTimeout(reply, 30);
+    } else if (/^bundle for Artifacts/i.test(text)) {
+      const fs = require('fs'), path = require('path');
+      const dir = path.join(this.task.cwd, 'figures');
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, 'chart-0.svg');
+      this.emit('event', { kind: 'tool', id: 'fig', name: 'Write', summary: file });
+      fs.writeFileSync(file, '<svg/>');
+      this.emit('event', { kind: 'tool_result', id: 'fig', text: 'ok', isError: false });
+      for (let i = 0; i < 8; i++) fs.writeFileSync(path.join(dir, 'chart-' + i + '.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+      fs.writeFileSync(path.join(this.task.cwd, 'summary.html'), '<h1>Summary</h1>');
+      turn.replyText = 'The report is ready.\n\n<!-- olympus-artifact: summary.html -->';
+      setTimeout(reply, 30);
     } else if (/^files/i.test(text)) {
+      turn.deliver = ['usage.html', 'notes.md', 'plot.png'];
       const fs = require('fs'); const p = require('path'); const at = (n) => p.join(this.task.cwd, n);
       const page = (color) => `<!doctype html><title>Page</title><body style="margin:0"><canvas id="c" width="1000" height="590"></canvas><script>const g = document.getElementById('c').getContext('2d'); g.fillStyle = '${color}'; g.fillRect(0, 0, 1000, 590); try { alert('hi'); window.open('https://example.com/'); top.location = 'https://example.com/'; } catch {} location.href = 'https://example.com/';</script></body>`;
       setTimeout(() => {

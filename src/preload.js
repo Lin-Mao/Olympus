@@ -85,6 +85,7 @@ contextBridge.exposeInMainWorld('olympus', {
   },
   tasks: {
     update: (id, patch) => call('tasks:update', id, patch),
+    chatFile: (id, rel, visible, seq) => call('tasks:chatFile', id, rel, visible, seq),
     list: () => call('tasks:list'),
     events: (id) => call('tasks:events', id),
     create: (opts) => call('tasks:create', opts),

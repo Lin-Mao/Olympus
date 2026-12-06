@@ -498,11 +498,11 @@ function createChatPane(main, pane) {
   }
 
   // files: what it made, path -> event. replies: its texts. placed: files with a small preview (thumbs.js).
-  const newTurn = () => ({ files: new Map(), replies: [], placed: new Set(), done: false });
+  const newTurn = () => ({ files: new Map(), replies: [], placed: new Set(), answer: '', done: false });
 
   function makeThread(el, id) {
     if (!state.unfolded.has(id)) state.unfolded.set(id, new Map());
-    const th = { el, id, requests: new Map(), lastText: '', turn: newTurn() };
+    const th = { el, id, requests: new Map(), turn: newTurn() };
     th.steps = createSteps({ list: el, opened: state.unfolded.get(id), rel: (text) => rel(th, text) });
     th.follow = createFollow({ list: el, button: $('#to-end'), steps: th.steps, view: tab });
     return th;
@@ -626,7 +626,7 @@ function createChatPane(main, pane) {
     thread.updateTokens(t);
     thread.el.oncontextmenu = (e) => {
       const card = e.target.closest('[data-rel]');
-      if (card) workspace.fileMenu(e, t.id, card.dataset.rel);
+      if (card) workspace.fileMenu(e, t.id, card.dataset.rel, card.dataset.outputSeq);
     };
     thread.refreshMarks = turnMarks(thread.el, $('#turn-marks'));
     renderTimeline(thread);
@@ -1131,9 +1131,14 @@ function createChatPane(main, pane) {
   function renderTimeline(th) {
     const el = th.el;
     el.innerHTML = '';
-    for (const ev of state.events.get(th.id) || []) appendEvent(th, ev, false);
+    th.deliveryOrder = new Map((state.tasks.get(th.id).chatFiles || []).map((seq, i) => [seq, i]));
+    for (const ev of state.events.get(th.id) || []) {
+      if (ev.kind === 'user' && !ev.steered) showFiles(th);
+      appendEvent(th, ev, false);
+    }
     // The last turn of a continued CLI session has no end of its own.
     if (th.imported) { th.imported = false; th.steps.finish(); }
+    if (!isBusy(state.tasks.get(th.id))) showFiles(th);
     updateWorking(th);
   }
 
@@ -1151,7 +1156,7 @@ function createChatPane(main, pane) {
   // What the agent wrote. Diagrams in it are drawn where they are.
   function replyNode(th, ev, live) {
     const node = div('ev text', `<div class="md">${renderMarkdown(ev.text)}</div>`);
-    th.lastText = ev.text.trim();
+    th.turn.answer = ev.text.trim();
     showDiagrams(node.firstElementChild, {
       open: (block) => openBlock(th.id, block),
       resize: (figure, change) => { th.follow.resize(figure, change, live ? node : null); find.refresh(); },
@@ -1185,14 +1190,38 @@ function createChatPane(main, pane) {
     };
   }
 
-  // Once a turn has its answer, show its files where the answer talks about them. Some files are only
-  // noticed after that, so this can run again for the same turn.
-  function showFiles(th, live) {
+  function outputCard(th, ev) {
+    const label = ev.fileKind ? kindLabel(ev.fileKind) : ev.rel.split('.').pop().toUpperCase();
+    const node = div('ev output-card', `
+      <button class="artifact-card" data-rel="${esc(ev.rel)}" data-output-seq="${ev.seq}" title="${esc(ev.rel)}">
+        <span class="art-ico">${kindIcon(ev.fileKind)}</span>
+        <span class="art-text"><span class="art-name">${esc(ev.rel)}</span><span class="art-meta">${esc(label)} · ${ev.version > 1 ? `version ${ev.version}` : 'new'}</span></span>
+        <span class="art-open">Open</span>
+      </button>
+      <button class="icon-btn art-keep">${uiIcon('keep')}</button>`);
+    node.dataset.key = 'e' + ev.seq;
+    node.firstElementChild.onclick = () => workspace.fromChat(th.id, { rel: ev.rel, kind: ev.fileKind, title: ev.rel.split('/').pop() });
+    workspace.bookmark(node.lastElementChild, th.id, ev.rel);
+    return node;
+  }
+
+  // The main process validates delivery marks after the script-output scan.
+  // Never infer delivery from a filename, extension or the number of files.
+  function showFiles(th) {
     const { turn } = th;
+    if (!turn.files.size) return;
+    const visible = [...turn.files.values()].filter(file => th.deliveryOrder.has(file.seq))
+      .sort((a, b) => th.deliveryOrder.get(a.seq) - th.deliveryOrder.get(b.seq));
+    for (const file of visible) {
+      th.el.append(outputCard(th, file));
+      // Office documents open externally, only on a user's click.
+      if (file.fileKind) turn.preview ||= file;
+    }
     const replies = turn.replies.filter((n) => n.parentElement === th.el);   // not the folded ones
-    if (!turn.done || !turn.files.size || !replies.length) return;
-    const place = () => placeThumbs(replies.map((n) => n.firstElementChild), turn.files, turn.placed, (file) => fileCard(th, turn, file));
-    if (live) th.follow.resize(replies.at(-1).firstElementChild.lastElementChild, place, replies.at(-1)); else place();
+    if (turn.done && replies.length) {
+      const previewable = new Map(visible.filter(file => file.fileKind).map(file => [file.rel, file]));
+      placeThumbs(replies.map((n) => n.firstElementChild), previewable, turn.placed, (file) => fileCard(th, turn, file));
+    }
   }
 
   // Cards under a reply for the pieces of web pages it contains.
@@ -1251,15 +1280,7 @@ function createChatPane(main, pane) {
         steps.result(ev); break;
       case 'artifact':
         th.turn.files.set(ev.rel, ev);
-        node = div('ev', `
-          <button class="artifact-card" data-rel="${esc(ev.rel)}">
-            <span class="art-ico">${kindIcon(ev.fileKind)}</span>
-            <span class="art-text"><span class="art-name">${esc(ev.rel)}</span><span class="art-meta">${kindLabel(ev.fileKind)} · ${ev.version > 1 ? `version ${ev.version}` : 'new'}</span></span>
-            <span class="art-open">Open</span>
-          </button>`);
-        $('.artifact-card', node).onclick = () => workspace.fromChat(th.id, { rel: ev.rel, kind: ev.fileKind, title: ev.rel.split('/').pop() });
-        if (live) workspace.fromChat(th.id, { rel: ev.rel, kind: ev.fileKind, title: ev.rel.split('/').pop() }, { auto: true });
-        break;
+        return;
       case 'todo':
         if (live) workspace.refreshFiles();
         return;
@@ -1269,7 +1290,7 @@ function createChatPane(main, pane) {
         if (ev.isError) { steps.stop(); node = div('ev error', esc(ev.text || 'The agent reported an error.')); break; }
         finished = true;
         // Both CLIs repeat the final assistant message as the result; show it once.
-        if (!ev.text || th.lastText === ev.text.trim()) break;
+        if (!ev.text || th.turn.answer === ev.text.trim()) break;
         node = replyNode(th, ev, live);
         break;
       case 'request':
@@ -1296,14 +1317,13 @@ function createChatPane(main, pane) {
       steps.add(node, role, ev);
     }
     if (finished) th.turn.done = true;
-    if (!live) { if (finished) steps.finish(ev.t); if (finished || ev.kind === 'artifact') showFiles(th); return; }
+    if (!live) { if (finished) steps.finish(ev.t); return; }
     if (finished) th.follow.during(() => steps.finish(ev.t));
     if (ev.kind === 'user') {
       const own = justSent.delete(th.id);
       // A message for the running turn belongs to what is already on screen.
       if (ev.steered) { if (own) tab.reading = null; } else th.follow.sent(node, own);
     } else if (ev.kind !== 'result' || node) th.follow.added(node);
-    if (finished || ev.kind === 'artifact') showFiles(th, true);
     updateWorking(th);
     th.follow.sync();
     if (ev.kind === 'user') th.refreshMarks();
@@ -1440,12 +1460,18 @@ function createChatPane(main, pane) {
       $('#composer [data-input]').focus();
     },
     event(id, ev) { if (thread?.id === id) appendEvent(thread, ev); },
-    update(t, changed) {
+    refreshBookmarks() {
+      if (!thread) return;
+      for (const b of $$('.art-keep', thread.el)) workspace.bookmark(b, thread.id, b.previousElementSibling.dataset.rel);
+    },
+    update(t, changed, completed) {
       if (thread?.id !== t.id) return;
       if (changed) {
         const active = main.contains(document.activeElement);
         thread.follow.remember();
         paint(active);
+        const preview = thread?.turn.preview;
+        if (completed && preview) workspace.fromChat(t.id, { rel: preview.rel, kind: preview.fileKind }, { auto: true });
       } else { thread.updateTokens(t); updateWorking(thread); refreshComposer(t.id); refreshRequestCards(thread); }
     },
   };
@@ -1483,6 +1509,7 @@ api.tasks.onUpdate((t) => {
   // Re-render the header only when something it shows changes; otherwise patch the live parts.
   const changed = !prev || prev.status !== t.status || prev.sessionId !== t.sessionId || prev.title !== t.title || prev.projectId !== t.projectId
     || prev.worktree?.removed !== t.worktree?.removed || prev.archived !== t.archived
+    || prev.chatFiles?.join() !== t.chatFiles?.join()
     || prev.autonomy !== t.autonomy || prev.effort !== t.effort || prev.fast !== t.fast || prev.fastTier !== t.fastTier || prev.ultracode !== t.ultracode
     || JSON.stringify(prev.fastState || null) !== JSON.stringify(t.fastState || null) || prev.live !== t.live || prev.model !== t.model || prev.addDirs.join('\n') !== t.addDirs.join('\n');
   workspace.taskUpdate(t, prev, changed);

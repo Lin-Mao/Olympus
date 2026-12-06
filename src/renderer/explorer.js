@@ -171,6 +171,7 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
       menu(e, [
         ...(!f.folder ? [['Open', () => open(f)], ['Open to the side', () => open(f, { beside: true })],
           ['Add to chat', () => attach(f)], ['New chat with file', () => attach(f, true)],
+          ...(changes && !f.upload ? [shelf.chatEntry(task.id, f.rel)] : []),
           ...(ctx.project && !f.upload ? [['Add to project knowledge…', async () => {
             try {
               const added = await api.workspace.import(f.scope, f.rel);

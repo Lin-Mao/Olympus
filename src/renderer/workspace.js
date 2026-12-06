@@ -3,6 +3,7 @@ import { agentIcon } from './icons.js';
 import { createViewer, uiIcon, kindIcon, kindOf, fileOnDisk } from './preview.js';
 import { Workspace, chatKey, fileKey, sessionOnly } from './workspace-state.mjs';
 import { createExplorer } from './explorer.js';
+import { isBusy } from '../session-pins.mjs';
 
 const $ = sel => document.querySelector(sel);
 const STORAGE = 'olympus.workspaces.v1';
@@ -53,12 +54,25 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     load: async () => { state.shelf = new Map((await api.artifacts.list()).map(a => [a.id, a])); },
     open: openArtifact,
     menu: artifactMenu,
+    chatEntry(id, rel) {
+      const latest = state.events.get(id)?.findLast(e => e.kind === 'artifact' && e.rel === rel);
+      const visible = latest && state.tasks.get(id)?.chatFiles?.includes(latest.seq);
+      return [visible ? 'Hide from chat' : 'Show in chat', () => attempt(() => api.tasks.chatFile(id, rel, !visible, latest?.seq))];
+    },
     entry(f, owner) {
       if (sessionOnly(f.rel) || f.upload) return [];
       const a = keptAt(pathOf(f));
       return [a ? ['Remove from Artifacts', () => unkeep(a)] : ['Add to Artifacts', () => addKept(f, owner)]];
     },
   };
+  function bookmark(button, id, rel) {
+    const file = { scope: id, rel };
+    const kept = keptAt(pathOf(file));
+    button.setAttribute('aria-pressed', String(!!kept));
+    button.title = kept ? 'Remove from Artifacts' : 'Add to Artifacts';
+    button.setAttribute('aria-label', button.title + ' · ' + rel);
+    button.onclick = () => kept ? unkeep(kept) : addKept(file, id);
+  }
   async function addKept(f, owner) {
     // It belongs to the session it was found in; from a project folder, to the chat that is open.
     const session = [owner, f.owner, f.scope, w.chat].find(id => state.tasks.has(id));
@@ -130,7 +144,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       }
     }
     render();
-    panes.forEach(p => p.viewer.refreshBar());
+    panes.forEach(p => { p.viewer.refreshBar(); p.chat.refreshBookmarks(); });
     if (w?.tree.kept) explorer.refresh();
   }
 
@@ -554,10 +568,12 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     if (!file.upload && !stamp) return toast('This file is no longer available.');
     panes[group].chat.attach({ ...file, size: file.size ?? Number(stamp?.split('/')[1]) });
   }
-  function fileMenu(e, id, rel) {
+  function fileMenu(e, id, rel, seq) {
     const t = state.tasks.get(id);
     const f = { scope: id, rel, kind: kindOf(rel), path: fileOnDisk(t, rel) };
-    menu(e, [['Open', () => fromChat(id, f)], ...shelf.entry(f, id), ['Open in default app', () => api.openPath(f.path)],
+    menu(e, [['Open', () => fromChat(id, f)], ...shelf.entry(f, id),
+      ...(seq ? [['Hide from chat', () => attempt(() => api.tasks.chatFile(id, rel, false, Number(seq)))]] : []),
+      ['Open in default app', () => api.openPath(f.path)],
       ['Copy path', () => navigator.clipboard.writeText(f.path)], ['Show in Finder', () => api.reveal(f.path)]]);
   }
   // Resolve a saved tab only against a currently authorized folder. Never silently
@@ -613,7 +629,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       return;
     }
     for (const [i, p] of panes.entries()) {
-      p.chat.update(t, changed);
+      p.chat.update(t, changed, isBusy(prev) && t.status === 'done');
       if (changed) drawTabs(i);
     }
     if (changed && t.id === w.chat) explorer.refresh();
@@ -688,7 +704,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   }, 2400);
 
   return {
-    start, select, project, started, render, taskUpdate, fromChat, fileMenu, shelfChanged, forget, projectsChanged, shortcut, toggleFiles, showArtifacts,
+    start, select, project, started, render, taskUpdate, fromChat, fileMenu, bookmark, shelfChanged, forget, projectsChanged, shortcut, toggleFiles, showArtifacts,
     keep, showRail() { w.left = true; layout(); save(); }, activeChat: () => w.current()?.chat,
     refreshFiles: explorer.refresh,
     // Escape closes it before it stops the agent. True when there was one to close.
