@@ -2,6 +2,7 @@
 import { esc } from './md.js';
 import { agentMark } from './icons.js';
 import { cardText } from './session-card.js';
+import { hasDraft } from './draft.js';
 import { treeMark } from './worktree.js';
 import { compareProjects, compareSessions, inRecents, messageTime } from '../session-pins.mjs';
 
@@ -13,11 +14,12 @@ const icons = {
   folderOpen: '<path d="M2.2 18.7V5.5A1.5 1.5 0 0 1 3.7 4H9l2.8 3H18a1.5 1.5 0 0 1 1.5 1.5v2"/><path d="M2.3 18.4 5.4 11.6a1.9 1.9 0 0 1 1.8-1.1h14.2a1 1 0 0 1 .9 1.4L19.4 19a1.8 1.8 0 0 1-1.7 1H3.5a1.2 1.2 0 0 1-1.2-1.6Z" fill="currentColor" fill-opacity=".17"/>',
   pin: '<path d="m15 3 6 6-3 1-5 5-1 5-8-8 5-1 5-5Zm-7 13-5 5"/>',
   plus: '<path d="M5 12h14M12 5v14"/>',
+  pencil: '<path d="m4 15 11.9-11.9a2.1 2.1 0 0 1 3 0l2 2a2.1 2.1 0 0 1 0 3L9 20l-6 1zM14 5l5 5"/>',
   grid: '<rect x="2.5" y="2.5" width="7.5" height="7.5" rx="1.5"/><rect x="14" y="2.5" width="7.5" height="7.5" rx="1.5"/><rect x="2.5" y="14" width="7.5" height="7.5" rx="1.5"/><rect x="14" y="14" width="7.5" height="7.5" rx="1.5"/>',
 };
 function icon(name) { return `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`; }
 
-export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, renderTabs, openProject, projects: pages, showProjects }) {
+export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, renderTabs, openProject, projects: pages, showProjects, activeChat }) {
   const list = $('#session-list');
   const search = $('#session-search');
   const folded = new Set();
@@ -40,12 +42,28 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     $('.session-row.selected', list)?.scrollIntoView({ block: 'nearest' });
   }
 
+  const pencil = `<span class="session-draft" role="img" aria-label="Unsent draft" title="Unsent draft">${icon('pencil')}</span>`;
+  const editing = id => state.view === 'chat' && activeChat() === id;
+  const unsent = id => hasDraft(state.drafts.get(id), state.attach.get(id));
+
+  // Attachments and send acknowledgments can arrive after switching panes.
+  // Keep the sidebar in place, and skip DOM work while typing in the active chat.
+  function draftChanged(id) {
+    if (!state.tasks.has(id) || editing(id)) return;
+    const line = $(`[data-session="${CSS.escape(id)}"] .session-name`, list);
+    if (!line) return;
+    const mark = $('.session-draft', line);
+    if (!unsent(id)) mark?.remove();
+    else if (!mark) line.insertAdjacentHTML('beforeend', pencil);
+  }
+
   // One line per session: provider, title, then the time. A colored dot replaces the time while
   // the session is active or has failed. The card and the full title are in the tooltip.
   // from: the project to name under a session that is not listed inside it.
   function row(t, from) {
     const terminal = t.terminal;
     const active = selectedId();
+    const mark = !terminal && unsent(t.id) && !editing(t.id) ? pencil : '';
     const status = { waiting: 'Needs you', running: 'Working', queued: 'Queued', failed: 'Error', stopping: 'Stopping' }[t.status];
     const when = ago(messageTime(t));
     const end = status ? `<span class="session-dot state-${t.status}" role="img" title="${status}" aria-label="${status}"></span>`
@@ -56,7 +74,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     return `<div class="session-row${t.pinned ? ' pinned' : ''}${active === t.id ? ' selected' : ''}" data-session="${t.id}">
       <button class="session-open" data-action="open" title="${esc(tip)}">
         ${t.agent === 'shell' ? icon('terminal') : agentMark(t.agent)}
-        <span class="session-title">${esc(t.title)}${from ? `<small>${esc(from.name)}</small>` : ''}</span>
+        <span class="session-title"><span class="session-name"><span>${esc(t.title)}</span>${mark}</span>${from ? `<small>${esc(from.name)}</small>` : ''}</span>
         ${treeMark(state.trees.get(t.id))}
       </button>
       <button class="library-action" data-action="pin" title="${pin}" aria-label="${pin} · ${esc(t.title)}" aria-pressed="${!!t.pinned}">${icon('pin')}</button>
@@ -277,5 +295,5 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     }
   };
   search.oninput = render;
-  return { render, reveal, project, options, editSession, summaryLabel, refreshSummary };
+  return { render, reveal, draftChanged, project, options, editSession, summaryLabel, refreshSummary };
 }

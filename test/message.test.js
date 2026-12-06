@@ -1,6 +1,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
+test('draft presence includes replies, quoted text and attachments but skips whitespace', async () => {
+  const { hasDraft } = await import('../src/renderer/draft.js');
+  assert.equal(hasDraft(), false);
+  assert.equal(hasDraft({ tail: '  \n ', parts: [{ quote: true, source: 'paper.md', text: ' ' }] }, []), false);
+  assert.equal(hasDraft({ tail: 'draft' }), true);
+  assert.equal(hasDraft({ parts: [{ text: 'reply' }] }), true);
+  assert.equal(hasDraft({ parts: [{ quote: true, text: 'quoted text' }] }), true);
+  assert.equal(hasDraft(undefined, [{ name: 'diagram.svg' }]), true);
+});
+
 test('quoted lines in a sent message look like a quote and everything stays escaped', async () => {
   const { renderMessage } = await import('../src/renderer/md.js');
   assert.equal(renderMessage('plain <b>\n\ntext'), 'plain &lt;b&gt;\n\ntext');

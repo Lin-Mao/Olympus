@@ -1,5 +1,9 @@
 // Each chat keeps its own ordered draft in memory. The existing message format
 // is used at the send boundary, including queue, steer and CLI history.
+export function hasDraft({ parts = [], tail = '' } = {}, attachments) {
+  return !!attachments?.length || !!tail.trim() || parts.some(p => p.text.trim());
+}
+
 export function draftText({ parts = [], tail = '' } = {}) {
   const blocks = [];
   for (const part of parts) {
@@ -87,7 +91,7 @@ export function mountDraft(root, saved, onChange) {
   render();
   if (draft.parts.length) requestAnimationFrame(() => { editor.scrollTop = editor.scrollHeight; });
   return {
-    hasText: () => !!input.value.trim() || draft.parts.some(p => p.text.trim()),
+    hasText: () => hasDraft({ parts: draft.parts, tail: input.value }),
     text: () => draftText({ parts: draft.parts, tail: input.value }),
     append(text, source) {
       if (input.disabled || !text.trim()) return;

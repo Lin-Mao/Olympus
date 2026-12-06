@@ -47,7 +47,8 @@ Every project keeps its own tabs. Drag tabs to reorder them or move them between
 - Mermaid and SVG diagrams in a reply are drawn where they are written. Click one to open it large, or hover for its code. A diagram too tall to read at that size shows its top. A file made in that turn gets a small picture where the answer first mentions it, as does a whole web page written into a reply. Files also keep their own card.
 - Previews from chat follow the session. **Pin to workspace** keeps a document visible across chats in that project. **Unpin** returns it to its original session. Files opened from the tree remain independent. Settings → General → Workspace controls automatic previews.
 - Use ⌘T for a new chat in the current project, ⌘W to close a tab, ⌘ShiftT to reopen it, ⌘P to find a file, ⌘F to find text in the conversation, ⌘B to toggle the sidebar and ⌘Option1–9 to select tabs. Use Ctrl instead of ⌘ on other platforms.
-- Tabs, layout, expanded folders and supported reading positions are saved locally. Unsent drafts and pending attachments stay in memory while switching workspaces. Native PDF pages and zoom can be kept while switching tabs in the same group, but are not restored on restart.
+- A gray pencil beside a conversation in the sidebar marks unsent text, quotes or attachments. It hides while you edit that conversation. Drafts never change the order of the list and stay in memory only until the window closes or reloads.
+- Tabs, layout, expanded folders and supported reading positions are saved locally. Native PDF pages and zoom can be kept while switching tabs in the same group, but are not restored on restart.
 
 ### Parallel work
 

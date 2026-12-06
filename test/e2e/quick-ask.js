@@ -108,6 +108,8 @@ app.once('browser-window-created', (_e, win) => {
     await shot('follow-up');
     await js("type('#quick-ask textarea','next draft'); $('#quick-ask [data-save]').click()");
     await wait("!ask && $('.session-row')");
+    await wait("$('.session-row .session-draft')");
+    assert.ok(await js("return !$('.session-row').outerHTML.includes('next draft')"));
     await status('empty');
     assert.equal(await js("return $('#composer [data-input]').value"), 'original draft');
     const [task] = await js('return api.tasks.list()');
@@ -115,6 +117,7 @@ app.once('browser-window-created', (_e, win) => {
     assert.equal(task.turns, 2);
     await js("$('.session-row .session-open').click()");
     await wait("$('#composer [data-input]').value==='next draft' && $('#chat-timeline').innerText.includes('what about lift?')");
+    assert.ok(await js("return !$('.session-row .session-draft')"));
     await js("type('#composer [data-input]','work on a task'); $('#composer [data-send]').click()");
     await wait("$('.session-row.selected .state-running')");
     await js("$('#quick-open').click()");

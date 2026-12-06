@@ -39,6 +39,7 @@ app.once('browser-window-created', (_e, win) => {
   const js = code => wc.executeJavaScript(code);
   const el = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
   const click = selector => js(el(selector) + '.click()');
+  const pickPane = selector => js(el(selector) + ".dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
   const exists = selector => js('!!' + el(selector));
   const wait = async expr => {
     for (let i = 0; i < 100; i++) { if (await js('!!(' + expr + ')')) return; await sleep(70); }
@@ -56,6 +57,8 @@ app.once('browser-window-created', (_e, win) => {
   })()`);
   const switchTo = i => click('[data-project="' + projects[i].id + '"] [data-action=workspace]');
   const open = id => click('[data-session="' + id + '"] .session-open');
+  const hasPencil = id => exists(`[data-session="${id}"] .session-draft`);
+  const sidebarOrder = () => js("[...document.querySelectorAll('#session-list .session-row')].map(row => row.dataset.session)");
   const selected = () => js(el('.session-row.selected') + '.dataset.session');
   const ready = async id => {
     await wait(el('[data-session="' + id + '"].selected') + ' && ' + el('#chat-timeline .ev.text'));
@@ -148,14 +151,25 @@ app.once('browser-window-created', (_e, win) => {
     await open(a);
     await ready(a);
     assert.equal(await exists('#side .active[data-rel="report.html"]'), true);
+    const beforeDraft = await sidebarOrder();
     await type(left, 'my private draft');
+    assert.equal(await hasPencil(a), false);
     await switchTo(1);
     await wait(el(left));
+    assert.equal(await hasPencil(a), true);
+    assert.deepEqual(await sidebarOrder(), beforeDraft);
+    assert.ok(await js(`(() => {
+      const row = ${el(`[data-session="${a}"]`)};
+      const mark = row.querySelector('.session-draft');
+      return mark.offsetWidth === 14 && mark.getAttribute('aria-label') === 'Unsent draft'
+        && row.getBoundingClientRect().height === 25.5 && !row.outerHTML.includes('my private draft');
+    })()`));
     assert.equal(await exists('#app[data-project-color]'), false);
     assert.equal(await js(el(left) + '.value'), '');
     await switchTo(0);
     await ready(a);
     assert.equal(await js(el(left) + '.value'), 'my private draft');
+    assert.equal(await hasPencil(a), false);
     await wait(el('.file[data-rel="Papers/paper.md"]'));
     await click('#side .pv-tab.active .pv-tab-x');
     await click('#primary-group [data-ws=split]');
@@ -165,9 +179,22 @@ app.once('browser-window-created', (_e, win) => {
     await wait(el(left));
     assert.equal(await js(el(right) + '.value'), 'my private draft');
     assert.equal(await js(el(left) + '.value'), '');
+    await pickPane(left);
+    assert.equal(await selected(), b);
+    assert.equal(await hasPencil(a), true);
+    await type(left, '   ');
+    await pickPane(right);
+    assert.equal(await selected(), a);
+    assert.equal(await hasPencil(b), false);
+    assert.equal(await hasPencil(a), false);
     await type(left, 'left hand draft');
+    assert.equal(await hasPencil(b), true);
     await type(right, 'right hand chat', true);
     await wait('document.querySelectorAll("#right-chat-timeline .ev.user").length === 2');
+    await wait(el(right) + ".value === ''");
+    await pickPane(left);
+    assert.equal(await hasPencil(a), false, 'sending clears the draft');
+    await pickPane(right);
     assert.equal(await js(el(left) + '.value'), 'left hand draft');
     assert.equal(await js("document.querySelectorAll('#right-chat-timeline .ev.user')[1].textContent"), 'right hand chat');
     // Each pane owns its own total, including when the other composer has focus.
@@ -207,6 +234,11 @@ app.once('browser-window-created', (_e, win) => {
     await js("document.querySelector('.ask-btn').click()");
     assert.equal(await js("document.querySelector('#right-composer .draft-quote textarea').value"), 'right hand chat');
     assert.equal(await js("document.querySelector('#right-composer [data-input]').value"), '');
+    await pickPane(left);
+    assert.equal(await hasPencil(a), true, 'a quote alone is a draft');
+    assert.equal(await hasPencil(b), false);
+    await pickPane(right);
+    assert.equal(await hasPencil(a), false);
     assert.equal(await js("document.querySelector('#composer [data-input]')?.value ?? null"), leftDraft);
     await type('#right-composer .draft-quote textarea', 'Edited quote\nsecond line');
     await type(right, 'Right-hand reply');
@@ -233,10 +265,16 @@ app.once('browser-window-created', (_e, win) => {
     await wait('!' + el('.image-preview'));
     assert.deepEqual(await js(`[document.activeElement.matches('#right-composer .draft-quote textarea'),
       document.activeElement.selectionStart, document.activeElement.selectionEnd]`), [true, 2, 5]);
-    await click('#right-composer .image-chip .x');
     await click('#right-composer .quote-remove');
     assert.equal(await exists('#right-composer .draft-quote'), false);
     assert.equal(await js(el(right) + '.value'), 'Right-hand reply');
+    await type(right, '');
+    await pickPane(left);
+    assert.equal(await hasPencil(a), true, 'an attachment alone is a draft');
+    await click('#right-composer .image-chip .x');
+    assert.equal(await hasPencil(a), false, 'removing the last attachment clears the draft');
+    await pickPane(right);
+    await type(right, 'Right-hand reply');
     await shot('two-chats');
     assert.equal(await js("new Set([...document.querySelectorAll('.library-head,.ws-head,.tree-head,.project-row:has([aria-current=true])')].map(n => getComputedStyle(n).backgroundColor)).size"), 1);
     assert.equal(await js("getComputedStyle(document.querySelector('#composer')).backgroundColor"), await js("getComputedStyle(document.querySelector('#right-composer')).backgroundColor"));

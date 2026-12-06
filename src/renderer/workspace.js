@@ -290,12 +290,16 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
 
   function focus(i) {
     if (!w?.current(i)) return;
+    const previousChat = w.current()?.chat;
     const tab = w.current(i);
     w.focused = i;
     if (tab.chat && tab.chat !== w.chat) {
       w.chat = tab.chat;
       state.conv.selected = tab.chat;
       library.render(); explorer.render();
+    } else if (previousChat !== tab.chat) {
+      // Focusing a document can leave the same chat selected in the sidebar.
+      library.render();
     }
     panes.forEach((p, n) => p.el.classList.toggle('focused', n === i));
     save();
@@ -689,7 +693,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
 
   return {
     start, select, project, started, render, taskUpdate, fromChat, fileMenu, shelfChanged, forget, projectsChanged, shortcut, toggleFiles, showArtifacts,
-    keep, showRail() { w.left = true; layout(); save(); }, activeChat: () => w.current()?.chat,
+    keep, showRail() { w.left = true; layout(); save(); }, activeChat: () => w?.current()?.chat,
     refreshFiles: explorer.refresh,
     // Escape closes it before it stops the agent. True when there was one to close.
     closeFind() {

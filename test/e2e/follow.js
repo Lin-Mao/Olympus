@@ -171,6 +171,10 @@ async function drive(win) {
   // Stopping an approval must not send or discard either the draft or the queue.
   await say('leave this in the queue');
   await waitFor("document.querySelector('#composer .pending-item')");
+  await js("document.querySelector('[data-view=live]').click()");
+  assert.ok(await js("document.querySelector('.session-row .state-waiting') && !document.querySelector('.session-draft')"), 'queued messages are not drafts');
+  await js("document.querySelector('.session-row .session-open').click()");
+  await waitFor("document.querySelector('#composer .pending-item')");
   await write('unsent draft');
   assert.ok(await js("document.querySelector('#composer [data-steer]').hidden"));
   assert.deepEqual(await action(), ['queue', 'Queue · Enter', sendRight, 1]);
@@ -179,6 +183,8 @@ async function drive(win) {
   assert.deepEqual(await button(), [false, 'Send · Enter', '', 28, 28]);
   assert.equal(await js("document.querySelector('#composer [data-input]').value"), 'unsent draft');
   assert.equal(await js("document.querySelector('#composer .pending-item .ptext').textContent"), 'leave this in the queue');
+  await js("document.querySelector('[data-view=live]').click()");
+  assert.ok(await js("!!document.querySelector('.session-row .session-draft')"), 'stopping keeps the unsent draft');
   assert.deepEqual(errors, []);
   console.log('follow: passed');
   app.exit(0);
