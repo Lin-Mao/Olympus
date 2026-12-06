@@ -1,0 +1,98 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { Notes, cleanTitle, brief, todosLeft } = require('../src/main/notes');
+
+function setup() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-notes-'));
+  const dir = path.join(root, 'Notes');
+  const trash = [];
+  const make = () => new Notes({ dataDir: root, folder: () => dir, watch: false, hasProject: (id) => id !== 'gone', trashItem: async (p) => { trash.push(path.basename(p)); fs.unlinkSync(p); } });
+  return { root, dir, trash, make, notes: make(), files: () => fs.readdirSync(dir).sort() };
+}
+
+test('a note is a file named after its title, and untouched new notes are not kept', () => {
+  const { notes, dir, files, make } = setup();
+  const a = notes.create('p1'), b = notes.create();
+  assert.deepEqual(files(), ['Untitled 1.md', 'Untitled.md']);
+  notes.write(a, '# Plan\n\n- [ ] one\n* [ ] two\n- [x] three\n');
+  assert.equal(notes.leave(a), false);
+  assert.equal(notes.leave(b), true);
+  assert.deepEqual(files(), ['Untitled.md']);
+  const [row] = notes.list();
+  assert.deepEqual([row.title, row.projectId, row.left, row.brief], ['Untitled', 'p1', 2, 'Plan']);
+  assert.equal(notes.rename(a, 'Ideas: a/b'), 'Ideas- a-b');
+  assert.equal(notes.rename(a, 'ideas- A-b'), 'ideas- A-b', 'only the case changes');
+  assert.equal(fs.readFileSync(path.join(dir, 'ideas- A-b.md'), 'utf8').slice(0, 6), '# Plan');
+  const left = notes.create();
+  const again = make();   // quit without closing it
+  assert.ok(!again.items.some((n) => n.id === left));
+  assert.equal(again.list()[0].id, a);
+});
+
+test('files changed by other programs are followed, and neither version is lost', () => {
+  const { notes, dir, files } = setup();
+  const id = notes.create('p1');
+  const { hash } = notes.write(id, 'mine');
+  notes.pin(id, true);
+  fs.renameSync(path.join(dir, 'Untitled.md'), path.join(dir, '会议.md'));
+  fs.writeFileSync(path.join(dir, 'From Obsidian.md'), 'hello');
+  const rows = notes.list();
+  assert.deepEqual(rows.map((r) => [r.title, r.pinned, r.projectId]), [['会议', true, 'p1'], ['From Obsidian', false, null]]);
+  assert.equal(rows[0].id, id);
+  fs.writeFileSync(path.join(dir, '会议.md'), 'theirs');
+  const saved = notes.write(id, 'mine, longer', hash);
+  assert.equal(saved.other, '会议 (other version)');
+  assert.equal(notes.read(id).text, 'mine, longer');
+  assert.equal(fs.readFileSync(path.join(dir, '会议 (other version).md'), 'utf8'), 'theirs');
+  assert.equal(notes.write(id, 'mine, longer still', saved.hash).other, null);
+  assert.deepEqual(files().filter((f) => f.startsWith('.')), []);
+});
+
+test('searching looks at titles and text, and deleting goes to the Trash', async () => {
+  const { notes, trash } = setup();
+  const a = notes.create(null, 'Groceries'), b = notes.create('gone', 'Work');
+  notes.write(a, 'milk');
+  notes.write(b, 'Routing ablation');
+  assert.deepEqual(notes.list('ABLATION').map((r) => [r.title, r.projectId]), [['Work', null]]);
+  assert.deepEqual(notes.list('grocer').map((r) => r.title), ['Groceries']);
+  await notes.remove(a);
+  assert.deepEqual(trash, ['Groceries.md']);
+  assert.throws(() => notes.read(a), /no longer/);
+  // A new note of the same name starts clean.
+  const c = notes.create(null, 'Groceries');
+  assert.notEqual(c, a);
+});
+
+test('pictures stay inside the notes folder', () => {
+  const { notes, root, dir } = setup();
+  const png = Buffer.from('89504e470d0a1a0a', 'hex').toString('base64');
+  const one = notes.addImage('image/png', png), two = notes.addImage('image/png', png);
+  assert.notEqual(one, two);
+  assert.match(one, /^assets\/image-\d{8}-\d{6}\.png$/);
+  assert.equal(notes.image(one), `data:image/png;base64,${png}`);
+  fs.writeFileSync(path.join(root, 'secret.png'), 'x');
+  fs.symlinkSync(path.join(root, 'secret.png'), path.join(dir, 'link.png'));
+  for (const bad of ['../secret.png', 'link.png', '/etc/hosts', 'missing.png', 'x.svg']) assert.equal(notes.image(bad), null);
+  assert.throws(() => notes.addImage('image/svg+xml', png), /PNG/);
+});
+
+test('titles make safe file names, and the list shows plain words', () => {
+  assert.equal(cleanTitle('  ../../etc:passwd \n'), '-..-etc-passwd');
+  assert.equal(cleanTitle('...'), 'Untitled');
+  assert.ok(Buffer.byteLength(cleanTitle('长'.repeat(300))) <= 200);
+  assert.equal(brief('\n![](a.png)\n> **Read** [this](https://x.y) `now`\n'), 'Read this now');
+  assert.equal(brief('```js\nlet a\n```'), 'let a');
+  assert.equal(todosLeft('- [ ] a\n  * [ ] b\n1. [ ] c\n- [x] d\n- [ ]e\ntext - [ ] f'), 3);
+});
+
+test('the page allows exactly the import map it has, and every package in it exists', () => {
+  const root = path.join(__dirname, '..');
+  const html = fs.readFileSync(path.join(root, 'src/renderer/index.html'), 'utf8');
+  const [, map] = /<script type="importmap">([\s\S]*?)<\/script>/.exec(html);
+  const hash = require('node:crypto').createHash('sha256').update(map).digest('base64');
+  assert.ok(html.includes(`script-src 'self' 'sha256-${hash}';`), `put 'sha256-${hash}' in the policy`);
+  for (const file of Object.values(JSON.parse(map).imports)) assert.ok(fs.existsSync(path.join(root, 'src/renderer', file)), file);
+});

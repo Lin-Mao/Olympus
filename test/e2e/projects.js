@@ -64,7 +64,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   } finally { dialog.showOpenDialog = picker; }
   await ok();
   await saved();
-  await waitFor(`${sel('.page-about')}.textContent.includes('Notes, 2 files')`);
+  await waitFor(`${sel('.page-about')}.textContent.includes('Background, 2 files')`);
   await click('.project-page [data-do=knowledge]');
   assert.equal(await js(`${sel('#project-sources summary')}.textContent`), 'timings.md');
   assert.equal(await js(`${sel('#project-sources .source:last-child textarea')}.value`), 'Edited PDF excerpt');
@@ -148,8 +148,9 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await shot('projects-review');
   await ok();
   await waitFor(`!${sel('.modal')}`);
-  await click('[data-view=terminals]');
-  await click('[data-new-term=codex]');
+  await click('.project-block .project-row [data-action=new]');
+  await click('.ws-group.focused [data-ws=new]');
+  await click('.add-menu [data-add=terminal]');
   await waitFor(`document.querySelectorAll('.project-block .session-row').length === 3`);
   // One pinned session, followed by two compact rows within the same project.
   assert.deepEqual(await js(`(() => {
@@ -160,7 +161,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await click('.project-block .session-row.selected [data-action=edit]');
   await fill('#session-title', 'Performance shell');
   await ok();
-  await waitFor(`${sel('#term-tabs .t')}.textContent === 'Performance shell'`);
+  await waitFor(`${sel('.ws-tab.active .ws-pick')}.textContent === 'Performance shell'`);
   await click('.project-block .session-open');
   await waitFor(`${sel('#view-chat.active h1')}?.textContent === 'Decode performance'`);
   await shot('projects-library');
@@ -192,10 +193,12 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   assert.equal(fs.readFileSync(file, 'utf8'), 'Use <b>median</b> time per token.');
   await click('#new-session');
   assert.equal(await js(`${sel('#ch-project')}.value`), '');
-  await click('[data-view=terminals]');
-  await click('#term-tabs .x');
-  await ok();
-  await waitFor(`!${sel('#term-tabs .tab')}`);
+  // The terminal of the deleted project is still there, and closing its tab ends it.
+  const shell = "[...document.querySelectorAll('.session-row')].find(r => r.textContent.includes('Performance shell'))";
+  await js(`${shell}.querySelector('.session-open').click()`);
+  await waitFor(`${sel('.ws-tab.active .ws-pick')}.textContent === 'Performance shell'`);
+  await click('.ws-tab.active .ws-x');
+  await waitFor(`!${shell}`);
 
   // Two new sessions choose the same folder. Cancelling must preserve the
   // second draft, and isolating it must use the committed version.

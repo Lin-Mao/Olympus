@@ -1,6 +1,7 @@
 import { createLibrary } from './library.js';
 import { mountQuickAsk } from './quick-ask.js';
 import { createProjects } from './projects.js';
+import { createNotes } from './notes.js';
 import { isBusy } from '../session-pins.mjs';
 import { mountMemory, memoryDialog, saveSelection } from './memory-ui.js';
 import { mountProfile } from './profile.js';
@@ -44,8 +45,9 @@ const state = {
   unfolded: new Map(),        // conversation id -> folded lines you opened or closed (steps.js)
   attach: new Map(),          // conversation id (or 'new') -> files waiting to be sent
   usage: null,
-  terms: new Map(),           // term id -> { info, term, fit, pane, lastData }
-  activeTerm: null,
+  terms: new Map(),           // term id -> { info, term, fit, pane }
+  activeTerm: null,           // the terminal you are in, if any
+  notes: new Map(),           // note id -> its row in the list
   hist: { sessions: [], agent: 'all', query: '', hits: null, selected: null, loading: false },
 };
 
@@ -84,7 +86,6 @@ function bytes(n) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 function agentLabel(a) { return a === 'codex' ? 'Codex' : 'Claude'; }
-const agentBadge = (a) => `<span class="badge ${a}">${agentIcon(a)}${agentLabel(a)}</span>`;   // terminal tabs
 const STATUS_LABEL = { running: 'working', waiting: 'needs you', queued: 'queued', stopping: 'stopping', done: 'idle', failed: 'error', stopped: 'stopped' };
 const AUTONOMY = {
   read: { label: 'Read only', hint: 'Read files, search and discuss without editing files.' },
@@ -120,32 +121,32 @@ function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false } = {}) {
 
 // ---------- views ----------
 
-const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, renderTabs, openProject: id => workspace.project(id), projects: () => projects, showProjects: () => setView('projects') });
+const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, termsChanged: () => workspace.othersChanged(), openProject: id => workspace.project(id), projects: () => projects, showProjects: () => setView('projects') });
 const projects = createProjects({
   api, state, el: $('#projects-main'), modal, attempt, toast, ago, tilde, openSession, openMemory, openPage: newSession,
   changed() { projectsChanged(); library.render(); },
   colorChanged: library.render,
-  openArtifacts: () => workspace.showArtifacts(), sessionOptions: () => sessionOptions(state.newConv),
+  openArtifacts: () => workspace.showArtifacts(), openNote: (id, project) => workspace.openNote(id, { project }), sessionOptions: () => sessionOptions(state.newConv),
 });
 mountQuickAsk({ api, state, toast });
 
 function currentProject() {
-  if (state.view === 'terminals') return $('#term-project').value || null;
   return state.view === 'chat' ? state.projectId : null;
 }
 
 function setView(v) {
+  const before = state.view;
   if (v !== 'chat') $('.token-details:popover-open')?.hidePopover();
   if ((v === 'live') !== (state.view === 'live')) attempt(() => api.live.watch(v === 'live'));
-  if (v === 'terminals' && !state.activeTerm) $('#term-project').value = currentProject() || '';
   state.view = v;
   document.body.classList.toggle('in-workspace', v === 'chat');
   $$('.rail-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   library.render();
   $$('.view').forEach((s) => s.classList.toggle('active', s.id === `view-${v}`));
-  if (v === 'chat') workspace.refreshFiles();
+  if (v === 'chat') { workspace.refreshFiles(); workspace.resume(); }
   if (v === 'projects') projects.showAll();
-  if (v === 'terminals') fitActiveTerm();
+  if (before === 'notes' && v !== 'notes') notes.exit();
+  if (v === 'notes') notes.enter();
   if (v === 'history' && !state.hist.sessions.length) loadHistory();
   if (v === 'settings') renderSettings();
   live.render();
@@ -192,15 +193,13 @@ function openSession(id) {
     setView('chat');
     selectConv(id);
   } else if (state.terms.has(id)) {
-    setView('terminals');
-    activateTerm(id);
+    setView('chat');
+    workspace.openTerm(id);
   }
 }
 
 function projectsChanged() {
   if (state.view === 'settings' && settingsTab === 'Memory') renderProjectMemory();
-  const term = $('#term-project');
-  term.innerHTML = library.options(term.value);
   for (const [pid, draft] of state.newSessions) {
     const p = library.project(pid);
     if (pid && !p) {
@@ -326,7 +325,9 @@ document.addEventListener('keydown', (e) => {
   }
   if (!(e.metaKey || e.ctrlKey) || $('.modal-back')) return;
   if (state.view === 'chat' && (state.info.platform !== 'darwin' || e.metaKey) && workspace.shortcut(e)) return;
-  const view = { 3: 'terminals', 4: 'history', 5: 'live', ',': 'settings' }[e.key];
+  if (e.key === '2') { e.preventDefault(); setView(state.view === 'notes' ? 'chat' : 'notes'); return; }
+  if (state.view === 'notes' && !e.shiftKey && ['n', 'f'].includes(e.key.toLowerCase())) { e.preventDefault(); if (e.key.toLowerCase() === 'n') notes.add(); else notes.find(); return; }
+  const view = { 4: 'history', 5: 'live', ',': 'settings' }[e.key];
   if (view) { e.preventDefault(); setView(view); }
   if (e.key === '1') { e.preventDefault(); newSession(currentProject()); }
   if (e.key.toLowerCase() === 'n' && !e.shiftKey) { e.preventDefault(); newSession(); }
@@ -427,8 +428,15 @@ function permissionOptions(selected) {
 const sending = new Set();
 const justSent = new Set();    // conversations whose next message should be scrolled to (follow.js)
 function draftKey(pid) { return 'new:' + (pid || ''); }
+const notes = createNotes({
+  api, state, el: $('#view-notes'), toast, attempt, ago,
+  projectName: (id) => library.project(id)?.name, inTab: (id) => workspace.hasNote(id),
+  beside: (id) => workspace.openNote(id, { beside: true }), show: () => setView('notes'),
+  changed: () => { workspace.othersChanged(); projects.refresh(); },
+});
 const workspace = createWorkspace({
-  api, state, library, toast, attempt, createChatPane, setView, loadEvents, modal, ago, projects: () => projects,
+  api, state, library, toast, attempt, createChatPane, setView, loadEvents, modal, ago, projects: () => projects, notes: () => notes,
+  terminals: { open: openTerminal, close: closeTerm, mount: mountTerm, fit: fitTerm, focus: (id) => state.terms.get(id)?.term.focus(), canContinue, continue: continueInTerminal },
   draft: pid => state.newSessions.get(pid) || makeDraft(pid),
 });
 quoteSelection();
@@ -571,7 +579,6 @@ function createChatPane(main, pane) {
         <h1 title="${esc(t.title)}">${esc(t.title)}</h1>
         ${t.status === 'waiting' ? '<span class="status-pill waiting">needs you</span>' : ''}
         <span class="chat-actions">
-          ${action('c-term', 'terminal', 'Continue in a terminal', t.sessionId && !busy && !t.worktree?.removed)}
           ${t.archived ? action('c-archive', 'restore', 'Move back to the session list', true) : action('c-archive', 'archive', 'Archive', !busy)}
           ${action('c-del', 'trash', 'Delete…', !busy || t.status === 'queued')}
         </span>
@@ -592,10 +599,6 @@ function createChatPane(main, pane) {
     $('.session-project', main).onclick = () => library.editSession(t);
     if ($('#c-cwd')) $('#c-cwd').onclick = () => attempt(() => api.openPath(t.cwd));
     if ($('#review-worktree')) $('#review-worktree').onclick = () => reviewChanges(t);
-    $('#c-term').onclick = async () => {
-      const cwd = await attempt(() => api.tasks.release(t.id));
-      if (cwd) openTerminal({ kind: t.agent, cwd, projectId: t.projectId, resumeId: t.sessionId, title: `${agentLabel(t.agent)} · ${t.title}` });
-    };
     $('#c-archive').onclick = async () => {
       const saved = await attempt(() => api.tasks.update(t.id, { archived: !t.archived }));
       if (saved) toast(!saved.archived ? 'Back in the session list.' : library.project(t.projectId) ? 'Archived. Find it on the project’s page.' : 'Archived. Search the sidebar to find it.');
@@ -1535,24 +1538,26 @@ darkQuery.addEventListener('change', () => {
   for (const t of state.terms.values()) t.term.options.theme = termTheme();
 });
 
-async function openTerminal({ kind, cwd, resumeId, title, projectId = null }) {
-  if (!cwd) cwd = library.project(projectId)?.cwd;
-  if (!cwd) {
-    cwd = await attempt(() => api.pickFolder());
-    if (!cwd) return;
-  }
-  setView('terminals');
+// A terminal is a tab beside chats and files. Without a folder it starts in the home folder.
+async function openTerminal({ kind, cwd, resumeId, title, projectId = null }, group) {
   const info = await attempt(() => api.terms.create({ kind, cwd, resumeId, projectId, title, cols: 120, rows: 32 }));
   if (!info) return;
-  mountTerminal({ info });
-  activateTerm(info.id);
+  addTerminal({ info });
+  workspace.openTerm(info.id, group);
+}
+
+// Go on with a conversation in its own command line. What is said there does not come back here.
+function canContinue(id) { const t = state.tasks.get(id); return !!t?.sessionId && !isBusy(t) && !t.worktree?.removed; }
+async function continueInTerminal(id, group) {
+  const t = state.tasks.get(id);
+  const cwd = await attempt(() => api.tasks.release(id));
+  if (cwd) openTerminal({ kind: t.agent, cwd, projectId: t.projectId, resumeId: t.sessionId, title: `${agentLabel(t.agent)} · ${t.title}` }, group);
 }
 
 // text: what a terminal from before this window printed, up to `at`.
-function mountTerminal({ info, cols, rows, text = '', at = 0 }) {
+function addTerminal({ info, cols, rows, text = '', at = 0 }) {
   const pane = document.createElement('div');
   pane.className = 'term-pane';
-  $('#term-stage').appendChild(pane);
   const term = new window.Terminal({
     fontFamily: 'ui-monospace, "SF Mono", Menlo, monospace', fontSize: 13, lineHeight: 1.15,
     cursorBlink: true, allowProposedApi: true, scrollback: 10000, theme: termTheme(), macOptionIsMeta: true,
@@ -1567,68 +1572,32 @@ function mountTerminal({ info, cols, rows, text = '', at = 0 }) {
   earlyOutput.delete(info.id);
   term.onData((d) => { if (!replaying) api.terms.write(info.id, d); });
   term.onResize(({ cols, rows }) => api.terms.resize(info.id, cols, rows));
-  // Let Cmd+1/2/3 and Cmd+N reach the app instead of the terminal.
-  term.attachCustomKeyEventHandler((e) => !((e.metaKey) && ['1', '2', '3', '4', '5', ',', 'n'].includes(e.key)));
-  state.terms.set(info.id, { info, term, fit, pane, lastData: 0 });
+  // Let the app's own shortcuts reach it instead of the terminal.
+  term.attachCustomKeyEventHandler((e) => !(e.metaKey && ['1', '2', '4', '5', ',', 'n', 'b', 'k'].includes(e.key)));
+  state.terms.set(info.id, { info, term, fit, pane });
 }
 
 // Terminals run in the main process and outlive this window when it is closed or reloaded.
 async function restoreTerminals() {
-  for (const saved of await attempt(() => api.terms.restore()) || []) if (!state.terms.has(saved.info.id)) mountTerminal(saved);
-  if (!state.activeTerm && state.terms.size) showTerm([...state.terms.keys()].at(-1));
-  library.render();
+  for (const saved of await attempt(() => api.terms.restore()) || []) if (!state.terms.has(saved.info.id)) addTerminal(saved);
 }
 
-function showTerm(id) {
-  state.activeTerm = id;
-  for (const [tid, t] of state.terms) t.pane.classList.toggle('active', tid === id);
-  $('#term-empty').style.display = state.terms.size ? 'none' : '';
-  renderTabs();
-  fitActiveTerm();
-}
-
-function activateTerm(id) {
-  state.activeTerm = id;
-  $('#term-project').value = state.terms.get(id)?.info.projectId || '';
-  library.reveal($('#term-project').value);
-  showTerm(id);
+// Put a terminal into a pane of the workspace (or take it out again).
+function mountTerm(holder, id) {
   const t = state.terms.get(id);
-  if (t) setTimeout(() => t.term.focus(), 20);
+  if (!t) { holder.replaceChildren(); return; }
+  if (t.pane.parentElement !== holder || holder.childElementCount !== 1) holder.replaceChildren(t.pane);
+  fitTerm(holder);
 }
-
-function fitActiveTerm() {
-  const t = state.terms.get(state.activeTerm);
-  if (!t || state.view !== 'terminals') return;
+function fitTerm(holder) {
+  const t = [...state.terms.values()].find((x) => x.pane.parentElement === holder);
+  if (!t || !holder.clientWidth || !holder.clientHeight) return;
   if (!t.term.element) t.term.open(t.pane);   // it measures its font, so not while it is hidden
-  requestAnimationFrame(() => { try { t.fit.fit(); } catch { /* hidden */ } });
-}
-window.addEventListener('resize', fitActiveTerm);
-
-function termStatus(t) {
-  if (t.info.exited) return 'exited';
-  return Date.now() - t.lastData < 1500 ? 'active' : 'idle';
+  requestAnimationFrame(() => { try { if (holder.clientWidth) t.fit.fit(); } catch { /* hidden meanwhile */ } });
 }
 
-function renderTabs() {
-  const tabs = $('#term-tabs');
-  const html = [...state.terms.values()].map((t) => `
-    <div class="tab ${t.info.id === state.activeTerm ? 'active' : ''}" data-id="${t.info.id}" title="${esc(t.info.cwd)}">
-      <span class="dot ${termStatus(t)}"></span>
-      ${t.info.kind === 'shell' ? '<span class="badge">sh</span>' : agentBadge(t.info.kind)}
-      <span class="t">${esc(t.info.title.replace(/^(Claude|Codex|Shell) · /, ''))}</span>
-      <button class="x" title="Close">×</button>
-    </div>`).join('');
-  if (tabs.drawn === html) return;   // a tab replaced between press and release loses the click
-  tabs.drawn = tabs.innerHTML = html;
-  $$('.tab', tabs).forEach((el) => {
-    el.onclick = (e) => {
-      if (e.target.classList.contains('x')) closeTerm(el.dataset.id);
-      else activateTerm(el.dataset.id);
-    };
-  });
-}
-
-function closeTerm(id) {
+// Closing its tab ends a terminal. Ask first when something is still running in it.
+async function closeTerm(id) {
   const t = state.terms.get(id);
   if (!t) return;
   const doClose = () => {
@@ -1636,24 +1605,19 @@ function closeTerm(id) {
     t.term.dispose();
     t.pane.remove();
     state.terms.delete(id);
-    if (state.activeTerm === id) state.activeTerm = [...state.terms.keys()].pop() || null;
-    activateTerm(state.activeTerm);
+    earlyOutput.delete(id);
+    workspace.othersChanged();
+    library.render();
   };
-  if (!t.info.exited && t.info.kind !== 'shell') {
-    modal('Close terminal?', `<p class="muted">This ends the running ${agentLabel(t.info.kind)} session. Its conversation stays in History and can be resumed.</p>`, { okLabel: 'Close', danger: true, onOk: doClose });
-  } else doClose();
+  if (t.info.exited || !await api.terms.busy(id).catch(() => true)) { doClose(); return; }
+  modal('Close terminal?', `<p class="muted">${t.info.kind === 'shell' ? 'The command running in it will be stopped.' : `This ends the running ${agentLabel(t.info.kind)} session. Its conversation stays on this computer and can be resumed.`}</p>`, { okLabel: 'Close', danger: true, onOk: doClose });
 }
-
-$$('[data-new-term]').forEach((b) => { b.onclick = () => openTerminal({ kind: b.dataset.newTerm, projectId: $('#term-project').value || null }); });
 
 const earlyOutput = new Map();   // terminal id -> what arrived before it was mounted here
 api.terms.onData((id, data, at) => {
   const t = state.terms.get(id);
   if (!t) { earlyOutput.set(id, [...(earlyOutput.get(id) || []), { data, at }]); return; }
   t.term.write(data);
-  const wasIdle = Date.now() - t.lastData >= 1500;
-  t.lastData = Date.now();
-  if (wasIdle) renderTabs();
 });
 api.terms.onExit((id, code) => {
   const t = state.terms.get(id);
@@ -1661,9 +1625,7 @@ api.terms.onExit((id, code) => {
   t.info.exited = true;
   library.render();
   t.term.write(`\r\n\x1b[2m[process exited with code ${code}]\x1b[0m\r\n`);
-  renderTabs();
 });
-setInterval(() => { if (state.view === 'terminals' && state.terms.size) renderTabs(); }, 1500);
 
 // =====================================================================
 // History
@@ -1903,7 +1865,8 @@ async function renderSettings() {
     </section>
     <section id="settings-Sessions" hidden>
       <h2>Sessions</h2>
-      <label class="field"><span>Default location for session files</span><div class="folder-pick"><input class="input" data-k="taskRoot" value="${esc(s.taskRoot)}"><button class="btn" id="s-root">Choose…</button></div></label>
+      <label class="field"><span>Default location for session files</span><div class="folder-pick"><input class="input" data-k="taskRoot" value="${esc(s.taskRoot)}"><button class="btn" data-folder-for="taskRoot">Choose…</button></div></label>
+      <label class="field"><span>Notes folder</span><div class="folder-pick"><input class="input" data-k="notesRoot" value="${esc(s.notesRoot || '')}" placeholder="${esc(s.taskRoot)}/Notes"><button class="btn" data-folder-for="notesRoot">Choose…</button></div><div class="hint">One Markdown file per note. Changing the folder does not move the notes you have.</div></label>
       <label class="field"><span>Parallel sessions</span><input class="input" type="number" min="1" max="16" data-k="maxParallel" value="${s.maxParallel}" style="width:100px"><div class="hint">Read-only sessions can run alongside writers without using a slot.</div></label>
       <label class="field"><span>Worktree mode</span><select data-k="worktreeMode">${worktreeOptions(s.worktreeMode)}</select>
         <div class="hint" id="settings-worktree-help">${worktreeHelp[s.worktreeMode]}</div></label>
@@ -1942,9 +1905,11 @@ async function renderSettings() {
     }
   };
   $$('[data-k]', main).forEach((el) => { el.onchange = async () => { await save(); toast('Saved'); if (el.dataset.k.endsWith('Path')) renderSettings(); }; });
-  $('#s-root').onclick = async () => {
-    const p = await attempt(() => api.pickFolder(s.taskRoot));
-    if (p) { $('[data-k="taskRoot"]', main).value = p; await save(); toast('Saved'); }
+  for (const b of $$('[data-folder-for]', main)) b.onclick = async (e) => {
+    e.preventDefault();
+    const field = $(`[data-k="${b.dataset.folderFor}"]`, main);
+    const p = await attempt(() => api.pickFolder(field.value || field.placeholder || undefined));
+    if (p) { field.value = p; await save(); toast('Saved'); }
   };
 }
 
@@ -2101,15 +2066,15 @@ function setShelf(rows) { state.shelf = new Map(rows.map((a) => [a.id, a])); }
   for (const t of tasks) state.tasks.set(t.id, t);
   state.projects = await attempt(() => api.projects.list()) || [];
   state.newConv = makeDraft(null);
-  $('#term-project').innerHTML = library.options(null);
   renderAttention();
   state.usage = await attempt(() => api.usage.get()) || null;
   renderUsage();
   setShelf(await attempt(() => api.artifacts.list()) || []);
+  // Tabs can show terminals and notes that were there before this window.
+  await Promise.all([restoreTerminals(), notes.refresh()]);
   workspace.start();
   booted = true;
   if (openLater) openFromOutside(openLater);
-  restoreTerminals();
   api.artifacts.onUpdate((rows) => { setShelf(rows); workspace.shelfChanged(); });
   if (!state.info.agents?.claude && !state.info.agents?.codex) {
     toast('Neither claude nor codex was found. Check Settings.', true);

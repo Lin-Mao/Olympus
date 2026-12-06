@@ -154,7 +154,7 @@ async function drive(win) {
   await shot('3-split-dark');
 
   // Another tab: the bar goes, and leaves no marks behind.
-  await js(`document.querySelector('#side [data-ws=new]').click()`);
+  await js(`document.querySelector('#side [data-ws=new]').click(); document.querySelector('.add-menu [data-add=session]').click()`);
   await sleep(300);
   assert.deepEqual([(await state('find-right', '#side')).open, (await state('find-right', '#side')).all], [false, null]);
 

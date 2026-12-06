@@ -1,0 +1,237 @@
+// Notes on their page and as tabs, the menu of the plus, and terminals as tabs. Real files in a
+// temporary folder, a plain shell and fake agents. Run: npx electron test/e2e/notes.js --out=/tmp/n
+process.env.OLYMPUS_BACKGROUND = '1';
+process.env.SHELL = '/bin/sh';
+const { app, nativeTheme, shell } = require('electron');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { LiveMonitor, Traffic } = require('../../src/main/live');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-notes-'));
+const out = process.argv.find(s => s.startsWith('--out='))?.slice(6) || dir;
+fs.mkdirSync(out, { recursive: true });
+app.setPath('userData', dir);
+Object.assign(process.env, { OLYMPUS_SESSION_FACTORY: path.resolve(__dirname, '../fixtures/fake-session.js'), CLAUDE_CONFIG_DIR: path.join(dir, 'claude'), CODEX_HOME: path.join(dir, 'codex') });
+fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({
+  taskRoot: path.join(dir, 'work'), notifications: false, sessionCards: false, usageCheckMinutes: 0, claudeUsagePolling: false,
+  claudePath: path.join(__dirname, 'bin/claude'), codexPath: path.join(__dirname, 'bin/codex'),
+}));
+const folder = path.join(dir, 'work', 'Notes');
+const project = path.join(dir, 'MoE project');
+fs.mkdirSync(project);
+const trashed = [];
+shell.trashItem = async p => { trashed.push(path.basename(p)); fs.rmSync(p); };
+LiveMonitor.prototype.discover = async () => {};
+Traffic.prototype.start = () => {};
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const read = name => fs.readFileSync(path.join(folder, name), 'utf8');
+const files = () => fs.readdirSync(folder).filter(f => f.endsWith('.md')).sort();
+
+app.once('browser-window-created', (_e, win) => {
+  const wc = win.webContents;
+  const errors = [];
+  wc.setBackgroundThrottling(false);
+  wc.on('console-message', e => { if (e.level === 'error') errors.push(e.message); });
+  const js = code => wc.executeJavaScript(`(async () => { const $ = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)], api = window.olympus; ${code} })()`);
+  const wait = async (condition, ms = 10000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(60)) if (await js(`return !!(${condition})`)) return;
+    throw Error('Timeout: ' + condition);
+  };
+  const until = async (fn, what) => { for (let i = 0; i < 100; i++) { try { if (fn()) return; } catch { /* not yet */ } await sleep(50); } throw Error('Timeout: ' + (what || fn)); };
+  const click = s => js(`$(${JSON.stringify(s)}).click()`);
+  const shot = async name => { await sleep(350); fs.writeFileSync(path.join(out, name + '.png'), (await wc.capturePage()).toPNG()); };
+  const cdp = (method, params) => wc.debugger.sendCommand(method, params);
+  const type = text => cdp('Input.insertText', { text });
+  const press = async (key, code = key, modifiers = 0, vk = { Enter: 13, Escape: 27, Tab: 9, z: 90, 2: 50, n: 78 }[key]) => {
+    const commands = key === 'Enter' ? { text: '\r' } : {};
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key, code, modifiers, windowsVirtualKeyCode: vk, ...commands });
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key, code, modifiers, windowsVirtualKeyCode: vk });
+    await sleep(40);
+  };
+  const row = title => `all('.note-row').find(r => r.querySelector('b').textContent === ${JSON.stringify(title)})`;
+  const PAGE = '.notes-main', TAB = '.ws-group.open .note-pane:not([hidden])';
+  const lines = box => js(`return all('${box} .cm-line').map(l => l.textContent)`);
+  const add = async (kind, group = '#primary-group') => { await click(`${group} [data-ws=new]`); await wait(`$('.add-menu [data-add=${kind}]')`); await click(`.add-menu [data-add=${kind}]`); };
+
+  async function run() {
+    wc.debugger.attach('1.3');
+    await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });   // the window itself never takes focus
+    await wait("$('#composer textarea')");
+    assert.deepEqual(await js("return all('.library-foot .rail-btn').map(b => b.textContent.trim())").then(x => x.filter(n => n !== 'History')), ['Notes', 'Live', 'Settings']);
+
+    // ---------- the page ----------
+    await press('2', 'Digit2', 4);
+    await wait("$('#view-notes.active') && !$('.notes-empty').hidden");
+    await click('.notes-empty [data-new]');
+    await wait(`document.activeElement === $('${PAGE} .note-title')`);
+    assert.equal(await js(`return $('${PAGE} .note-title').placeholder`), 'Untitled');
+    await type('读书 list');
+    await press('Enter');
+    await until(() => files().join() === '读书 list.md');
+    await type('# Heading'); await press('Enter');
+    await type('plain **bold** text'); await press('Enter');
+    await type('* [ ] 第一条');
+    await press('Enter');
+    // Half-typed Chinese in a to-do, then Enter for the next one.
+    await cdp('Input.imeSetComposition', { text: 'di er tiao', selectionStart: 10, selectionEnd: 10 });
+    await sleep(120);
+    await type('第二条'); await press('Enter'); await press('Enter');
+    const text = '# Heading\nplain **bold** text\n* [ ] 第一条\n* [ ] 第二条\n';
+    await until(() => read('读书 list.md').trimEnd() === text.trimEnd(), 'saved as written: ' + JSON.stringify(read('读书 list.md')));
+    assert.deepEqual((await lines(PAGE)).slice(0, 4), ['Heading', 'plain bold text', ' 第一条', ' 第二条']);
+    await wait(`${row('读书 list')}.textContent.includes('2 to do')`);
+    // A box changes one character; the list counts it.
+    await js(`$('${PAGE} .note-box').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))`);
+    await until(() => read('读书 list.md').includes('* [x] 第一条\n* [ ] 第二条'));
+    await wait(`${row('读书 list')}.textContent.includes('1 to do') && $('${PAGE} .note-done')`);
+    await press('z', 'KeyZ', 4);
+    await until(() => read('读书 list.md').includes('* [ ] 第一条'), 'undo');
+
+    // Code, colored once its language is there, and a pasted picture.
+    await type('```python'); await press('Enter'); await type('def route(x):'); await press('Enter'); await type('return 1'); await press('Enter'); for (const c of '```') await type(c); await press('Enter'); await type('end'); await press('Enter');
+    await until(() => /```python\ndef route\(x\):\n {2,4}return 1\n```\nend\n/.test(read('读书 list.md')), 'code block: ' + JSON.stringify(read('读书 list.md')));
+    await wait(`$('${PAGE} .note-pre .hl-key')?.textContent === 'def' && $('${PAGE} .note-lang')`);
+    await js(`const c = document.createElement('canvas'); c.width = 240; c.height = 90; const g = c.getContext('2d'); g.fillStyle = '#a386ea'; g.fillRect(0, 0, 240, 90);
+      const blob = await new Promise(r => c.toBlob(r)); const data = new DataTransfer(); data.items.add(new File([blob], 'x.png', { type: 'image/png' }));
+      $('${PAGE} .cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));`);
+    await wait(`$('${PAGE} .note-picture img')?.naturalWidth === 240`);
+    assert.match(read('读书 list.md') + '![](assets/image-', /!\[\]\(assets\/image-/);
+    assert.equal(fs.readdirSync(path.join(folder, 'assets')).length, 1);
+    nativeTheme.themeSource = 'light'; await shot('1-page');
+    nativeTheme.themeSource = 'dark'; await shot('2-page-dark'); nativeTheme.themeSource = 'light';
+
+    // An untouched new note is gone when you turn away, one with words is not.
+    await press('n', 'KeyN', 4);
+    await wait(`${row('Untitled')} && document.activeElement === $('${PAGE} .note-title')`);
+    await js(`${row('读书 list')}.click()`);
+    await wait(`!${row('Untitled')}`);
+    assert.deepEqual(files(), ['读书 list.md']);
+
+    // Other programs: a new file, a rename and an edit, without losing the place.
+    fs.writeFileSync(path.join(folder, 'From outside.md'), 'Ablation plan\n');
+    await wait(row('From outside'));
+    fs.writeFileSync(path.join(folder, '读书 list.md'), 'Added above\n' + read('读书 list.md'));
+    await wait(`$('${PAGE} .cm-line').textContent === 'Added above'`);
+    fs.renameSync(path.join(folder, '读书 list.md'), path.join(folder, '读书.md'));
+    await wait(`$('${PAGE} .note-title').value === '读书'`);
+    await js("const s = $('.notes-side input'); s.value = 'ablation'; s.dispatchEvent(new Event('input'))");
+    await wait("all('.note-row').length === 1 && all('.note-row b')[0].textContent === 'From outside'");
+    await js("const s = $('.notes-side input'); s.value = ''; s.dispatchEvent(new Event('input'))");
+    await wait("all('.note-row').length === 2");
+
+    // ⌘2 again: back to where you were.
+    await press('2', 'Digit2', 4);
+    await wait("$('#view-chat.active')");
+
+    // ---------- tabs in a project ----------
+    await js(`await api.projects.save({ name: 'AWS Sonic IR', cwd: ${JSON.stringify(project)}, pinned: true })`);
+    wc.reload();
+    await sleep(600);
+    await wait("$('.project-toggle')");
+    await click('.project-toggle');
+    await wait("$('.project-page')");
+    await click('#primary-group [data-ws=new]');
+    await wait("$('.add-menu')");
+    assert.deepEqual(await js("return all('.add-menu button').map(b => b.querySelector('span').textContent)"), ['New session', 'Terminal', 'Note']);
+    assert.equal(await js("return document.activeElement.dataset.add"), 'session', 'Enter takes the first');
+    assert.equal(await js("return $('[data-add=terminal] small').textContent"), 'MoE project');
+    await shot('3-menu');
+    await click('[data-add=note]');
+    await wait(`document.activeElement === $('${TAB} .note-title') && $('.ws-tab.active .ws-pick').textContent === 'Untitled'`);
+    await press('Enter');
+    await type('Try without communication');
+    await until(() => files().includes('Untitled.md') && read('Untitled.md') === 'Try without communication');
+    await js(`const t = $('${TAB} .note-title'); t.focus(); t.value = 'Control group'; t.blur()`);
+    await wait("$('.ws-tab.active .ws-pick').textContent === 'Control group'");
+    assert.equal(await js(`return $('${TAB} .note-project').textContent`), 'AWS Sonic IR');
+
+    // A terminal beside it, in the project's folder.
+    await add('terminal');
+    await wait("$('.term-holder:not([hidden]) .xterm-rows')");
+    await js("const [t] = await api.terms.list(); api.terms.write(t.id, 'pwd; echo in-$((20 + 3))\\n')");
+    await wait("$('.term-holder:not([hidden]) .xterm-rows').textContent.includes('in-23')");
+    assert.ok(await js("return $('.term-holder:not([hidden]) .xterm-rows').textContent.replace(/\\s/g, '').includes('MoEproject')"));
+    await wait("$('.session-row.selected .session-title')?.textContent.includes('MoE project')");
+    await click('#primary-group [data-ws=split]');
+    await wait("$('#side.open .term-holder:not([hidden]) .xterm-rows') && $('#primary-group .note-pane:not([hidden])')");
+    await js("const t = $('#primary-group .note-text .cm-content'); t.focus()");
+    await shot('4-split');
+
+    // The same note on the page and in the tab is one document.
+    await press('2', 'Digit2', 4);
+    await wait(row('Control group'));
+    await js(`${row('Control group')}.click()`);
+    await wait(`$('${PAGE} .cm-line')?.textContent === 'Try without communication'`);
+    await js(`$('${PAGE} .cm-content').focus()`);
+    await js("const s = getSelection(); s.selectAllChildren($('.notes-main .cm-line')); s.collapseToEnd()"); await sleep(80);
+    await type('!');
+    await press('2', 'Digit2', 4);
+    await wait(`$('${TAB} .cm-line').textContent === 'Try without communication!'`);
+    await until(() => read('Control group.md') === 'Try without communication!');
+
+    // Reload: both tabs are there again, the terminal with what it said.
+    wc.reload(); await sleep(600);
+    await wait("all('.ws-tab .ws-pick').some(b => b.textContent === 'Control group') && $('#side .term-holder:not([hidden]) .xterm-rows')?.textContent.includes('in-23')");
+
+    // The project's page lists the notes started in it, not the others.
+    await click('.project-toggle'); await add('session');
+    await wait("$('.project-page [data-do=notes]')");
+    await click('.project-page [data-do=notes]');
+    assert.deepEqual(await js("return all('.project-page [data-do=note] .page-title').map(n => n.textContent)"), ['Control group']);
+    await shot('5-project');
+
+    // A session works in its own folder: a terminal opened from it starts there.
+    const own = path.join(dir, 'elsewhere'); fs.mkdirSync(own);
+    const task = await js(`return api.tasks.create({ title: 'Own folder', prompt: 'hello', cwd: ${JSON.stringify(own)}, agent: 'claude', autonomy: 'read' })`);
+    await wait(`$('[data-session="${task.id}"]')`);
+    await click(`[data-session="${task.id}"] .session-open`);
+    await wait("$('#chat-timeline .ev.text') && !$('#chat-timeline .working')");
+    await click('.ws-group.focused [data-ws=new]');
+    await wait("$('[data-add=terminal]')");
+    assert.equal(await js("return $('[data-add=terminal] small').textContent"), 'elsewhere');
+    await click('[data-add=terminal]');
+    await wait("$('.ws-tab.active .ws-pick').textContent === 'elsewhere'");
+    await sleep(400);
+
+    // Closing its tab ends a terminal at its prompt, and asks while a command runs.
+    const count = () => js('return (await api.terms.list()).length');
+    const before = await count();
+    await js("const t = (await api.terms.list()).at(-1); api.terms.write(t.id, \"/bin/sh -c 'sleep 30; true'\\n\")");
+    await sleep(500);
+    await click('.ws-tab.active .ws-x');
+    await wait("$('.modal-back')");
+    await click('.modal-back [data-x]');
+    assert.equal(await count(), before);
+    await js("const t = (await api.terms.list()).at(-1); api.terms.write(t.id, '\\x03')"); await sleep(400);
+    await click('.ws-tab.active .ws-x');
+    for (let i = 0; i < 40 && await count() === before; i++) await sleep(50);
+    assert.equal(await count(), before - 1);
+
+    // Beside a chat from the page, and the Trash closes its tab.
+    await press('2', 'Digit2', 4);
+    await wait(row('From outside'));
+    await js(`${row('From outside')}.click()`);
+    await wait(`$('${PAGE} .note-title').value === 'From outside'`);
+    await click('[data-beside]');
+    await wait("$('#view-chat.active') && $('#side.open .note-pane:not([hidden]) .note-title')?.value === 'From outside' && $('#primary-group #chat-timeline')");
+    await shot('6-beside');
+    await click('#side .note-pane [data-more]');
+    await js("all('.ws-menu button').find(b => b.textContent === 'Move to Trash').click()");
+    await wait("!all('.ws-tab .ws-pick').some(b => b.textContent === 'From outside')");
+    assert.deepEqual(trashed, ['From outside.md']);
+
+    // Words typed just before the window goes away are saved.
+    await press('2', 'Digit2', 4);
+    await js(`${row('Control group')}.click()`);
+    await wait(`$('${PAGE} .note-title').value === 'Control group'`);
+    await js(`$('${PAGE} .cm-content').focus(); const s = getSelection(); s.selectAllChildren($('.notes-main .cm-line')); s.collapseToEnd()`); await sleep(80);
+    await type(' last words');
+    wc.reload();
+    await until(() => read('Control group.md').endsWith('last words'), 'flushed');
+    assert.deepEqual(errors, []);
+    console.log('Notes page, tabs, plus menu, terminals as tabs, outside edits, pictures, Chinese input and recovery passed.');
+  }
+  wc.once('did-finish-load', () => run().then(() => app.exit(0), async err => { console.error(err); console.error('PAGE', errors); await shot('failure').catch(() => {}); app.exit(1); }));
+});
+require('../../src/main/main');

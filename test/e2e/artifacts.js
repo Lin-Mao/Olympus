@@ -61,7 +61,7 @@ async function drive(win) {
   await sleep(500);
   wc.reload(); await sleep(1500);
   await click('.project-name'); await sleep(300);
-  await click('[data-ws=new]'); await say('make a report');
+  await click('[data-ws=new]'); await click('.add-menu [data-add=session]'); await say('make a report');
   const [first] = await idle(1);
   await waitFor(`document.querySelector('#chat-timeline .artifact-card[data-rel="report.html"]')`);
 
@@ -77,7 +77,7 @@ async function drive(win) {
   await waitFor(`document.querySelector('.ws-group .pv-keep[aria-pressed=true]')`);
 
   // Asked for in a chat.
-  await click('[data-ws=new]'); await sleep(200);
+  await click('[data-ws=new]'); await click('.add-menu [data-add=session]'); await sleep(200);
   await say('mark review.md and put it in Artifacts');
   await idle(2);
   await waitFor(`document.querySelectorAll('.kept-row').length === 2`);

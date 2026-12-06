@@ -10,6 +10,7 @@ const DEFAULTS = {
   claudePath: '',            // empty = find `claude` on PATH
   codexPath: '',             // empty = find `codex` on PATH
   taskRoot: path.join(os.homedir(), 'Olympus'), // where new task folders are created
+  notesRoot: '',             // folder of the notes; empty = Notes in taskRoot
   maxParallel: 3,            // tasks running at once; the rest wait in a queue
   worktreeMode: 'auto',      // auto on a busy Git folder, always isolate, or queue in place
   defaultAgent: 'claude',
@@ -51,4 +52,7 @@ class Settings {
   }
 }
 
-module.exports = { Settings, DEFAULTS, worktreeMode };
+// Relative paths would depend on where Olympus was started.
+const notesFolder = ({ notesRoot, taskRoot }) => (path.isAbsolute(notesRoot?.trim() || '') ? notesRoot.trim() : path.join(taskRoot, 'Notes'));
+
+module.exports = { Settings, DEFAULTS, worktreeMode, notesFolder };

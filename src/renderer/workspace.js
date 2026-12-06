@@ -35,7 +35,10 @@ export function menu(e, entries, prepare) {
   (box.querySelector('[aria-pressed=true]') || box.firstElementChild)?.focus();
 }
 
-export function createWorkspace({ api, state, library, toast, attempt, createChatPane, setView, loadEvents, draft, modal, ago, projects }) {
+// What the plus adds, all of them tabs of the same rank.
+const ADD = { session: ['chat', 'New session'], terminal: ['terminal', 'Terminal'], note: ['note', 'Note'] };
+
+export function createWorkspace({ api, state, library, toast, attempt, createChatPane, setView, loadEvents, draft, modal, ago, projects, terminals, notes }) {
   const spaces = new Map();
   const detached = new Map();
   let w, pid, dragTab, dragFile, saveTimer, zoom = null;
@@ -157,16 +160,21 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       <header class="ws-head">
         <span class="ws-project">${uiIcon('folder')}<span></span></span>
         <div class="ws-tabs" role="tablist" aria-label="Open chats and files"></div>
-        ${iconButton('new', 'plus', 'New session in this project')}
+        ${iconButton('new', 'plus', 'New session, terminal or note')}
         ${iconButton('split', 'split', 'Split or move tab to other group')}
         ${iconButton('zoom', 'expand', 'Maximize group')}
         ${iconButton('files', 'panel', 'Toggle project files')}
       </header>
       <main class="main chat-pane" id="${i ? 'right-chat-main' : 'chat-main'}"></main>
-      <div class="document-pane side" hidden></div>`;
+      <div class="document-pane side" hidden></div>
+      <div class="note-pane" hidden></div>
+      <div class="term-holder" hidden></div>`;
     const main = el.querySelector('main'), doc = el.querySelector('.document-pane');
     const bar = el.querySelector('.ws-tabs');
     const chat = createChatPane(main, i);
+    const noteBox = el.querySelector('.note-pane'), holder = el.querySelector('.term-holder');
+    const note = notes().createView(noteBox);
+    new ResizeObserver(() => terminals.fit(holder)).observe(holder);
     const revealTab = () => bar.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     new ResizeObserver(revealTab).observe(bar);
     bar.addEventListener('wheel', e => {
@@ -183,7 +191,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     }, true);
     el.addEventListener('focusin', e => { if (e.target.matches('textarea')) focus(i); });
     el.querySelector('[data-ws=files]').onclick = toggleFiles;
-    el.querySelector('[data-ws=new]').onclick = () => select('new', pid, i);
+    el.querySelector('[data-ws=new]').onclick = e => addMenu(e, i);
     el.querySelector('[data-ws=split]').onclick = () => {
       const tab = w.current(i);
       if (!w.current(1 - i) && w.group(i).length === 1) {
@@ -212,7 +220,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
         move(dragTab, split ? 1 - i : i, before);
       } else if (dragFile && !e.defaultPrevented) { e.preventDefault(); openFile(dragFile, { group: i }); }
     };
-    return { el, main, doc, chat, viewer, bar, revealTab };
+    return { el, main, doc, chat, viewer, bar, revealTab, note, noteBox, holder };
   });
   document.addEventListener('dragend', () => {
     dragTab = dragFile = null;
@@ -234,6 +242,8 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   function valid(tab, projectId) {
     if (tab.chat === 'new') return true;
     if (tab.chat) return state.tasks.has(tab.chat) && (state.tasks.get(tab.chat).projectId || null) === projectId;
+    if (tab.note) return state.notes.has(tab.note);
+    if (tab.term) return state.terms.has(tab.term) && (state.terms.get(tab.term).info.projectId || null) === projectId;
     const root = source(tab.scope);
     return !!root && !root.worktree?.removed && root.cwd === tab.cwd &&
       (tab.scope.startsWith('project-') ? root.id : tab.scope.startsWith('artifact-') ? projectOf(root) : root.projectId || null) === projectId &&
@@ -298,14 +308,28 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       library.render(); explorer.render();
     }
     panes.forEach((p, n) => p.el.classList.toggle('focused', n === i));
+    markTerm();
     save();
+  }
+  // The sidebar marks the terminal you are in, or else the chat.
+  function markTerm() {
+    const id = w.current()?.term || null;
+    if (state.activeTerm === id) return;
+    state.activeTerm = id;
+    library.render();
+  }
+  function focusTab(i) {
+    const t = w.current(i);
+    if (t?.chat) panes[i].chat.focus();
+    else if (t?.note) panes[i].note.focus();
+    else if (t?.term) terminals.focus(t.term);
   }
   function activate(t) {
     if (t.rel) t.automatic = false;
     zoom = null;
     w.activate(t);
     render(false, true);
-    if (t.chat) panes[t.group].chat.focus();
+    focusTab(t.group);
   }
   function move(t, i, before) {
     zoom = null;
@@ -314,6 +338,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   }
   function close(t) {
     if (!t) return;
+    if (t.term) { terminals.close(t.term); return; }   // its tab goes when it has ended
     zoom = null;
     if (t.owner) {
       const session = w.tab(chatKey(t.owner));
@@ -325,6 +350,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       api.workspace.release(t.scope);
     }
     render();
+    if (t.note) notes().leave(t.note);
   }
   function pin(t) { w.pin(t); render(); }
   function restore() {
@@ -341,15 +367,17 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     const html = tabs.map(t => {
       const task = state.tasks.get(t.chat);
       const page = t.chat === 'new' && library.project(pid);   // the project's own page
-      const name = t.chat ? task?.title || page?.name || 'New session' : t.title;
+      const term = state.terms.get(t.term)?.info;
+      const name = t.chat ? task?.title || page?.name || 'New session' : t.note ? state.notes.get(t.note)?.title || 'Note'
+        : term ? term.title.replace(/^(Claude|Codex|Shell) · /, '') : t.title;
       const active = w.current(i) === t;
-      const icon = page ? uiIcon('folder') : t.chat ? agentIcon(task?.agent || state.newConv.agent) : kindIcon(t.kind);
+      const icon = page ? uiIcon('folder') : t.note ? uiIcon('note') : term ? (term.kind === 'shell' ? uiIcon('terminal') : agentIcon(term.kind)) : t.chat ? agentIcon(task?.agent || state.newConv.agent) : kindIcon(t.kind);
       const pinLabel = t.pinned ? 'Unpin from workspace' : 'Pin to workspace';
       const status = ['running', 'waiting', 'queued'].includes(task?.status) ? `<i class="session-dot state-${task.status}"></i>` : '';
       return `<div class="ws-tab ${t.chat ? 'chat-tab' : 'pv-tab'} ${active ? 'active' : ''} ${t.temporary ? 'temporary' : ''}"
-          draggable="true" data-key="${esc(t.key)}" data-rel="${esc(t.rel || '')}" title="${esc(t.chat ? name : t.cwd + '/' + t.rel)}">
+          draggable="true" data-key="${esc(t.key)}" data-rel="${esc(t.rel || '')}" title="${esc(t.rel ? t.cwd + '/' + t.rel : term ? name + '\n' + term.cwd : name)}">
         <button class="ws-pick ${t.chat ? '' : 'pv-tab-main'}" role="tab" aria-selected="${active}">${icon}<span>${esc(name)}</span>${status}</button>
-        ${!t.chat && (active || t.pinned) ? `<button class="ws-pin" title="${pinLabel}" aria-label="${pinLabel}" aria-pressed="${!!t.pinned}">${uiIcon('pin')}</button>` : ''}
+        ${t.rel && (active || t.pinned) ? `<button class="ws-pin" title="${pinLabel}" aria-label="${pinLabel}" aria-pressed="${!!t.pinned}">${uiIcon('pin')}</button>` : ''}
         <button class="ws-x ${t.chat ? '' : 'pv-tab-x'}" aria-label="Close ${esc(name)}">${uiIcon('close')}</button>
       </div>`;
     }).join('');
@@ -369,10 +397,12 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
         const summary = t.chat && library.summaryLabel(t.chat);
         menu(e, [
           ...(summary ? [[summary, () => library.refreshSummary(t.chat)]] : []),
-          ...(!t.chat ? [[t.pinned ? 'Unpin from workspace' : 'Pin to workspace', () => pin(t)]] : []),
+          ...(t.rel ? [[t.pinned ? 'Unpin from workspace' : 'Pin to workspace', () => pin(t)]] : []),
+          ...(t.note ? notes().entries(t.note).slice(0, 3) : []),
+          ...(t.chat && terminals.canContinue(t.chat) ? [['Continue in the command line', () => terminals.continue(t.chat, i)]] : []),
           ['Move to other group', () => move(t, 1 - i)],
           ['Close tab', () => close(t)],
-          ['Close other tabs', () => { for (const other of tabs) if (t !== other && !other.pinned) w.close(other); render(); }],
+          ['Close other tabs', () => { for (const other of tabs) if (t !== other && !other.pinned) close(other); }],
           ['Reopen closed tab', restore],
         ]);
       };
@@ -431,7 +461,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     if (!w.active.some(Boolean)) w.openChat('new');
     state.conv.selected = w.chat;
     layout();
-    panes.forEach(({ el, main, chat, doc, viewer }, i) => {
+    panes.forEach(({ el, main, chat, doc, viewer, note, noteBox, holder }, i) => {
       drawTabs(i);
       const tab = w.current(i);
       const label = el.querySelector('.ws-project');
@@ -440,7 +470,12 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       doc.hidden = !tab?.rel;
       chat.show(tab?.chat ? tab : null, force, focusChat && i === w.focused);
       viewer.show(tab?.rel ? tab : null, w.tabs);
+      noteBox.hidden = !tab?.note;
+      note.show(tab?.note || null);
+      holder.hidden = !tab?.term;
+      terminals.mount(holder, tab?.term || null);
     });
+    markTerm();
     library.render();
     explorer.render();
     save();
@@ -566,6 +601,84 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     if (library.project(pid)?.cwd === state.tasks.get(id)?.cwd) return [];
     return w.tabs.filter(t => t.scope === id && (!t.owner || t.pinned) && !sessionOnly(t.rel)).map(t => t.rel);
   }
+  // ---------- terminals and notes ----------
+
+  // Where a new terminal starts: the folder of the tab you are in. For a session in its own worktree
+  // that is the worktree, so you see the files the agent is changing.
+  function terminalFolder(i) {
+    const t = w.current(i);
+    const task = state.tasks.get(t?.chat);
+    if (task && !task.worktree?.removed) return task.cwd;
+    return state.terms.get(t?.term)?.info.cwd || library.project(pid)?.cwd || '';
+  }
+  function addMenu(e, i) {
+    const r = e.currentTarget.getBoundingClientRect();
+    const cwd = terminalFolder(i);
+    const keys = { session: railKey.startsWith('⌘') ? '⌘T' : 'Ctrl+T', terminal: cwd.split('/').filter(Boolean).pop() || 'home folder', note: '' };
+    const run = {
+      session: () => select('new', pid, i),
+      terminal: () => terminals.open({ kind: 'shell', cwd, projectId: pid }, i),
+      note: () => newNote(i),
+    };
+    menu({ preventDefault() {}, clientX: r.left, clientY: r.bottom + 4 }, Object.keys(ADD).map(k => [ADD[k][1], run[k]]), box => {
+      box.classList.add('add-menu');
+      Object.keys(ADD).forEach((k, n) => {
+        const b = box.children[n];
+        b.dataset.add = k;
+        b.innerHTML = `${uiIcon(ADD[k][0])}<span>${ADD[k][1]}</span>${keys[k] ? `<small title="${k === 'terminal' ? esc(cwd) : ''}">${esc(keys[k])}</small>` : ''}`;
+      });
+      box.addEventListener('keydown', ev => {
+        const step = { ArrowDown: 1, ArrowUp: -1 }[ev.key];
+        if (!step) return;
+        ev.preventDefault();
+        const all = [...box.children];
+        all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus();
+      });
+    });
+  }
+  async function newNote(i) {
+    const project = pid;
+    const id = await notes().create(project);
+    if (id && pid === project) openNote(id, { group: i });
+  }
+  function showTab(tab, group) {
+    if (state.view !== 'chat') setView('chat');
+    zoom = null;
+    const t = w.openFile({ owner: null, ...tab }, { group: group ?? w.focused });
+    render();
+    focusTab(t.group);
+  }
+  // beside: next to what is open in the project you were in last.
+  function openNote(id, { project: p = pid, group, beside = false } = {}) {
+    if (!state.notes.has(id)) return;
+    if (p !== pid) enter(p);
+    if (beside) {
+      const chat = w.tab(chatKey(w.chat));
+      group = container.clientWidth >= 710 || !container.clientWidth ? 1 - (chat?.group ?? w.focused) : w.focused;
+    }
+    showTab({ key: 'note:' + id, note: id }, group);
+    const tab = w.tab('note:' + id);
+    if (beside && tab.group !== group) move(tab, group);
+  }
+  function openTerm(id, group) {
+    const info = state.terms.get(id)?.info;
+    if (!info) return;
+    if ((info.projectId || null) !== pid) { enter(info.projectId); group = undefined; }
+    showTab({ key: 'term:' + id, term: id }, group);
+  }
+  // Terminals ended or moved to another project, notes renamed or deleted.
+  function othersChanged() {
+    let gone = false;
+    for (const [projectId, space] of spaces) for (const t of [...space.tabs]) {
+      if ((t.term || t.note) && !valid(t, projectId)) { space.close(t, false); gone = true; }
+    }
+    if (!w) return;
+    if (gone) render(); else panes.forEach((_, i) => drawTabs(i));
+  }
+  // Notes can have changed on their own page meanwhile.
+  const resume = () => { if (w) panes.forEach((p, i) => p.note.show(w.current(i)?.note || null)); };
+  const hasNote = id => [...spaces.values()].some(space => space.tabs.some(t => t.note === id));
+
   function forget(id) {
     for (const [projectId, space] of spaces) {
       for (const t of [...space.tabs]) {
@@ -689,6 +802,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
 
   return {
     start, select, project, started, render, taskUpdate, fromChat, fileMenu, shelfChanged, forget, projectsChanged, shortcut, toggleFiles, showArtifacts,
+    openNote, openTerm, othersChanged, hasNote, resume,
     keep, showRail() { w.left = true; layout(); save(); }, activeChat: () => w.current()?.chat,
     refreshFiles: explorer.refresh,
     // Escape closes it before it stops the agent. True when there was one to close.

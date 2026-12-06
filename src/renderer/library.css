@@ -66,9 +66,8 @@
 .state-running { color: var(--ok); }
 .state-failed { color: var(--err); }
 .knowledge-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
-.session-project, :is(#ch-project, #right-ch-project), #term-project { width: auto; max-width: 190px; font-size: 12.5px; color: var(--text-2); background-color: var(--bg-2); }
+.session-project, :is(#ch-project, #right-ch-project) { width: auto; max-width: 190px; font-size: 12.5px; color: var(--text-2); background-color: var(--bg-2); }
 .session-project { max-width: 24%; }
-#term-project { max-width: 150px; padding: 4px 7px; }
 #c-folder, #project-folder { min-width: 0; }
 :is(#ch-project, #right-ch-project) { padding: 5px 10px; }
 .modal input[type=checkbox] { accent-color: var(--accent); }
