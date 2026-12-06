@@ -1,12 +1,16 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+ipcRenderer.on('window:traffic-lights', (_event, visible) => {
+  document.documentElement.classList.toggle('mac-windowed', visible);
+});
+
 if (process.argv.includes('--olympus-dev')) {
   window.addEventListener('DOMContentLoaded', () => {
     document.title = 'Olympus Dev';
     const badge = document.createElement('span');
     badge.className = 'badge codex';
     badge.textContent = 'DEV';
-    document.querySelector('.library-head')?.append(badge);
+    document.querySelector('#new-session')?.before(badge);
   });
 
   // Keep the current view, inputs and scroll position while editing styles.

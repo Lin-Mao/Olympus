@@ -3,14 +3,20 @@
 #rail svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 #rail button, .source button { display: flex; align-items: center; cursor: pointer; background: transparent; border: 0; padding: 0; border-radius: 6px; min-width: 0; }
 #rail button:focus-visible, .library-search:focus-within { outline: 1px solid var(--accent-2); }
-.library-head { position: relative; padding: 36px 14px 8px; -webkit-app-region: drag; }
-.library-head > button, .library-search { -webkit-app-region: no-drag; }
-.library-head > .badge { position: absolute; top: 9px; right: 14px; pointer-events: none; }
+:root { --workspace-bar-height: 52px; --window-inset: 12px; }
+:root.mac-windowed { --window-inset: 84px; }
+.library-head {
+  display: flex; flex: none; align-items: center; gap: 4px;
+  height: var(--workspace-bar-height); padding: 0 12px 0 var(--window-inset);
+  border-bottom: 1px solid var(--line); -webkit-app-region: drag;
+}
+#rail .library-head > button { width: 28px; height: 28px; justify-content: center; color: var(--text-2); -webkit-app-region: no-drag; }
+#rail .library-head > button:hover { background: var(--bg-4); color: var(--text); }
+#rail .library-head svg { width: 18px; height: 18px; }
+.library-head > .badge { font-size: 10px; padding-inline: 3px; pointer-events: none; }
+#rail > .library-search { flex: none; margin: 12px 14px 8px; }
 .library-foot { display: flex; gap: 2px; }
-#rail #new-session { width: 100%; padding: 9px 10px; gap: 8px; font-size: 13px; background: var(--bg-3); border: 1px solid var(--line); border-radius: 8px; }
-#rail #new-session:hover { background: var(--bg-4); }
-#rail #new-session svg { color: var(--accent-2); stroke-width: 2; }
-#new-session kbd { margin-left: auto; font: 12px var(--sans); color: var(--text-2); }
+#rail #new-session { margin-left: auto; }
 #rail .rail-btn { flex: 1; justify-content: center; padding: 8px 2px; gap: 5px; color: var(--text-2); font-size: 12.5px; }
 #rail .rail-btn:hover, #rail .library-action:hover, #rail .library-section button:hover, #rail .empty-project:hover, #rail .add-project:hover { background: var(--bg-3); color: var(--text); }
 #rail .rail-btn.active { color: var(--text); background: var(--bg-4); font-weight: 550; }

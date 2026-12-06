@@ -21,7 +21,7 @@ Olympus uses the sign-ins you already have, so it runs on your existing subscrip
 
 ## Projects and sessions
 
-Choose **New session** (⌘N or Ctrl+N) for a standalone session, or use **+** beside a project to start there. **Terminals**, **History** and **Settings** are at the bottom of the sidebar. Search the sidebar by title, project, provider or folder with ⌘K or Ctrl+K. **History** also searches the contents of saved CLI transcripts.
+Click the pencil icon in the sidebar’s top bar for a standalone **New session** (⌘N or Ctrl+N), or use **+** beside a project to start there. The lightning bubble opens **Quick Ask**. The sidebar toggle stays at the left edge of the workspace when the sidebar is closed. **Terminals**, **History** and **Settings** are at the bottom of the sidebar. Search the sidebar by title, project, provider or folder with ⌘K or Ctrl+K. **History** also searches the contents of saved CLI transcripts.
 
 The icons at the top right of a session continue it in a terminal, archive it or delete it. **Archive** takes it out of the sidebar, to **Archived** on its project's page, and ends its idle agent process. Sidebar search finds every archived session, also those without a project. Nothing is deleted, and it returns to the list when you send a message or use the same button again. **Delete** removes the conversation and its saved file versions from Olympus for good, and moves attachments to the Trash. Both keep your working files and the transcript the CLI saved.
 

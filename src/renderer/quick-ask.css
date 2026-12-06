@@ -1,10 +1,5 @@
-.library-head { display: grid; grid-template-columns: minmax(0, 1fr) 38px; column-gap: 6px; }
-.library-head .library-search { grid-column: 1 / -1; }
-#rail #quick-open {
-  justify-content: center; color: var(--accent-2); background: var(--bubble);
-  border: 1px solid var(--bubble-line); border-radius: 8px;
-}
-#rail #quick-open:hover { border-color: var(--accent-2); }
+#rail #quick-open { color: var(--accent-2); }
+#rail #quick-open:hover, #rail #quick-open[aria-expanded=true] { background: var(--bubble); }
 #rail #quick-open svg { width: 19px; height: 19px; }
 #quick-ask {
   width: min(524px, 92vw); max-height: 86vh; padding: 0; overflow: hidden;

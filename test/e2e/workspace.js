@@ -62,8 +62,36 @@ app.once('browser-window-created', (_e, win) => {
   };
   const left = '#composer [data-input]';
   const pin = '#side .pv-tab.active .ws-pin';
+  const toggle = '[data-ws=rail]';
+  const topBar = async host => {
+    const layout = await js(`(() => {
+      const buttons = document.querySelectorAll('[data-ws=rail]');
+      const b = buttons[0], rect = b.getBoundingClientRect();
+      const bars = [...document.querySelectorAll('.library-head, .ws-head, .tree-head')].filter(h => h.offsetWidth);
+      return {
+        count: buttons.length, host: b.parentNode.matches(${JSON.stringify(host)}),
+        x: rect.left, center: rect.top + rect.height / 2,
+        aligned: bars.every(h => h.offsetHeight === 52 && h.getBoundingClientRect().top === 0 && h.scrollWidth <= h.clientWidth),
+        region: bars.every(h => getComputedStyle(h).webkitAppRegion === 'drag' &&
+          [...h.querySelectorAll('button:not([hidden])')].every(c => getComputedStyle(c).webkitAppRegion === 'no-drag')),
+      };
+    })()`);
+    assert.equal(layout.count, 1);
+    assert.ok(layout.host && layout.aligned && layout.region, JSON.stringify(layout));
+    assert.ok(Math.abs(layout.center - 26) <= 1);
+    assert.equal(layout.x, process.platform === 'darwin' ? 84 : 12);
+  };
   async function run() {
     await wait(el(left));
+    await topBar('.library-head');
+    if (process.platform === 'darwin') {
+      assert.deepEqual(win.getWindowButtonPosition(), { x: 14, y: 19 });
+      // Exercise the renderer inset without moving the test window into a new macOS Space.
+      wc.send('window:traffic-lights', false);
+      await wait(`${el(toggle)}.getBoundingClientRect().left === 12`);
+      wc.send('window:traffic-lights', true);
+      await wait(`${el(toggle)}.getBoundingClientRect().left === 84`);
+    }
     await switchTo(0);
     await wait(el('[data-rel="Papers"]'));
     assert.equal(await exists('[data-rel=".secret"]'), false);
@@ -73,6 +101,15 @@ app.once('browser-window-created', (_e, win) => {
     await wait(el('#pv-iframe') + '?.src.includes("project-")');
     assert.equal(await exists('#app[data-project-color=sage]'), true);
     assert.equal(await js('window.olympus.tasks.list().then(x=>x.length)'), 0);
+    await topBar('.library-head');
+    await click(toggle);
+    await topBar('#primary-group .ws-head');
+    assert.ok(await js(`parseFloat(getComputedStyle(${el('#side .ws-head')}).paddingLeft) < 12`));
+    await click('#side [data-ws=zoom]');
+    await topBar('#side .ws-head');
+    await click('#side [data-ws=zoom]');
+    await click(toggle);
+    await topBar('.library-head');
     await shot('project');
     const frame = wc.mainFrame.framesInSubtree.find(f => f.url.startsWith('olympus-preview://project-'));
     assert.match(await frame.executeJavaScript('document.body.innerText'), /Research paper/);
@@ -99,6 +136,7 @@ app.once('browser-window-created', (_e, win) => {
     win.setSize(960, 680);
     await wait(el('#view-chat.overlay-files'));
     await click('#explorer [data-hide]');
+    await topBar('.library-head');
     await shot('narrow');
     assert.ok(await js("[...document.querySelectorAll('.ws-group')].every(g => g.scrollWidth <= g.clientWidth+1)"));
     win.setSize(1400, 900);
@@ -200,7 +238,7 @@ app.once('browser-window-created', (_e, win) => {
     assert.equal(await exists('#right-composer .draft-quote'), false);
     assert.equal(await js(el(right) + '.value'), 'Right-hand reply');
     await shot('two-chats');
-    assert.equal(await js("new Set([...document.querySelectorAll('.ws-head,.tree-head,.project-row:has([aria-current=true])')].map(n => getComputedStyle(n).backgroundColor)).size"), 1);
+    assert.equal(await js("new Set([...document.querySelectorAll('.library-head,.ws-head,.tree-head,.project-row:has([aria-current=true])')].map(n => getComputedStyle(n).backgroundColor)).size"), 1);
     assert.equal(await js("getComputedStyle(document.querySelector('#composer')).backgroundColor"), await js("getComputedStyle(document.querySelector('#right-composer')).backgroundColor"));
     await click('#side .chat-tab.active .ws-x');
     await wait(el('.file[data-rel="Papers/paper.md"]'));
