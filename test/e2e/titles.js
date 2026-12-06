@@ -73,7 +73,7 @@ app.once('browser-window-created', (_e, win) => {
     await js("$('#new-session').click()");
     await wait("$('#composer textarea')");
     await js("const el=$('#composer textarea'); el.value='测试手动生成'; el.dispatchEvent(new Event('input')); $('#composer [data-send]').click()");
-    await wait("$('.chat-head') && !$('#c-stop') && $('.session-row.selected')");
+    await wait("$('.chat-head') && $('#composer [data-send][data-icon=send]') && $('.session-row.selected')");
     assert.equal(await js("return !!$('#chat-card, .session-card, [data-card-refresh]')"), false);
     await js("$('.chat-tab.active').dispatchEvent(new MouseEvent('contextmenu', {bubbles:true}))");
     assert.equal(await js("return $('.ws-menu button').textContent"), 'Summarize session');

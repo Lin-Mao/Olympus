@@ -125,7 +125,7 @@ async function drive(win) {
 
   // Escape closes it, from either place, without stopping the agent.
   await say('work on tabs');
-  await waitFor(`document.querySelector('#c-stop')`);
+  await waitFor(`document.querySelector('#composer [data-send][data-icon=stop]')`);
   await js(`document.querySelector('${box}').focus()`);
   await press('Escape');
   s = await state();
@@ -135,7 +135,7 @@ async function drive(win) {
   await press('Escape');
   assert.equal((await state()).open, false);
   assert.equal(await js(`document.activeElement.matches('${box}')`), true);
-  assert.ok(await js(`!!document.querySelector('#c-stop')`), 'still working');
+  assert.ok(await js(`!!document.querySelector('#composer [data-send][data-icon=stop]')`), 'still working');
   for (let i = 0; i < 4; i++) { await sleep(120); created.at(-1).next(); }
   await idle();
 

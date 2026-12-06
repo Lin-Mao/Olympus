@@ -112,7 +112,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await waitFor(`${sel('#chat-timeline .ev.text')}?.textContent.includes('Profile memory use') && document.querySelectorAll('.project-block .session-row').length === 2`);
   const worktree = await js(`window.olympus.tasks.list().then(tasks => tasks.find(t => t.title === 'Profile memory use').cwd)`);
   assert.equal(execFileSync('git', ['branch', '--show-current'], { cwd: worktree, encoding: 'utf8' }).trim(), 'feat/memory');
-  await waitFor(`!${sel('#c-stop')}`);
+  await waitFor(`${sel('#composer [data-send][data-icon=send]')}`);
   fs.writeFileSync(path.join(worktree, 'notes.md'), 'Draft 2\n');
   fs.writeFileSync(path.join(worktree, 'results.csv'), 'example,123\n');
   // The button says what is in the worktree once it is read again, here by opening the dialog.
@@ -199,7 +199,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
     await waitFor(`${sel('#composer [data-input]:enabled')}`);
     assert.equal(await js(`${sel('#composer [data-input]')}.value`), 'Independent analysis');
     await click('#composer [data-send]');
-    await waitFor(`${sel('#review-worktree')} && ${sel('#chat-timeline .ev.text')} && !${sel('#c-stop')}`);
+    await waitFor(`${sel('#review-worktree')} && ${sel('#chat-timeline .ev.text')} && ${sel('#composer [data-send][data-icon=send]')}`);
     assert.equal(prompts.length, 2);
     assert.equal(prompts[0].buttons[prompts[0].defaultId], 'Queue in original');
     const isolated = await js(`${sel('#c-cwd')}.title`);

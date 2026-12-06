@@ -495,6 +495,9 @@ label.field.check > span { display: inline; font-size: 13px; color: var(--text);
 .send-btn { flex: none; width: 28px; height: 28px; margin-left: 4px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: #fff; cursor: pointer; display: grid; place-items: center; }
 .send-btn .ui-ico { width: 15px; height: 15px; stroke-width: 2.3; }
 .send-btn:hover { background: color-mix(in srgb, var(--accent) 91%, #fff); }
+.send-btn[data-icon=stop] { background: var(--text); color: var(--bg); }
+.send-btn[data-icon=stop]:hover { background: var(--text-2); }
+.send-btn[data-icon=stop]::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
 .send-btn:disabled { background: var(--bg-4); color: var(--text-3); cursor: default; }
 .send-btn.sending { animation: pulse 1.4s infinite; }
 .send-btn:focus-visible { outline: 2px solid var(--codex); outline-offset: 2px; }

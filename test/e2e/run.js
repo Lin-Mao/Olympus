@@ -201,7 +201,7 @@ async function drive(win) {
   await waitFor("!document.querySelector('[data-speed]') && !document.querySelector('#composer .mb-flag.fast')");
   await js("document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))");
   await type('#composer [data-input]', 'hold for steer');
-  await waitFor("document.querySelector('#c-stop') && document.querySelector('#composer [data-steer][hidden]')");   // shown once there is something to send
+  await waitFor("document.querySelector('#composer [data-send][data-icon=stop]') && document.querySelector('#composer [data-steer][hidden]')");   // shown once there is something to send
   const key = (key, modifiers = {}, draft = '') => js(`(() => {
     const input = document.querySelector('#composer [data-input]');
     input.value = ${JSON.stringify(draft)};

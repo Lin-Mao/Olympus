@@ -110,7 +110,7 @@ async function drive(win) {
   await say('work and fail');
   await doing('Read app.js');
   s.next(); await doing('Run the unit tests');
-  await js(`document.querySelector('#c-stop').click()`);
+  await js(`document.querySelector('#composer [data-send][data-icon=stop]').click()`);
   await idle();
   const stopped = await lines();
   assert.ok(stopped.includes('I will look at the layout first.'), JSON.stringify(stopped));

@@ -524,7 +524,7 @@ function createChatPane(main, pane) {
           <div class="session-welcome">
             <h2>What can I help with?</h2>
             ${state.newConv.projectId ? `<p>Using the instructions and knowledge in <strong>${esc(library.project(state.newConv.projectId)?.name)}</strong>.</p>` : ''}
-            ${composerHtml(true)}
+            ${composerHtml()}
             <div class="suggest">${SUGGESTIONS.map((s, i) => `<button data-sg="${i}" title="${esc(s.text)}">${esc(s.label)}</button>`).join('')}</div>
           </div>
         </div>`;
@@ -551,7 +551,6 @@ function createChatPane(main, pane) {
       <div class="chat-head">
         <h1 title="${esc(t.title)}">${esc(t.title)}</h1>
         ${t.status === 'waiting' ? '<span class="status-pill waiting">needs you</span>' : ''}
-        ${busy ? '<button class="btn small danger" id="c-stop" title="Stop this turn (Esc)">Stop</button>' : ''}
         <span class="chat-actions">
           ${action('c-term', 'terminal', 'Continue in a terminal', t.sessionId && !busy && !t.worktree?.removed)}
           ${t.archived ? action('c-archive', 'restore', 'Move back to the session list', true) : action('c-archive', 'archive', 'Archive', !busy)}
@@ -568,13 +567,12 @@ function createChatPane(main, pane) {
         ${t.live || busy || t.worktree?.removed ? '' : '<span title="The agent process stopped to save memory. Your next message continues the conversation.">○ Asleep</span>'}
       </div>
       <div class="timeline-wrap"><div class="timeline chat-timeline" id="chat-timeline"></div><nav class="turn-marks" id="turn-marks" aria-label="Your messages" hidden></nav><button class="to-end" id="to-end" hidden>${uiIcon('down')}</button></div>
-      ${t.worktree?.removed ? '<p class="muted worktree-archived">The worktree was moved to Trash. This conversation is available for reference.</p>' : composerHtml(false)}`;
+      ${t.worktree?.removed ? '<p class="muted worktree-archived">The worktree was moved to Trash. This conversation is available for reference.</p>' : composerHtml()}`;
     scopeIds();
 
     $('.session-project', main).onclick = () => library.editSession(t);
     if ($('#c-cwd')) $('#c-cwd').onclick = () => attempt(() => api.openPath(t.cwd));
     if ($('#review-worktree')) $('#review-worktree').onclick = () => reviewChanges(t);
-    if ($('#c-stop')) $('#c-stop').onclick = () => attempt(() => api.tasks.stop(t.id));
     $('#c-term').onclick = async () => {
       const cwd = await attempt(() => api.tasks.release(t.id));
       if (cwd) openTerminal({ kind: t.agent, cwd, projectId: t.projectId, resumeId: t.sessionId, title: `${agentLabel(t.agent)} · ${t.title}` });
@@ -659,7 +657,7 @@ function createChatPane(main, pane) {
 
   // ---------- composer: message, attachments, folders, permissions ----------
 
-  function composerHtml(isNew) {
+  function composerHtml() {
     return `
       <div class="composer2" id="composer">
         <div class="mem-notice" hidden></div>
@@ -712,15 +710,20 @@ function createChatPane(main, pane) {
     if (next) next.hidden = !steer || draft;
   }
 
-  // An arrow sends now; the list joins the queue while a turn runs. Gray until there is something to send.
+  // The same control queues a draft or stops the current turn when empty.
   function paintSend(btn, task, draft, sendingNow) {
-    const queue = isBusy(task);
-    const label = sendingNow ? (task ? 'Sending…' : 'Starting…') : queue ? 'Queue · Enter' : 'Send · Enter';
-    btn.disabled = sendingNow || !draft;
+    const icon = !isBusy(task) ? 'send' : draft ? 'queue' : 'stop';
+    let label = icon === 'queue' ? 'Queue · Enter' : 'Send · Enter';
+    if (icon === 'stop') label = task.status === 'queued' ? 'Cancel queued turn · Esc' : 'Stop this turn · Esc';
+    if (sendingNow) label = task ? 'Sending…' : 'Starting…';
+    const stopping = icon === 'stop' && task.status === 'stopping';
+    btn.disabled = sendingNow || stopping || (icon === 'send' && !draft);
     btn.classList.toggle('sending', sendingNow);
-    btn.title = btn.ariaLabel = label;
-    const icon = queue ? 'queue' : 'send';
-    if (btn.dataset.icon !== icon) { btn.dataset.icon = icon; btn.innerHTML = uiIcon(icon); }
+    btn.title = btn.ariaLabel = stopping ? 'Stopping…' : label;
+    if (btn.dataset.icon !== icon) {
+      btn.dataset.icon = icon;
+      btn.innerHTML = icon === 'stop' ? '' : uiIcon(icon);
+    }
   }
 
   function mountComposer(t) {
@@ -924,7 +927,14 @@ function createChatPane(main, pane) {
         library.reveal(nc.projectId);
       } else if (active && state.view === 'chat' && workspace.activeChat() === selected && !$('.modal-back')) active.focus();
     };
-    sendBtn.onclick = () => send();
+    sendBtn.onclick = async e => {
+      if (sendBtn.dataset.icon !== 'stop') return send();
+      // A double click on Queue must not stop the turn as the draft clears.
+      if (e.detail > 1 || !isBusy(state.tasks.get(key))) return;
+      sendBtn.disabled = true;
+      await attempt(() => api.tasks.stop(key));
+      if (sendBtn.isConnected) paintActions(key);
+    };
     $('[data-steer]', root).onclick = () => send(true);
     $('.pending', root).onclick = (e) => { if (e.target.closest('[data-promote]')) send(true); };
     input.onkeydown = $('.draft-parts', root).onkeydown = (e) => {
