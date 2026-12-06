@@ -32,12 +32,14 @@
 #rail .empty-note { padding-top: 5px; color: var(--text-2); }
 .project-row, .session-row { display: flex; align-items: center; border-radius: 8px; padding-right: 5px; margin-top: 2px; }
 .project-row:hover, .session-row:hover { background: var(--bg-3); }
-#rail .project-toggle { flex: 1; padding: 8px 5px; gap: 7px; font-weight: 550; }
-#rail .project-toggle svg { color: var(--accent-2); }
+#rail .project-fold { flex: 0 0 34px; height: 32px; justify-content: center; color: var(--accent-2); }
+#rail .project-fold:is(:hover, :focus-visible) { background: var(--bubble); }
+#rail .project-fold svg { width: 18px; height: 18px; stroke-width: 1.8; }
+#rail .project-toggle { flex: 1; padding: 8px 5px 8px 2px; gap: 7px; font-weight: 550; }
 .chevron { width: 13px; color: var(--text-2); font-size: 18px; line-height: 14px; }
 [aria-expanded="true"] .chevron { transform: rotate(90deg); }
 .project-name, .session-title, .session-project, .source summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.project-children { border-left: 1px solid var(--line); padding-left: 6px; margin: 0 0 4px 12px; }
+.project-children { border-left: 1px solid var(--line); padding-left: 7px; margin: 0 0 4px 16.5px; }
 .session-row.selected { background: var(--bg-4); }
 #rail .session-open { flex: 1; gap: 8px; padding: 6px 4px 6px 8px; text-align: left; font-size: 13px; }
 #rail .project-children .session-open { padding-block: 3px; }

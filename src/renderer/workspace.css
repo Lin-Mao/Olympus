@@ -10,7 +10,6 @@
 .ws-handle:hover::after, .ws-handle:active::after { inset-inline:2px;background:var(--codex) }
 body.resizing { user-select:none;cursor:col-resize }
 body.resizing iframe {pointer-events:none}
-#rail .project-fold { padding:8px 1px 8px 6px;flex:none }
 #rail .project-toggle[aria-current=true] { color:var(--accent-2) }
 #rail .project-toggle { text-align:left }
 #rail .library-foot { flex-wrap:wrap }

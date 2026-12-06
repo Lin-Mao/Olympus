@@ -83,6 +83,21 @@ async function drive(win) {
   // Sessions start from the page and are listed on it.
   await say('make a review');
   const [first] = await idle(1);
+  // The folder toggles the list without opening the project page or leaving the chat.
+  await waitFor(`${$('.project-children .session-row.selected')}?.dataset.session === '${first.id}'`);
+  const folder = $('.project-fold');
+  const nameX = () => js(`${$('.project-name')}.getBoundingClientRect().left`);
+  const left = await nameX();
+  assert.equal(await js("document.querySelectorAll('.project-fold svg').length"), 1);
+  assert.ok(await js("!document.querySelector('.project-row .chevron, .project-toggle svg')"));
+  assert.ok(await js(`${folder}.querySelector('path[fill]') && ${folder}.ariaExpanded === 'true'`));
+  await js(`${folder}.focus(); ${folder}.querySelector('path').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
+  assert.ok(await js(`${folder}.ariaExpanded === 'false' && !${folder}.querySelector('path[fill]') && !${$('.project-children')}`));
+  assert.ok(await js(`document.activeElement === ${folder}`));
+  assert.equal(await nameX(), left);
+  assert.equal(await js(`${$('#chat-main h1')}.textContent`), 'make a review');
+  await click('.project-fold');
+  assert.equal(await js(`${$('.project-children .session-row.selected')}.dataset.session`), first.id);
   await click('.project-toggle');
   await waitFor(`document.querySelectorAll('.page-sessions button').length === 1`);
   await say('approve the benchmark');

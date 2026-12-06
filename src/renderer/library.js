@@ -9,7 +9,8 @@ const api = window.olympus;
 const $ = (sel, root = document) => root.querySelector(sel);
 const icons = {
   terminal: '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/>',
-  folder: '<path d="M2 7V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Zm0 3h20"/>',
+  folder: '<path d="M2.5 18.5v-13A1.5 1.5 0 0 1 4 4h5.2l2.7 3H19a1.5 1.5 0 0 1 1.5 1.5v10A1.5 1.5 0 0 1 19 20H4a1.5 1.5 0 0 1-1.5-1.5ZM2.5 10h18"/>',
+  folderOpen: '<path d="M2.2 18.7V5.5A1.5 1.5 0 0 1 3.7 4H9l2.8 3H18a1.5 1.5 0 0 1 1.5 1.5v2"/><path d="M2.3 18.4 5.4 11.6a1.9 1.9 0 0 1 1.8-1.1h14.2a1 1 0 0 1 .9 1.4L19.4 19a1.8 1.8 0 0 1-1.7 1H3.5a1.2 1.2 0 0 1-1.2-1.6Z" fill="currentColor" fill-opacity=".17"/>',
   pin: '<path d="m15 3 6 6-3 1-5 5-1 5-8-8 5-1 5-5Zm-7 13-5 5"/>',
   plus: '<path d="M5 12h14M12 5v14"/>',
 };
@@ -102,12 +103,13 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       if (q && !members.length && !p.name.toLowerCase().includes(q)) continue;
       shown++;
       const expanded = !folded.has(p.id) || !!q;
+      const foldLabel = expanded ? 'Collapse sessions' : 'Expand sessions';
       const waiting = members.filter((t) => t.status === 'waiting').length;
       html += `<div class="project-block" data-project="${p.id}">
         <div class="project-row" draggable="${!q}">
-          <button class="project-fold" data-action="fold" aria-expanded="${expanded}" aria-label="Toggle sessions in ${esc(p.name)}"><span class="chevron">›</span></button>
+          <button class="project-fold" data-action="fold" aria-expanded="${expanded}" title="${foldLabel}" aria-label="${foldLabel} in ${esc(p.name)}">${icon(expanded ? 'folderOpen' : 'folder')}</button>
           <button class="project-toggle" data-action="workspace" aria-current="${state.projectId === p.id && state.view === 'chat'}" title="Open ${esc(p.name)}">
-            ${icon('folder')}<span class="project-name">${esc(p.name)}</span>
+            <span class="project-name">${esc(p.name)}</span>
             ${waiting ? `<span class="needs">${waiting}</span>` : ''}
           </button>
           <button class="library-action" data-action="new" title="New session in this project" aria-label="New session in project">${icon('plus')}</button>
@@ -128,7 +130,9 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
         + (open ? archived.map((t) => row(t)).join('') : '');
     }
     if (q && !shown && !recent.length && !archived.length) html += '<div class="empty-note">No matching projects or sessions.</div>';
+    const focused = document.activeElement?.matches('.project-fold') && document.activeElement.closest('[data-project]').dataset.project;
     list.innerHTML = html;
+    if (focused) $(`[data-project="${CSS.escape(focused)}"] .project-fold`, list)?.focus({ preventScroll: true });
   }
 
   async function updateSession(t, patch) {
