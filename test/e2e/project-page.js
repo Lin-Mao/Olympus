@@ -179,6 +179,21 @@ async function drive(win) {
   await say('make a review');
   const [first] = await idle(1);
   assert.equal(await background('.ev.user .bubble'), await background('#rail'));
+  // A wide chat used to gain a project label before its tabs on every non-default swatch.
+  const split = await js(`!!${$('#side.open')}`);
+  if (split) await click('[data-ws=left]');
+  assert.ok(await js(`${$('#primary-group')}.clientWidth >= 610`));
+  assert.deepEqual(await texts('#chat-main .session-project'), ['On-die CPU']);
+  await colors();
+  const tabPositions = await js(`[...document.querySelectorAll('.project-colors button')].map(b => {
+    b.dispatchEvent(new PointerEvent('pointermove'));
+    const { x, width } = document.querySelector('#primary-group .ws-tabs').getBoundingClientRect();
+    return [x, width];
+  })`);
+  for (const position of tabPositions) assert.deepEqual(position, tabPositions[0]);
+  await js("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
+  assert.equal(await theme(), 'blue');
+  if (split) await click('[data-ws=split]');
   await click('#composer [data-model]');
   await waitFor(`${pickerFits} && ${$('#model-pop')}.getBoundingClientRect().bottom <= ${model}.getBoundingClientRect().top`);
   await click('#composer [data-model]');

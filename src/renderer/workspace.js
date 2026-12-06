@@ -196,7 +196,6 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     container.append(el);
     el.innerHTML = `
       <header class="ws-head">
-        <span class="ws-project">${uiIcon('folder')}<span></span></span>
         <div class="ws-tabs" role="tablist" aria-label="Open chats and files"></div>
         ${iconButton('new', 'plus', 'New session, terminal or note')}
       </header>
@@ -520,8 +519,6 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       el.hidden = !w.active[i] || (zoom != null && zoom !== i);
       el.classList.toggle('open', !el.hidden);
       el.classList.toggle('focused', w.focused === i);
-      // Name a colored workspace once. A project page already names its tab.
-      el.querySelector('.ws-project').hidden = w.current(i)?.chat === 'new' || (i === 1 && !panes[0].el.hidden);
     });
     const last = panes.findLast(p => !p.el.hidden);
     if (last) layoutControls(last.el.querySelector('.ws-head'), split, compact);
@@ -542,11 +539,9 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     if (!w.active.some(Boolean)) w.openChat('new');
     state.conv.selected = w.chat;
     layout();
-    panes.forEach(({ el, main, chat, doc, viewer, note, noteBox, holder }, i) => {
+    panes.forEach(({ main, chat, doc, viewer, note, noteBox, holder }, i) => {
       drawTabs(i);
       const tab = w.current(i);
-      const label = el.querySelector('.ws-project');
-      label.lastElementChild.textContent = label.title = library.project(pid)?.name || '';
       main.hidden = !tab?.chat;
       doc.hidden = !tab?.rel;
       chat.show(tab?.chat ? tab : null, force, focusChat && i === w.focused);

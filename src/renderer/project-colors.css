@@ -32,7 +32,6 @@
 
 /* Only #app carries the current workspace theme. Leave global surfaces, documents,
    model marks, status colors and the uncustomized theme alone. */
-.ws-project { display: none; }
 #app[data-project-color] {
   --project-bar: var(--project-surface);
   --project-ink: light-dark(color-mix(in srgb,var(--project-surface) 78%,var(--text)),var(--project-folder));
@@ -68,13 +67,6 @@
   outline: 2px solid white;
 }
 #app[data-project-color] .ws-tab.active { box-shadow: 0 1px 3px #0002; }
-@container group (min-width: 610px) {
-  #app[data-project-color] .ws-project:not([hidden]) {
-    display: flex; flex: none; align-items: center; gap: 6px; max-width: 25%; font-weight: 600;
-    margin: 0 5px 0 2px; padding-right: 12px; border-right: 1px solid #ffffff55;
-  }
-  .ws-project span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-}
 #app[data-project-color] #explorer { background: var(--project-panel); border-color: var(--project-line); }
 #app[data-project-color] .chat-pane {
   & :is(.chat-head,.chat-facts) { background: var(--project-panel); border-color: var(--project-line); }
