@@ -14,6 +14,7 @@ const { ModelCatalog } = require('./models');
 const { LiveMonitor } = require('./live');
 const { registerMemory } = require('./memory-ipc');
 const { SessionCards } = require('./session-cards');
+const { QuickAsk } = require('./quick-ask');
 const preview = require('./preview');
 const { Thumbs } = require('./thumbs');
 const { browse, changes, fileStamp, retainTabs, releaseTabs, workspaceRoot } = require('./workspace-files');
@@ -31,7 +32,7 @@ const appIcon = path.join(__dirname, '..', '..', 'assets', 'olympus.png');
 preview.registerScheme();
 
 let win = null;
-let organizer;
+let organizer, quickAsk;
 let settings; let tasks; let terms; let usage; let live; let models; let cards; let activity;
 
 function send(channel, ...args) {
@@ -75,10 +76,16 @@ function createWindow({ front = app.isPackaged && !background } = {}) {
   win.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || input.isComposing || !(process.platform === 'darwin' ? input.meta : input.control) || input.alt) return;
     const key = input.key.toLowerCase();
-    if (!['w', 'p', 't'].includes(key)) return;
+    if (!['w', 'p', 't'].includes(key) && !(key === 'n' && input.shift)) return;
     event.preventDefault();
     if (!input.isAutoRepeat) send('app:shortcut', { key, shiftKey: input.shift });
   });
+  // Minimize keeps the question. Closing or replacing its renderer discards it.
+  win.webContents.on('did-start-navigation', details => {
+    if (details.isMainFrame && !details.isSameDocument) quickAsk.discard();
+  });
+  win.webContents.on('render-process-gone', () => quickAsk.discard());
+  win.on('closed', () => quickAsk.discard());
   preview.guardFrames(win.webContents, (url) => shell.openExternal(url));
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   // Links in agent output open in the default browser, never inside the app.
@@ -102,6 +109,11 @@ app.whenReady().then(async () => {
   settings = new Settings(dataDir, dev?.defaults);
   activity = new ActivityStore(dataDir);
   tasks = new TaskManager(dataDir, settings, { activity, trashItem: (p) => shell.trashItem(p) });
+  quickAsk = new QuickAsk(tasks, settings);
+  handle('quick:ask', (agent, text) => quickAsk.ask(agent, text));
+  handle('quick:stop', () => quickAsk.stop());
+  handle('quick:discard', () => quickAsk.discard());
+  handle('quick:save', () => quickAsk.save());
   preview.register({ tasks, artifacts: tasks.artifacts });
   terms = new TerminalManager(settings, tasks.pins);
 
@@ -307,6 +319,7 @@ app.on('before-quit', (event) => {
   if (drained) return;
   if (draining) { event.preventDefault(); return; }
   organizer?.stop();
+  quickAsk?.discard();
   if (cards) cards.stop();
   if (live) live.stop();
   if (usage) usage.stop();

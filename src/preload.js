@@ -32,6 +32,12 @@ function on(channel, fn) {
 }
 
 contextBridge.exposeInMainWorld('olympus', {
+  quickAsk: {
+    ask: (agent, text) => call('quick:ask', agent, text),
+    stop: () => call('quick:stop'),
+    discard: () => call('quick:discard'),
+    save: () => call('quick:save'),
+  },
   info: () => call('app:info'),
   memory: {
     list: scope => call('memory:list', scope),

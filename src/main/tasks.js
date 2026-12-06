@@ -17,6 +17,7 @@ const { MemoryStore } = require('./memory');
 const { memoryPlan, lookupMemory, collect, parseSuggestion, referenceRules, suggestionRules } = require('./memory-context');
 const { Projects, projectContext } = require('./projects');
 const { SessionPins, compareSessions } = require('../session-pins.mjs');
+const { withHistory } = require('./quick-ask');
 const { worktreeMode } = require('./settings');
 const { sourceInfo, status, addWorktree, worktreeState, reviewWorktree, changeWorktree } = require('./worktrees');
 const { normalizeLevel } = require('./sessions/policy');
@@ -378,7 +379,7 @@ class TaskManager extends EventEmitter {
     throw new Error('Could not allocate a unique session folder.');
   }
 
-  create(opts, label, workspace = null, note = '') {
+  newRecord(opts, label, workspace) {
     const s = this.settings.get();
     const prompt = (opts.prompt || '').trim();
     const attachments = opts.attachments || [];
@@ -404,7 +405,7 @@ class TaskManager extends EventEmitter {
       : { id: crypto.randomUUID(), cwd: folder };
     if (!ownFolder) fs.mkdirSync(cwd, { recursive: true });
     const agent = opts.agent === 'codex' ? 'codex' : 'claude';
-    const task = {
+    return {
       id, title, autoTitle: given && !source ? null : 'message', agent, cwd, ownFolder, uploadsDir: this.uploadsDir(id), projectId: project?.id || null, pinned: false,
       worktreeBranch: workspace?.branch || null, worktree: workspace,
       model: cleanModel(opts.model) || (agent === 'codex' ? s.codexModel : s.claudeModel) || '',
@@ -417,11 +418,43 @@ class TaskManager extends EventEmitter {
       status: 'done', createdAt: Date.now(), turns: 0, costUsd: 0, inputTokens: 0, outputTokens: 0,
       pending: [], openRequests: [],
     };
+  }
+
+  create(opts, label, workspace = null, note = '') {
+    const task = this.newRecord(opts, label, workspace);
+    const { id } = task;
     this.tasks.set(id, task);
     this.save(task);
     if (note) this.appendEvent(task, { kind: 'note', text: note });
     for (const ev of opts.importedEvents || []) this.appendEvent(task, { ...ev, imported: true });
-    this.send(id, prompt, attachments, opts.memory);
+    this.send(id, opts.prompt, opts.attachments || [], opts.memory);
+    return task;
+  }
+
+  saveQuickAsk(agent, turns) {
+    const task = this.newRecord({ agent, prompt: turns[0].question }, 'quick-ask');
+    const events = turns.flatMap(({ question, answer, at, answeredAt }, i) => [
+      { kind: 'user', text: question, t: at, seq: i * 2 + 1, imported: true },
+      { kind: 'text', text: answer, t: answeredAt, seq: i * 2 + 2, imported: true },
+    ]);
+    task.turns = turns.length;
+    task.seq = events.length;
+    task.quickAskPending = true;
+    const folder = path.join(this.dir, task.id);
+    // Publish only once the whole transcript is readable. A failed save can be retried.
+    let created = false;
+    try {
+      fs.mkdirSync(folder, { mode: 0o700 });
+      created = true;
+      fs.writeFileSync(path.join(folder, 'events.jsonl'), events.map(e => JSON.stringify(e) + '\n').join(''), { mode: 0o600 });
+      this.tasks.set(task.id, task);
+      this.save(task);
+    } catch (err) {
+      this.tasks.delete(task.id);
+      if (created) fs.rmSync(folder, { recursive: true, force: true });
+      removeIfEmpty(task.cwd);
+      throw err;
+    }
     return task;
   }
 
@@ -630,12 +663,25 @@ class TaskManager extends EventEmitter {
         this.emit('remembered', task.id, { error: 'Memory not attached. ' + error.message });
       }
     }
-    const text = prompt + (plan?.suffix || '');
+    let text = prompt + (plan?.suffix || '');
+    // Quick Ask deliberately has no resumable CLI session. Introduce the saved
+    // transcript once, at the first real follow-up, without replaying the turns.
+    if (task.quickAskPending && !steer) {
+      const events = this.events(task.id).filter(e => e.imported);
+      const turns = [];
+      for (let i = 0; i < events.length; i += 2) {
+        if (events[i].kind === 'user' && events[i + 1]?.kind === 'text') {
+          turns.push({ question: events[i].text, answer: events[i + 1].text });
+        }
+      }
+      text = withHistory(turns, text);
+    }
     const previous = turn.access;
     // A provider may call the tool before the turn/start acknowledgement.
     turn.access = plan && { index: plan.next, receipt: { refs: plan.refs, tokens: plan.tokens, turn: task.turns } };
     try {
       await (steer ? session.steer(text) : session.send(text));
+      if (!steer) delete task.quickAskPending;
     } catch (error) {
       turn.access = previous;
       throw error;

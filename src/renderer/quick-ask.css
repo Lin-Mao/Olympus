@@ -1,0 +1,72 @@
+.library-head { display: grid; grid-template-columns: minmax(0, 1fr) 38px; column-gap: 6px; }
+.library-head .library-search { grid-column: 1 / -1; }
+#rail #quick-open {
+  justify-content: center; color: var(--accent-2); background: var(--bubble);
+  border: 1px solid var(--bubble-line); border-radius: 8px;
+}
+#rail #quick-open:hover { border-color: var(--accent-2); }
+#rail #quick-open svg { width: 19px; height: 19px; }
+#quick-ask {
+  width: min(524px, 92vw); max-height: 86vh; padding: 0; overflow: hidden;
+  border-radius: 16px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--text);
+  box-shadow: 0 23px 75px #17182f30, 0 5px 18px #22243820; font-size: 14px;
+}
+#quick-ask[open] { display: flex; flex-direction: column; }
+#quick-ask::backdrop { background: #22243821; backdrop-filter: blur(1.25px); }
+@media (prefers-color-scheme: dark) {
+  #quick-ask::backdrop { background: #0005; }
+  #quick-ask { box-shadow: 0 24px 72px #0008; }
+}
+#quick-ask header, .quick-compose, .quick-provider, .quick-provider span { display: flex; align-items: center; }
+#quick-ask header { flex: none; gap: 4px; padding: 12px 14px 12px 20px; border-bottom: 1px solid var(--line); }
+#quick-ask header > svg { width: 21px; height: 21px; color: var(--accent-2); margin-right: 5px; }
+#quick-ask h2 { margin: 0 auto 0 0; font-size: 16px; font-weight: 600; letter-spacing: -.3px; }
+#quick-ask header button, #quick-ask [data-save], .quick-provider {
+  cursor: pointer; border: 0; color: var(--text-2); background: none;
+  display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; padding: 7px;
+}
+#quick-ask header button:hover, .quick-provider:has(select:enabled):hover { background: var(--bg-3); }
+.quick-provider { position: relative; margin-right: 10px; font-size: 13px; gap: 6px; }
+.quick-provider::after { content: ''; position: absolute; right: -6px; height: 16px; border-right: 1px solid var(--line); }
+.quick-provider:focus-within { outline: 1px solid var(--accent-2); }
+.quick-provider .ui-ico { width: 13px; }
+.quick-provider:has(select:disabled) .ui-ico { display: none; }
+.quick-provider span { color: var(--text); }
+.quick-provider select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.quick-provider select:disabled { cursor: default; }
+.quick-thread { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 20px 22px 0; }
+.quick-thread:empty { display: none; }
+.quick-question {
+  width: fit-content; max-width: 91%; margin: 0 0 17px auto; padding: 8px 13px;
+  border-radius: 12px 12px 3px 12px; background: var(--bubble); border: 1px solid var(--bubble-line);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.quick-thread .md { line-height: 1.74; overflow-wrap: anywhere; }
+.quick-thread .md > :last-child { margin-bottom: 0; }
+.quick-thread .md + .quick-question { margin-top: 18px; }
+.quick-thinking { color: var(--text-2); font-size: 13px; }
+.quick-error:not(:empty) { margin: 12px 20px 0; color: var(--err-text); font-size: 13px; max-height: 90px; overflow: auto; overflow-wrap: anywhere; }
+.quick-compose {
+  flex: none; gap: 9px; margin: 18px 17px; padding: 10px 10px 10px 14px;
+  background: var(--bg-2); border: 1px solid var(--line-strong); border-radius: 12px;
+}
+.quick-compose:focus-within { border-color: var(--accent-2); }
+.quick-compose textarea {
+  flex: 1; min-width: 0; background: none; resize: none; border: 0; padding: 0;
+  font: inherit; line-height: 1.55; color: var(--text); outline: 0;
+}
+.quick-compose textarea::placeholder { color: var(--text-2); }
+#quick-ask [data-save] { gap: 6px; margin: -8px 18px 13px auto; font-size: 12.5px; font-weight: 550; color: var(--accent-2); }
+#quick-ask [data-save]:hover { background: var(--bubble); }
+#quick-ask [data-save][hidden] { display: none; }
+#quick-resume:not([hidden]) {
+  position: fixed; bottom: 176px; right: 18px; z-index: 24; display: flex; align-items: center;
+  gap: 7px; padding: 9px 13px; color: var(--accent-2); background: var(--bg);
+  border: 1px solid var(--bubble-line); border-radius: 12px; box-shadow: 0 5px 18px #17182f24;
+  font-size: 13px; font-weight: 550; cursor: pointer;
+}
+#quick-resume:hover { border-color: var(--accent-2); }
+#quick-resume:is(.ready, .working) span { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+#quick-resume:not(.ready, .working) span { display: none; }
+#quick-resume.error span { background: var(--err); }
+#quick-resume.working span { background: var(--accent-2); animation: pulse 1.4s infinite; }
