@@ -19,7 +19,7 @@ const icons = {
 };
 function icon(name) { return `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`; }
 
-export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, renderTabs, openProject, projects: pages, showProjects, activeChat }) {
+export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, termsChanged, openProject, projects: pages, showProjects, activeChat }) {
   const list = $('#session-list');
   const search = $('#session-search');
   const folded = new Set();
@@ -33,7 +33,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       `<option value="${p.id}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
   }
 
-  const selectedId = () => (state.view === 'terminals' ? state.activeTerm : state.view === 'chat' ? state.conv.selected : null);
+  const selectedId = () => (state.view === 'chat' ? state.activeTerm || state.conv.selected : null);
 
   function reveal(id) {
     folded.delete(id);
@@ -157,8 +157,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     if (!updated) return null;
     if (terminal) {
       terminal.info = updated;
-      if (state.activeTerm === t.id) $('#term-project').value = updated.projectId || '';
-      renderTabs();
+      termsChanged();
     } else state.tasks.set(t.id, updated);
     return updated;
   }

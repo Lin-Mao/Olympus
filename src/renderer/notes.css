@@ -1,0 +1,77 @@
+/* Notes: the page with all of them, and one note, also as a tab (notes.js, note-editor.js). */
+#view-notes { position: relative; }
+.notes-side { width: 280px; flex: none; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--bg-2); }
+.notes-side header { display: flex; align-items: center; gap: 6px; height: var(--workspace-bar-height); flex: none; padding: 0 10px; -webkit-app-region: drag; }
+.notes-side header > * { -webkit-app-region: no-drag; }
+.notes-side .library-search { flex: 1; min-width: 0; margin: 0; padding: 5px 9px; }
+.notes-side .library-search svg { flex: none; width: 15px; height: 15px; }
+.notes-side header .icon-btn { width: 28px; height: 28px; flex: none; }
+.notes-list { flex: 1; overflow-y: auto; padding: 2px 8px 16px; }
+.note-row { display: block; width: 100%; margin-top: 1px; padding: 8px 10px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; }
+.note-row:hover { background: var(--bg-3); }
+.note-row.on { background: var(--bg-4); }
+.note-top { display: flex; align-items: center; gap: 6px; }
+.note-top svg { flex: none; width: 12px; height: 12px; color: var(--accent-2); }
+.note-top b { flex: 1; min-width: 0; font-weight: 550; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note-top span { flex: none; font-size: 11.5px; color: var(--text-2); }
+.note-brief { display: block; font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.notes-none { padding: 6px 10px; color: var(--text-2); font-size: 12.5px; }
+.notes-main { flex: 1; min-width: 0; }
+.notes-empty { flex: 1; display: grid; place-content: center; justify-items: center; text-align: center; }
+.notes-empty p { margin: 0 0 4px; }
+.notes-empty .btn { margin-top: 14px; }
+:is(.notes-main, .notes-empty, .note-pane, .note-bar, .note-paper)[hidden] { display: none !important; }
+
+.note { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg); }
+.note-pane { flex: 1; }
+.note-bar { display: flex; align-items: center; gap: 4px; flex: none; height: 38px; padding: 0 12px 0 20px; }
+.notes-main .note-bar { height: var(--workspace-bar-height); -webkit-app-region: drag; }
+.notes-main .note-bar > button { -webkit-app-region: no-drag; }
+.note-bar .spacer { flex: 1; }
+.note-bar .icon-btn { width: 28px; height: 28px; }
+.note-bar [aria-pressed=true] { color: var(--accent-2); }
+.note-project { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-paper { flex: 1; overflow-y: auto; padding: 6px max(26px, calc((100% - 720px) / 2)) 90px; cursor: text; }
+.note-title { width: 100%; margin: 0 0 12px; padding: 0; border: 0; outline: 0; background: none; color: var(--text); font: 650 24px/1.35 var(--sans); }
+.note-title::placeholder, .note .cm-placeholder { color: var(--text-3); }
+
+.note .cm-editor { outline: 0; font-size: 15px; }
+.note .cm-scroller { font-family: var(--sans); line-height: 1.75; overflow: visible; }
+.note .cm-content { padding: 0; caret-color: var(--accent-2); }
+.note .cm-line { padding: 0; }
+.note .cm-cursor { border-left: 2px solid var(--accent-2); }
+.note .cm-editor .cm-selectionLayer .cm-selectionBackground, .note .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: var(--bubble); }
+.note-sign { color: var(--text-3); }
+.note-strong { font-weight: 650; }
+.note-em { font-style: italic; }
+.note-strike { text-decoration: line-through; }
+.note .note-h { font-weight: 650; line-height: 1.5; padding-top: 7px; }
+.note-h1 { font-size: 21px; } .note-h2 { font-size: 18px; } .note-h3 { font-size: 16px; }
+.note .note-quote { border-left: 3px solid color-mix(in srgb, var(--accent-2) 60%, transparent); padding-left: 13px; color: var(--text-2); }
+.note-code { padding: 2px 5px; border-radius: 4px; background: var(--bg-3); font: 13px var(--mono); }
+.note-code * { font: inherit; }
+.note .note-pre { padding: 0 14px; border: solid var(--line); border-width: 0 1px; background: var(--bg-code); font: 13px/1.65 var(--mono); }
+.note .note-pre.first { border-top-width: 1px; border-radius: 8px 8px 0 0; padding-top: 5px; }
+.note .note-pre.last { border-bottom-width: 1px; border-radius: 0 0 8px 8px; }
+.note-lang { display: inline-flex; width: 100%; justify-content: space-between; font: 11.5px/1.65 var(--sans); color: var(--text-2); }
+.note-lang button { border: 0; padding: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.note-lang button:hover { color: var(--text); }
+.note-link { color: var(--accent-2); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent-2) 40%, transparent); text-underline-offset: 3px; }
+.note-box { width: 15px; height: 15px; margin: 0 4px 0 1px; vertical-align: -2px; accent-color: var(--accent); cursor: pointer; }
+.note .note-done { color: var(--text-3); text-decoration: line-through; }
+.note-dot { color: var(--accent-2); }
+.note-rule { display: inline-block; width: 100%; height: 1px; vertical-align: middle; background: var(--line-strong); }
+.note-picture { display: inline-block; max-width: 100%; vertical-align: top; }
+.note-picture img { display: block; max-width: 100%; max-height: 440px; border: 1px solid var(--line); border-radius: 8px; }
+.note-picture.missing { padding: 2px 8px; border: 1px dashed var(--line-strong); border-radius: 6px; color: var(--text-2); font-size: 12.5px; }
+.hl-key { color: #8250df; } .hl-str { color: #116329; } .hl-num { color: #0550ae; } .hl-def { color: #953800; } .hl-com { color: var(--text-3); font-style: italic; }
+@media (prefers-color-scheme: dark) { .hl-key { color: #c792ea; } .hl-str { color: #7ee2a8; } .hl-num { color: #82bcff; } .hl-def { color: #ffc777; } }
+
+/* Terminals are tabs too. */
+.term-holder { flex: 1; min-height: 0; position: relative; background: var(--bg-code); }
+.term-holder[hidden] { display: none !important; }
+.term-pane { position: absolute; inset: 0; padding: 8px 4px 4px 10px; }
+.add-menu button { display: flex; align-items: center; gap: 9px; }
+.add-menu svg { flex: none; width: 15px; height: 15px; color: var(--text-2); }
+.add-menu small { margin-left: auto; padding-left: 18px; color: var(--text-3); font-size: 11.5px; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 1050px) { .notes-side { width: 230px; } }

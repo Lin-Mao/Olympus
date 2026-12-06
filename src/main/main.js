@@ -1,7 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, Notification, net, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { Settings } = require('./settings');
+const { Settings, notesFolder } = require('./settings');
 const { resolveInside } = require('./artifacts');
 const { readSources } = require('./projects');
 const { TaskManager } = require('./tasks');
@@ -13,6 +13,7 @@ const { UsageService } = require('./usage');
 const { ModelCatalog } = require('./models');
 const { LiveMonitor } = require('./live');
 const { registerMemory } = require('./memory-ipc');
+const { Notes } = require('./notes');
 const { SessionCards } = require('./session-cards');
 const { QuickAsk } = require('./quick-ask');
 const preview = require('./preview');
@@ -32,7 +33,7 @@ const appIcon = path.join(__dirname, '..', '..', 'assets', 'olympus.png');
 preview.registerScheme();
 
 let win = null;
-let organizer, quickAsk;
+let organizer, quickAsk, notes;
 let settings; let tasks; let terms; let usage; let live; let models; let cards; let activity;
 
 function send(channel, ...args) {
@@ -168,9 +169,10 @@ app.whenReady().then(async () => {
   });
   handle('settings:get', () => settings.get());
   handle('settings:set', (patch) => {
-    const previous = settings.get().maxParallel;
+    const previous = settings.get();
     const saved = settings.set(patch);
-    if (saved.maxParallel !== previous) tasks.pumpQueue();
+    if (saved.maxParallel !== previous.maxParallel) tasks.pumpQueue();
+    if (notesFolder(saved) !== notesFolder(previous)) { notes.open(); send('notes:update'); }
     return saved;
   });
   handle('dialog:folder', async (defaultPath) => {
@@ -201,6 +203,29 @@ app.whenReady().then(async () => {
     return result.canceled ? [] : readSources(result.filePaths);
   });
   handle('tasks:update', (id, patch) => tasks.update(id, patch));
+  handle('tasks:chatFile', (id, rel, visible, seq) => tasks.setChatFile(id, rel, visible, seq));
+
+  // Notes
+  notes = new Notes({
+    dataDir, folder: () => notesFolder(settings.get()), trashItem: (p) => shell.trashItem(p),
+    hasProject: (id) => tasks.projects.items.some((p) => p.id === id),
+  });
+  notes.on('update', () => send('notes:update'));
+  handle('notes:list', (query) => notes.list(query));
+  handle('notes:read', (id) => notes.read(id));
+  handle('notes:create', (projectId, title) => notes.create(tasks.projects.get(projectId)?.id || null, title));
+  handle('notes:write', (id, text, base) => notes.write(id, text, base));
+  handle('notes:rename', (id, title) => notes.rename(id, title));
+  handle('notes:pin', (id, pinned) => notes.pin(id, pinned));
+  handle('notes:remove', (id) => notes.remove(id));
+  handle('notes:leave', (id) => notes.leave(id));
+  handle('notes:addImage', (type, data) => notes.addImage(type, data));
+  handle('notes:image', (rel) => notes.image(rel));
+  // The last words typed, while the window is closing.
+  ipcMain.on('notes:flush', (event, id, text, base) => {
+    try { notes.write(id, text, base); } catch (err) { console.error('note:', err.message); }
+    event.returnValue = true;
+  });
 
   // Tasks
   handle('tasks:list', () => tasks.list());
@@ -287,6 +312,7 @@ app.whenReady().then(async () => {
   handle('term:update', (id, patch) => terms.update(id, { ...patch, projectId: tasks.projects.get(patch.projectId)?.id || null }));
   handle('term:list', () => terms.list());
   handle('term:restore', () => terms.restore());
+  handle('term:busy', (id) => terms.working().some((t) => t.id === id));
   handle('term:close', (id) => terms.close(id));
   ipcMain.on('term:write', (_e, id, data) => terms.write(id, data));
   ipcMain.on('term:resize', (_e, id, cols, rows) => terms.resize(id, cols, rows));

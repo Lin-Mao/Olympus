@@ -61,7 +61,7 @@ async function drive(win) {
   await sleep(500);
   wc.reload(); await sleep(1500);
   await click('.project-name'); await sleep(300);
-  await click('[data-ws=new]'); await say('make a report');
+  await click('[data-ws=new]'); await click('.add-menu [data-add=session]'); await say('make a report');
   const [first] = await idle(1);
   await waitFor(`document.querySelector('#chat-timeline .artifact-card[data-rel="report.html"]')`);
 
@@ -77,7 +77,7 @@ async function drive(win) {
   await waitFor(`document.querySelector('.ws-group .pv-keep[aria-pressed=true]')`);
 
   // Asked for in a chat.
-  await click('[data-ws=new]'); await sleep(200);
+  await click('[data-ws=new]'); await click('.add-menu [data-add=session]'); await sleep(200);
   await say('mark review.md and put it in Artifacts');
   await idle(2);
   await waitFor(`document.querySelectorAll('.kept-row').length === 2`);
@@ -123,6 +123,44 @@ async function drive(win) {
   assert.ok(fs.existsSync(path.join(cwd, 'report.html')));
   nativeTheme.themeSource = 'dark';
   await shot('9-dark');
+
+  // An earlier tool write and eight script outputs must not win the preview over the kept file.
+  await click('#new-session');
+  await waitFor(`${$('#composer [data-input]')} && !${$('#chat-timeline')}`);
+  await say('bundle for Artifacts');
+  await waitFor(`${$('#chat-timeline .art-keep[aria-pressed=true]')} && ${$('#side .pv-tab.active[data-rel="summary.html"]')}`);
+  const visible = () => js(`[...document.querySelectorAll('#chat-timeline .artifact-card[data-rel]')].filter(c => c.offsetHeight).map(c => c.dataset.rel)`);
+  assert.deepEqual(await visible(), ['summary.html']);
+  assert.ok(!await js(`${$('.other-files')} || ${$('#chat-timeline')}.innerText.includes('other files')`));
+  const id = await js(`${$('.session-row.selected')}.dataset.session`);
+  assert.equal(await js(`window.olympus.workspace.changes('${id}').then(files => files.length)`), 9);
+  assert.deepEqual(await js(`window.olympus.artifacts.list().then(rows => rows.filter(a => a.sessionId === '${id}').map(a => a.rel))`), ['summary.html']);
+  await shot('10-output');
+  if (await js(`${$('#explorer')}.hidden`)) await click('[data-ws=files]');
+  await click('#explorer [data-tab=changes]');
+  const chart = '#side-files [data-rel="figures/chart-0.svg"]';
+  await waitFor($(chart));
+  await rightClick(chart); await choose('Show in chat');
+  const card = '#chat-timeline .artifact-card[data-rel="figures/chart-0.svg"]';
+  await waitFor($(card));
+  assert.match(await js(`${$(card + ' .art-meta')}.textContent`), /version 2/);
+  await click(card + ' + .art-keep');
+  await waitFor(`${$(card + ' + .art-keep')}.ariaPressed === 'true'`);
+  await rightClick(card); await choose('Hide from chat');
+  await waitFor(`!${$(card)}`);
+  assert.equal(await js(`window.olympus.artifacts.list().then(rows => rows.filter(a => a.sessionId === '${id}').length)`), 2);
+  assert.equal(await js(`window.olympus.workspace.changes('${id}').then(files => files.length)`), 9);
+  await click('#new-session');
+  await click(`[data-session="${id}"] .session-open`);
+  await waitFor(`${$('#chat-timeline .artifact-card')}`);
+  assert.deepEqual(await visible(), ['summary.html']);
+  await click('#new-session');
+  await waitFor(`${$('#composer [data-input]')} && !${$('#chat-timeline')}`);
+  await say('office bundle');
+  await waitFor(`document.querySelectorAll('#chat-timeline .artifact-card').length === 3`);
+  assert.deepEqual(await visible(), ['final report.docx', 'table.xlsx', 'talk.pptx']);
+  assert.ok(!await js("document.querySelector('#chat-timeline').textContent.includes('olympus-deliver')"));
+  await shot('11-office');
   assert.deepEqual(errors, []);
   console.log('artifacts: passed');
   app.exit(0);

@@ -35,6 +35,10 @@ test('the request is only read at the very end of a reply and never shown', () =
   const code = 'Write:\n```\n<!-- olympus-artifact: a.md -->\n```\nat the end.';
   assert.deepEqual(takeMarks(code), { text: code, files: [] });
   assert.deepEqual(takeMarks('Plain'), { text: 'Plain', files: [] });
+  assert.deepEqual(takeMarks('Done.\n<!-- olympus-deliver: a b.pdf -->\n<!-- olympus-artifact: report.xlsx -->\n<!-- olympus-deliver: `report.xlsx` -->'),
+    { text: 'Done.', files: ['report.xlsx'], deliveries: ['a b.pdf', 'report.xlsx'] });
+  const example = 'Example:\n```html\n<!-- olympus-deliver: draft.md -->\n```';
+  assert.deepEqual(takeMarks(example), { text: example, files: [] });
 });
 
 test('a file is added when the user asks for it, and not because the agent wants to', async (t) => {

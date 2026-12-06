@@ -124,6 +124,7 @@ app.once('browser-window-created', (_e, win) => {
     const a = await selected();
     await ready(a);
     await click('[data-ws=new]');
+    await click('.add-menu [data-add=session]');
     await type(left, 'script another chart', true);
     await wait(el('#side .pv-tab[data-rel="chart.svg"]'));
     const b = await selected();
@@ -313,7 +314,7 @@ app.once('browser-window-created', (_e, win) => {
     await wait(el('#side .pv-tab[data-rel="report.html"]'));
     await wait('!' + el('#c-del') + '?.disabled');
     const actions = await js("[...document.querySelectorAll('.chat-actions button')].map(b => [b.getAttribute('aria-label'), b.textContent.trim(), !!b.querySelector('svg')])");
-    assert.deepEqual(actions, [['Continue in a terminal', '', true], ['Archive', '', true], ['Delete…', '', true]]);
+    assert.deepEqual(actions, [['Archive', '', true], ['Delete…', '', true]]);
     const aside = await selected();
     await click('#c-archive');
     // Without a project, only a search finds it.

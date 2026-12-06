@@ -1,0 +1,263 @@
+// Notes the user writes for themselves: one Markdown file each, all in one folder. The files are the
+// notes. They can be edited, added or deleted with any other program, and nothing here is sent to an
+// agent. What a file cannot say (which project was open when it was made, pins) is in notes.json.
+const crypto = require('crypto');
+const { EventEmitter } = require('events');
+const fs = require('fs');
+const path = require('path');
+const { writeFileAtomic, readJson } = require('./files');
+
+const MAX_BYTES = 4 * 1024 * 1024;
+const IMAGES = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' };
+const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+const MAX_IMAGE = 25 * 1024 * 1024;
+const hash = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 24);
+const same = (a, b) => a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase();
+
+// A title is also a file name, so it cannot hold every character or be of any length.
+function cleanTitle(value) {
+  let s = String(value || '').replace(/[\x00-\x1f]+/g, ' ').replace(/[/\\:]/g, '-').replace(/\s+/g, ' ').replace(/^[.\s]+/, '').trim();
+  while (Buffer.byteLength(s) > 200) s = [...s].slice(0, -1).join('');
+  return s.trim() || 'Untitled';
+}
+
+// The first line worth reading, without its Markdown.
+function brief(text) {
+  for (const raw of text.slice(0, 4000).replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').split('\n')) {
+    const line = raw.replace(/^\s*(?:#{1,6}\s+|>\s?|(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|```.*)/, '').replace(/[*`~]+/g, '').trim();
+    if (line) return line.slice(0, 160);
+  }
+  return '';
+}
+const todosLeft = (text) => (text.match(/^\s*(?:[-*+]|\d+[.)])\s+\[ \]\s/gm) || []).length;
+
+class Notes extends EventEmitter {
+  // folder(): where the notes are. trashItem(path): Electron's shell.trashItem.
+  constructor({ dataDir, folder, trashItem, hasProject = () => true, watch = true }) {
+    super();
+    Object.assign(this, { folder, trashItem, hasProject, watching: watch });
+    this.file = path.join(dataDir, 'notes.json');
+    // [{ id, name, ino, projectId, pinned, created, fresh }]; fresh: made here and still empty
+    this.items = readJson(this.file, []);
+    this.cache = new Map();   // id -> { key, text, hash } as last read
+    this.open();
+    for (const n of this.items.filter((x) => x.fresh)) this.leave(n.id);
+  }
+
+  // Call again when the folder changes in Settings.
+  open() {
+    this.watcher?.close();
+    this.watcher = null;
+    this.dir = this.folder();
+    this.cache.clear();
+    try {
+      fs.mkdirSync(this.dir, { recursive: true });
+      if (this.watching) {
+        this.watcher = fs.watch(this.dir, () => {
+          clearTimeout(this.timer);
+          this.timer = setTimeout(() => this.emit('update'), 150);
+          this.timer.unref?.();
+        });
+        this.watcher.on('error', () => { this.watcher?.close(); this.watcher = null; });
+      }
+    } catch { /* reported when the notes are read */ }
+  }
+
+  close() { clearTimeout(this.timer); this.watcher?.close(); this.watcher = null; }
+
+  save() { writeFileAtomic(this.file, JSON.stringify(this.items, null, 2)); }
+  path(n) { return path.join(this.dir, `${n.name}.md`); }
+  must(id) {
+    const n = this.items.find((x) => x.id === id);
+    if (!n || !fs.existsSync(this.path(n))) throw new Error('This note is no longer in its folder.');
+    return n;
+  }
+
+  // Match the files in the folder with what is known about them. A file renamed elsewhere keeps its id.
+  scan() {
+    let files;
+    try { files = fs.readdirSync(this.dir, { withFileTypes: true }); }
+    catch (err) { throw new Error(`The notes folder could not be read. ${err.message}`); }
+    const found = [];
+    for (const f of files) {
+      if (!f.isFile() || f.name.startsWith('.') || !/\.md$/i.test(f.name)) continue;
+      const st = fs.statSync(path.join(this.dir, f.name), { throwIfNoEntry: false });
+      if (st && f.name.endsWith('.md')) found.push({ name: f.name.slice(0, -3), st });
+    }
+    const byName = new Map(this.items.map((n) => [n.name.normalize('NFC'), n]));
+    const here = new Set(found.map((f) => f.name.normalize('NFC')));
+    const gone = this.items.filter((n) => !here.has(n.name.normalize('NFC')));
+    let changed = false;
+    const rows = found.map(({ name, st }) => {
+      let n = byName.get(name.normalize('NFC'));
+      if (!n) {
+        n = gone.find((x) => x.ino === st.ino && !x.matched);
+        if (n) { n.matched = true; n.name = name; }
+        else this.items.push(n = { id: crypto.randomUUID(), name, projectId: null, pinned: false, created: st.birthtimeMs || st.mtimeMs });
+        changed = true;
+      }
+      if (n.ino !== st.ino) { n.ino = st.ino; changed = true; }
+      return { n, st };
+    });
+    for (const n of gone) delete n.matched;
+    if (changed) this.save();
+    return rows;
+  }
+
+  text(n, st = fs.statSync(this.path(n))) {
+    const key = `${st.ino}/${st.size}/${st.mtimeMs}`;
+    const hit = this.cache.get(n.id);
+    if (hit?.key === key) return hit;
+    if (st.size > MAX_BYTES) throw new Error('This note is too large to open here.');
+    const text = fs.readFileSync(this.path(n), 'utf8').replace(/^﻿/, '');
+    const entry = { key, text, hash: hash(text) };
+    this.cache.set(n.id, entry);
+    return entry;
+  }
+
+  row({ n, st }) {
+    let entry = { text: '', hash: '' };
+    try { entry = this.text(n, st); } catch { /* still listed by name */ }
+    return {
+      id: n.id, title: n.name, path: this.path(n), pinned: !!n.pinned, projectId: n.projectId && this.hasProject(n.projectId) ? n.projectId : null,
+      updatedAt: st.mtimeMs, left: todosLeft(entry.text), brief: brief(entry.text), hash: entry.hash,
+    };
+  }
+
+  list(query = '') {
+    const q = query.trim().toLowerCase();
+    return this.scan().map((r) => this.row(r))
+      .filter((r) => !q || r.title.toLowerCase().includes(q) || (this.cache.get(r.id)?.text || '').toLowerCase().includes(q))
+      .sort((a, b) => b.pinned - a.pinned || b.updatedAt - a.updatedAt);
+  }
+
+  read(id) {
+    const n = this.must(id);
+    const { text, hash: h } = this.text(n);
+    return { id, title: n.name, text, hash: h };
+  }
+
+  // A title nobody else has: "Untitled", "Untitled 1", …
+  free(title, me) {
+    const names = fs.readdirSync(this.dir).filter((f) => !me || !same(f, `${me.name}.md`));
+    let name = title;
+    for (let i = 1; names.some((f) => same(f, `${name}.md`)); i++) name = `${title} ${i}`;
+    return name;
+  }
+
+  create(projectId = null, title) {
+    fs.mkdirSync(this.dir, { recursive: true });
+    const name = this.free(cleanTitle(title));
+    const n = { id: crypto.randomUUID(), name, projectId: projectId || null, pinned: false, created: Date.now(), fresh: true };
+    fs.writeFileSync(this.path(n), '', { flag: 'wx' });
+    n.ino = fs.statSync(this.path(n)).ino;
+    // What an earlier file of this name had does not belong to this one.
+    this.items = [...this.items.filter((x) => !same(x.name, name)), n];
+    this.save();
+    this.emit('update');
+    return n.id;
+  }
+
+  // base: hash of the text the edit started from. When another program changed the file since, its
+  // version is kept beside this one.
+  write(id, text, base) {
+    const n = this.must(id);
+    if (typeof text !== 'string' || Buffer.byteLength(text) > MAX_BYTES) throw new Error('This note is too large to save.');
+    const now = this.text(n);
+    let other = null;
+    if (now.hash !== hash(text)) {
+      if (base && now.hash !== base && now.text.trim()) {
+        other = this.free(`${n.name} (other version)`);
+        fs.writeFileSync(path.join(this.dir, `${other}.md`), now.text, { flag: 'wx' });
+      }
+      const file = this.path(n);
+      const mode = fs.statSync(file).mode;
+      // Same folder, so it takes the place of the old one in a single step.
+      const tmp = path.join(this.dir, `.${n.id}.tmp`);
+      try {
+        fs.writeFileSync(tmp, text, { mode });
+        fs.renameSync(tmp, file);
+      } finally { fs.rmSync(tmp, { force: true }); }
+      n.ino = fs.statSync(file).ino;
+      if (text) delete n.fresh;
+      this.save();
+      this.emit('update');
+    }
+    return { hash: hash(text), other };
+  }
+
+  rename(id, title) {
+    const n = this.must(id);
+    const name = this.free(cleanTitle(title), n);
+    if (name !== n.name) {
+      fs.renameSync(this.path(n), path.join(this.dir, `${name}.md`));
+      this.items = this.items.filter((x) => x === n || !same(x.name, name));
+      n.name = name;
+      delete n.fresh;
+      this.save();
+      this.emit('update');
+    }
+    return n.name;
+  }
+
+  pin(id, pinned) {
+    this.must(id).pinned = !!pinned;
+    this.save();
+    this.emit('update');
+  }
+
+  async remove(id) {
+    const n = this.must(id);
+    await this.trashItem(this.path(n));
+    this.items = this.items.filter((x) => x !== n);
+    this.save();
+    this.emit('update');
+  }
+
+  // A new note that was closed without a word or a title is not kept.
+  leave(id) {
+    const n = this.items.find((x) => x.id === id);
+    if (!n?.fresh) return false;
+    const st = fs.statSync(this.path(n), { throwIfNoEntry: false });
+    if (st?.size) { delete n.fresh; this.save(); return false; }
+    if (st) fs.unlinkSync(this.path(n));
+    this.items = this.items.filter((x) => x !== n);
+    this.save();
+    this.emit('update');
+    return true;
+  }
+
+  // A pasted picture. Returns the path to write in the note.
+  addImage(type, data) {
+    const ext = IMAGES[type];
+    const bytes = Buffer.from(String(data || ''), 'base64');
+    if (!ext || !bytes.length) throw new Error('Paste a PNG, JPEG, GIF or WebP picture.');
+    if (bytes.length > MAX_IMAGE) throw new Error('This picture is larger than 25 MB.');
+    const dir = path.join(this.dir, 'assets');
+    fs.mkdirSync(dir, { recursive: true });
+    const d = new Date();
+    const two = (x) => String(x).padStart(2, '0');
+    const stem = `image-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
+    for (let i = 1; ; i++) {
+      const name = `${stem}${i > 1 ? `-${i}` : ''}${ext}`;
+      try { fs.writeFileSync(path.join(dir, name), bytes, { flag: 'wx' }); return `assets/${name}`; }
+      catch (err) { if (err.code !== 'EEXIST') throw err; }
+    }
+  }
+
+  // A picture inside the notes folder as a data: URL, or null.
+  image(rel) {
+    const type = IMAGE_TYPES[path.extname(String(rel)).toLowerCase()];
+    if (!type) return null;
+    try {
+      const root = fs.realpathSync(this.dir);
+      const file = fs.realpathSync(path.resolve(root, String(rel)));
+      const back = path.relative(root, file);
+      const st = fs.statSync(file);
+      if (back.startsWith('..') || path.isAbsolute(back) || !st.isFile() || st.size > MAX_IMAGE) return null;
+      return `data:${type};base64,${fs.readFileSync(file).toString('base64')}`;
+    } catch { return null; }
+  }
+}
+
+module.exports = { Notes, cleanTitle, brief, todosLeft };

@@ -35,7 +35,7 @@ async function wait(condition) {
   }
   throw Error('Timeout: ' + condition);
 }
-const screen = "all('.term-pane.active .xterm-rows > div').map(r => r.textContent).join('\\n')";
+const screen = "all('.term-holder:not([hidden]) .xterm-rows > div').map(r => r.textContent).join('\\n')";
 
 async function run() {
   await wait("$('#composer textarea')");
@@ -57,9 +57,9 @@ async function run() {
   assert.equal(opened, 2);
   await wait(`$('[data-session="${term.id}"]')`);
   await wait(`$('[data-session="${task.id}"] .state-waiting')`);
-  await js("$('.rail-btn[data-view=terminals]').click()");
+  await js(`$('[data-session="${term.id}"] .session-open').click()`);
   await wait(screen + ".includes('marker-42')");
-  assert.equal(await js("return all('#term-tabs .tab').length"), 1);
+  assert.equal(await js("return all('.ws-tab svg').length && all('.ws-tab .ws-pick').filter(b => b.textContent.includes('olympus-window')).length"), 1);
   // It is still the same shell, and typing reaches it.
   await js(`api.terms.write('${term.id}', 'echo again-$((1 + 1))\\n')`);
   await wait(screen + ".includes('again-2')");
@@ -68,7 +68,7 @@ async function run() {
   win.webContents.forcefullyCrashRenderer();
   await sleep(500);
   await wait(`$('[data-session="${term.id}"]') && $('[data-session="${task.id}"] .state-waiting')`);
-  await js("$('.rail-btn[data-view=terminals]').click()");
+  await js(`$('[data-session="${term.id}"] .session-open').click()`);
   await wait(screen + ".includes('again-2')");
   assert.equal(opened, 2, 'the same window came back');
 

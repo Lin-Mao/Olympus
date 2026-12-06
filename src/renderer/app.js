@@ -1,6 +1,7 @@
 import { createLibrary } from './library.js';
 import { mountQuickAsk } from './quick-ask.js';
 import { createProjects } from './projects.js';
+import { createNotes } from './notes.js';
 import { isBusy } from '../session-pins.mjs';
 import { mountMemory, memoryDialog, saveSelection } from './memory-ui.js';
 import { mountProfile } from './profile.js';
@@ -44,8 +45,9 @@ const state = {
   unfolded: new Map(),        // conversation id -> folded lines you opened or closed (steps.js)
   attach: new Map(),          // conversation id (or 'new') -> files waiting to be sent
   usage: null,
-  terms: new Map(),           // term id -> { info, term, fit, pane, lastData }
-  activeTerm: null,
+  terms: new Map(),           // term id -> { info, term, fit, pane }
+  activeTerm: null,           // the terminal you are in, if any
+  notes: new Map(),           // note id -> its row in the list
   hist: { sessions: [], agent: 'all', query: '', hits: null, selected: null, loading: false },
 };
 
@@ -84,7 +86,6 @@ function bytes(n) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 function agentLabel(a) { return a === 'codex' ? 'Codex' : 'Claude'; }
-const agentBadge = (a) => `<span class="badge ${a}">${agentIcon(a)}${agentLabel(a)}</span>`;   // terminal tabs
 const STATUS_LABEL = { running: 'working', waiting: 'needs you', queued: 'queued', stopping: 'stopping', done: 'idle', failed: 'error', stopped: 'stopped' };
 const AUTONOMY = {
   read: { label: 'Read only', hint: 'Read files, search and discuss without editing files.' },
@@ -120,35 +121,35 @@ function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false } = {}) {
 
 // ---------- views ----------
 
-const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, renderTabs,
+const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession,
   openProject: id => workspace.project(id), projects: () => projects, showProjects: () => setView('projects'),
-  activeChat: () => workspace.activeChat(),
+  termsChanged: () => workspace.othersChanged(), activeChat: () => workspace.activeChat(),
 });
 const projects = createProjects({
   api, state, el: $('#projects-main'), modal, attempt, toast, ago, tilde, openSession, openMemory, openPage: newSession,
   changed() { projectsChanged(); library.render(); },
   colorChanged: library.render,
-  openArtifacts: () => workspace.showArtifacts(), sessionOptions: () => sessionOptions(state.newConv),
+  openArtifacts: () => workspace.showArtifacts(), openNote: (id, project) => workspace.openNote(id, { project }), sessionOptions: () => sessionOptions(state.newConv),
 });
 mountQuickAsk({ api, state, toast, draftChanged: library.draftChanged });
 
 function currentProject() {
-  if (state.view === 'terminals') return $('#term-project').value || null;
   return state.view === 'chat' ? state.projectId : null;
 }
 
 function setView(v) {
+  const before = state.view;
   if (v !== 'chat') $('.token-details:popover-open')?.hidePopover();
   if ((v === 'live') !== (state.view === 'live')) attempt(() => api.live.watch(v === 'live'));
-  if (v === 'terminals' && !state.activeTerm) $('#term-project').value = currentProject() || '';
   state.view = v;
   document.body.classList.toggle('in-workspace', v === 'chat');
   $$('.rail-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   library.render();
   $$('.view').forEach((s) => s.classList.toggle('active', s.id === `view-${v}`));
-  if (v === 'chat') workspace.refreshFiles();
+  if (v === 'chat') { workspace.refreshFiles(); workspace.resume(); }
   if (v === 'projects') projects.showAll();
-  if (v === 'terminals') fitActiveTerm();
+  if (before === 'notes' && v !== 'notes') notes.exit();
+  if (v === 'notes') notes.enter();
   if (v === 'history' && !state.hist.sessions.length) loadHistory();
   if (v === 'settings') renderSettings();
   live.render();
@@ -195,15 +196,13 @@ function openSession(id) {
     setView('chat');
     selectConv(id);
   } else if (state.terms.has(id)) {
-    setView('terminals');
-    activateTerm(id);
+    setView('chat');
+    workspace.openTerm(id);
   }
 }
 
 function projectsChanged() {
   if (state.view === 'settings' && settingsTab === 'Memory') renderProjectMemory();
-  const term = $('#term-project');
-  term.innerHTML = library.options(term.value);
   for (const [pid, draft] of state.newSessions) {
     const p = library.project(pid);
     if (pid && !p) {
@@ -329,7 +328,9 @@ document.addEventListener('keydown', (e) => {
   }
   if (!(e.metaKey || e.ctrlKey) || $('.modal-back')) return;
   if (state.view === 'chat' && (state.info.platform !== 'darwin' || e.metaKey) && workspace.shortcut(e)) return;
-  const view = { 3: 'terminals', 4: 'history', 5: 'live', ',': 'settings' }[e.key];
+  if (e.key === '2') { e.preventDefault(); setView(state.view === 'notes' ? 'chat' : 'notes'); return; }
+  if (state.view === 'notes' && !e.shiftKey && ['n', 'f'].includes(e.key.toLowerCase())) { e.preventDefault(); if (e.key.toLowerCase() === 'n') notes.add(); else notes.find(); return; }
+  const view = { 4: 'history', 5: 'live', ',': 'settings' }[e.key];
   if (view) { e.preventDefault(); setView(view); }
   if (e.key === '1') { e.preventDefault(); newSession(currentProject()); }
   if (e.key.toLowerCase() === 'n' && !e.shiftKey) { e.preventDefault(); newSession(); }
@@ -430,8 +431,15 @@ function permissionOptions(selected) {
 const sending = new Set();
 const justSent = new Set();    // conversations whose next message should be scrolled to (follow.js)
 function draftKey(pid) { return 'new:' + (pid || ''); }
+const notes = createNotes({
+  api, state, el: $('#view-notes'), toast, attempt, ago,
+  projectName: (id) => library.project(id)?.name, inTab: (id) => workspace.hasNote(id),
+  beside: (id) => workspace.openNote(id, { beside: true }), show: () => setView('notes'),
+  changed: () => { workspace.othersChanged(); projects.refresh(); },
+});
 const workspace = createWorkspace({
-  api, state, library, toast, attempt, createChatPane, setView, loadEvents, modal, ago, projects: () => projects,
+  api, state, library, toast, attempt, createChatPane, setView, loadEvents, modal, ago, projects: () => projects, notes: () => notes,
+  terminals: { open: openTerminal, close: closeTerm, mount: mountTerm, fit: fitTerm, focus: (id) => state.terms.get(id)?.term.focus(), canContinue, continue: continueInTerminal },
   draft: pid => state.newSessions.get(pid) || makeDraft(pid),
 });
 quoteSelection();
@@ -501,11 +509,11 @@ function createChatPane(main, pane) {
   }
 
   // files: what it made, path -> event. replies: its texts. placed: files with a small preview (thumbs.js).
-  const newTurn = () => ({ files: new Map(), replies: [], placed: new Set(), done: false });
+  const newTurn = () => ({ files: new Map(), replies: [], placed: new Set(), answer: '', done: false });
 
   function makeThread(el, id) {
     if (!state.unfolded.has(id)) state.unfolded.set(id, new Map());
-    const th = { el, id, requests: new Map(), lastText: '', turn: newTurn() };
+    const th = { el, id, requests: new Map(), turn: newTurn() };
     th.steps = createSteps({ list: el, opened: state.unfolded.get(id), rel: (text) => rel(th, text) });
     th.follow = createFollow({ list: el, button: $('#to-end'), steps: th.steps, view: tab });
     return th;
@@ -574,7 +582,6 @@ function createChatPane(main, pane) {
         <h1 title="${esc(t.title)}">${esc(t.title)}</h1>
         ${t.status === 'waiting' ? '<span class="status-pill waiting">needs you</span>' : ''}
         <span class="chat-actions">
-          ${action('c-term', 'terminal', 'Continue in a terminal', t.sessionId && !busy && !t.worktree?.removed)}
           ${t.archived ? action('c-archive', 'restore', 'Move back to the session list', true) : action('c-archive', 'archive', 'Archive', !busy)}
           ${action('c-del', 'trash', 'Delete…', !busy || t.status === 'queued')}
         </span>
@@ -595,10 +602,6 @@ function createChatPane(main, pane) {
     $('.session-project', main).onclick = () => library.editSession(t);
     if ($('#c-cwd')) $('#c-cwd').onclick = () => attempt(() => api.openPath(t.cwd));
     if ($('#review-worktree')) $('#review-worktree').onclick = () => reviewChanges(t);
-    $('#c-term').onclick = async () => {
-      const cwd = await attempt(() => api.tasks.release(t.id));
-      if (cwd) openTerminal({ kind: t.agent, cwd, projectId: t.projectId, resumeId: t.sessionId, title: `${agentLabel(t.agent)} · ${t.title}` });
-    };
     $('#c-archive').onclick = async () => {
       const saved = await attempt(() => api.tasks.update(t.id, { archived: !t.archived }));
       if (saved) toast(!saved.archived ? 'Back in the session list.' : library.project(t.projectId) ? 'Archived. Find it on the project’s page.' : 'Archived. Search the sidebar to find it.');
@@ -629,7 +632,7 @@ function createChatPane(main, pane) {
     thread.updateTokens(t);
     thread.el.oncontextmenu = (e) => {
       const card = e.target.closest('[data-rel]');
-      if (card) workspace.fileMenu(e, t.id, card.dataset.rel);
+      if (card) workspace.fileMenu(e, t.id, card.dataset.rel, card.dataset.outputSeq);
     };
     thread.refreshMarks = turnMarks(thread.el, $('#turn-marks'));
     renderTimeline(thread);
@@ -1136,9 +1139,14 @@ function createChatPane(main, pane) {
   function renderTimeline(th) {
     const el = th.el;
     el.innerHTML = '';
-    for (const ev of state.events.get(th.id) || []) appendEvent(th, ev, false);
+    th.deliveryOrder = new Map((state.tasks.get(th.id).chatFiles || []).map((seq, i) => [seq, i]));
+    for (const ev of state.events.get(th.id) || []) {
+      if (ev.kind === 'user' && !ev.steered) showFiles(th);
+      appendEvent(th, ev, false);
+    }
     // The last turn of a continued CLI session has no end of its own.
     if (th.imported) { th.imported = false; th.steps.finish(); }
+    if (!isBusy(state.tasks.get(th.id))) showFiles(th);
     updateWorking(th);
   }
 
@@ -1156,7 +1164,7 @@ function createChatPane(main, pane) {
   // What the agent wrote. Diagrams in it are drawn where they are.
   function replyNode(th, ev, live) {
     const node = div('ev text', `<div class="md">${renderMarkdown(ev.text)}</div>`);
-    th.lastText = ev.text.trim();
+    th.turn.answer = ev.text.trim();
     showDiagrams(node.firstElementChild, {
       open: (block) => openBlock(th.id, block),
       resize: (figure, change) => { th.follow.resize(figure, change, live ? node : null); find.refresh(); },
@@ -1190,14 +1198,38 @@ function createChatPane(main, pane) {
     };
   }
 
-  // Once a turn has its answer, show its files where the answer talks about them. Some files are only
-  // noticed after that, so this can run again for the same turn.
-  function showFiles(th, live) {
+  function outputCard(th, ev) {
+    const label = ev.fileKind ? kindLabel(ev.fileKind) : ev.rel.split('.').pop().toUpperCase();
+    const node = div('ev output-card', `
+      <button class="artifact-card" data-rel="${esc(ev.rel)}" data-output-seq="${ev.seq}" title="${esc(ev.rel)}">
+        <span class="art-ico">${kindIcon(ev.fileKind)}</span>
+        <span class="art-text"><span class="art-name">${esc(ev.rel)}</span><span class="art-meta">${esc(label)} · ${ev.version > 1 ? `version ${ev.version}` : 'new'}</span></span>
+        <span class="art-open">Open</span>
+      </button>
+      <button class="icon-btn art-keep">${uiIcon('keep')}</button>`);
+    node.dataset.key = 'e' + ev.seq;
+    node.firstElementChild.onclick = () => workspace.fromChat(th.id, { rel: ev.rel, kind: ev.fileKind, title: ev.rel.split('/').pop() });
+    workspace.bookmark(node.lastElementChild, th.id, ev.rel);
+    return node;
+  }
+
+  // The main process validates delivery marks after the script-output scan.
+  // Never infer delivery from a filename, extension or the number of files.
+  function showFiles(th) {
     const { turn } = th;
+    if (!turn.files.size) return;
+    const visible = [...turn.files.values()].filter(file => th.deliveryOrder.has(file.seq))
+      .sort((a, b) => th.deliveryOrder.get(a.seq) - th.deliveryOrder.get(b.seq));
+    for (const file of visible) {
+      th.el.append(outputCard(th, file));
+      // Office documents open externally, only on a user's click.
+      if (file.fileKind) turn.preview ||= file;
+    }
     const replies = turn.replies.filter((n) => n.parentElement === th.el);   // not the folded ones
-    if (!turn.done || !turn.files.size || !replies.length) return;
-    const place = () => placeThumbs(replies.map((n) => n.firstElementChild), turn.files, turn.placed, (file) => fileCard(th, turn, file));
-    if (live) th.follow.resize(replies.at(-1).firstElementChild.lastElementChild, place, replies.at(-1)); else place();
+    if (turn.done && replies.length) {
+      const previewable = new Map(visible.filter(file => file.fileKind).map(file => [file.rel, file]));
+      placeThumbs(replies.map((n) => n.firstElementChild), previewable, turn.placed, (file) => fileCard(th, turn, file));
+    }
   }
 
   // Cards under a reply for the pieces of web pages it contains.
@@ -1256,15 +1288,7 @@ function createChatPane(main, pane) {
         steps.result(ev); break;
       case 'artifact':
         th.turn.files.set(ev.rel, ev);
-        node = div('ev', `
-          <button class="artifact-card" data-rel="${esc(ev.rel)}">
-            <span class="art-ico">${kindIcon(ev.fileKind)}</span>
-            <span class="art-text"><span class="art-name">${esc(ev.rel)}</span><span class="art-meta">${kindLabel(ev.fileKind)} · ${ev.version > 1 ? `version ${ev.version}` : 'new'}</span></span>
-            <span class="art-open">Open</span>
-          </button>`);
-        $('.artifact-card', node).onclick = () => workspace.fromChat(th.id, { rel: ev.rel, kind: ev.fileKind, title: ev.rel.split('/').pop() });
-        if (live) workspace.fromChat(th.id, { rel: ev.rel, kind: ev.fileKind, title: ev.rel.split('/').pop() }, { auto: true });
-        break;
+        return;
       case 'todo':
         if (live) workspace.refreshFiles();
         return;
@@ -1274,7 +1298,7 @@ function createChatPane(main, pane) {
         if (ev.isError) { steps.stop(); node = div('ev error', esc(ev.text || 'The agent reported an error.')); break; }
         finished = true;
         // Both CLIs repeat the final assistant message as the result; show it once.
-        if (!ev.text || th.lastText === ev.text.trim()) break;
+        if (!ev.text || th.turn.answer === ev.text.trim()) break;
         node = replyNode(th, ev, live);
         break;
       case 'request':
@@ -1301,14 +1325,13 @@ function createChatPane(main, pane) {
       steps.add(node, role, ev);
     }
     if (finished) th.turn.done = true;
-    if (!live) { if (finished) steps.finish(ev.t); if (finished || ev.kind === 'artifact') showFiles(th); return; }
+    if (!live) { if (finished) steps.finish(ev.t); return; }
     if (finished) th.follow.during(() => steps.finish(ev.t));
     if (ev.kind === 'user') {
       const own = justSent.delete(th.id);
       // A message for the running turn belongs to what is already on screen.
       if (ev.steered) { if (own) tab.reading = null; } else th.follow.sent(node, own);
     } else if (ev.kind !== 'result' || node) th.follow.added(node);
-    if (finished || ev.kind === 'artifact') showFiles(th, true);
     updateWorking(th);
     th.follow.sync();
     if (ev.kind === 'user') th.refreshMarks();
@@ -1445,12 +1468,18 @@ function createChatPane(main, pane) {
       $('#composer [data-input]').focus();
     },
     event(id, ev) { if (thread?.id === id) appendEvent(thread, ev); },
-    update(t, changed) {
+    refreshBookmarks() {
+      if (!thread) return;
+      for (const b of $$('.art-keep', thread.el)) workspace.bookmark(b, thread.id, b.previousElementSibling.dataset.rel);
+    },
+    update(t, changed, completed) {
       if (thread?.id !== t.id) return;
       if (changed) {
         const active = main.contains(document.activeElement);
         thread.follow.remember();
         paint(active);
+        const preview = thread?.turn.preview;
+        if (completed && preview) workspace.fromChat(t.id, { rel: preview.rel, kind: preview.fileKind }, { auto: true });
       } else { thread.updateTokens(t); updateWorking(thread); refreshComposer(t.id); refreshRequestCards(thread); }
     },
   };
@@ -1488,6 +1517,7 @@ api.tasks.onUpdate((t) => {
   // Re-render the header only when something it shows changes; otherwise patch the live parts.
   const changed = !prev || prev.status !== t.status || prev.sessionId !== t.sessionId || prev.title !== t.title || prev.projectId !== t.projectId
     || prev.worktree?.removed !== t.worktree?.removed || prev.archived !== t.archived
+    || prev.chatFiles?.join() !== t.chatFiles?.join()
     || prev.autonomy !== t.autonomy || prev.effort !== t.effort || prev.fast !== t.fast || prev.fastTier !== t.fastTier || prev.ultracode !== t.ultracode
     || JSON.stringify(prev.fastState || null) !== JSON.stringify(t.fastState || null) || prev.live !== t.live || prev.model !== t.model || prev.addDirs.join('\n') !== t.addDirs.join('\n');
   workspace.taskUpdate(t, prev, changed);
@@ -1540,24 +1570,26 @@ darkQuery.addEventListener('change', () => {
   for (const t of state.terms.values()) t.term.options.theme = termTheme();
 });
 
-async function openTerminal({ kind, cwd, resumeId, title, projectId = null }) {
-  if (!cwd) cwd = library.project(projectId)?.cwd;
-  if (!cwd) {
-    cwd = await attempt(() => api.pickFolder());
-    if (!cwd) return;
-  }
-  setView('terminals');
+// A terminal is a tab beside chats and files. Without a folder it starts in the home folder.
+async function openTerminal({ kind, cwd, resumeId, title, projectId = null }, group) {
   const info = await attempt(() => api.terms.create({ kind, cwd, resumeId, projectId, title, cols: 120, rows: 32 }));
   if (!info) return;
-  mountTerminal({ info });
-  activateTerm(info.id);
+  addTerminal({ info });
+  workspace.openTerm(info.id, group);
+}
+
+// Go on with a conversation in its own command line. What is said there does not come back here.
+function canContinue(id) { const t = state.tasks.get(id); return !!t?.sessionId && !isBusy(t) && !t.worktree?.removed; }
+async function continueInTerminal(id, group) {
+  const t = state.tasks.get(id);
+  const cwd = await attempt(() => api.tasks.release(id));
+  if (cwd) openTerminal({ kind: t.agent, cwd, projectId: t.projectId, resumeId: t.sessionId, title: `${agentLabel(t.agent)} · ${t.title}` }, group);
 }
 
 // text: what a terminal from before this window printed, up to `at`.
-function mountTerminal({ info, cols, rows, text = '', at = 0 }) {
+function addTerminal({ info, cols, rows, text = '', at = 0 }) {
   const pane = document.createElement('div');
   pane.className = 'term-pane';
-  $('#term-stage').appendChild(pane);
   const term = new window.Terminal({
     fontFamily: 'ui-monospace, "SF Mono", Menlo, monospace', fontSize: 13, lineHeight: 1.15,
     cursorBlink: true, allowProposedApi: true, scrollback: 10000, theme: termTheme(), macOptionIsMeta: true,
@@ -1572,68 +1604,32 @@ function mountTerminal({ info, cols, rows, text = '', at = 0 }) {
   earlyOutput.delete(info.id);
   term.onData((d) => { if (!replaying) api.terms.write(info.id, d); });
   term.onResize(({ cols, rows }) => api.terms.resize(info.id, cols, rows));
-  // Let Cmd+1/2/3 and Cmd+N reach the app instead of the terminal.
-  term.attachCustomKeyEventHandler((e) => !((e.metaKey) && ['1', '2', '3', '4', '5', ',', 'n'].includes(e.key)));
-  state.terms.set(info.id, { info, term, fit, pane, lastData: 0 });
+  // Let the app's own shortcuts reach it instead of the terminal.
+  term.attachCustomKeyEventHandler((e) => !(e.metaKey && ['1', '2', '4', '5', ',', 'n', 'b', 'k'].includes(e.key)));
+  state.terms.set(info.id, { info, term, fit, pane });
 }
 
 // Terminals run in the main process and outlive this window when it is closed or reloaded.
 async function restoreTerminals() {
-  for (const saved of await attempt(() => api.terms.restore()) || []) if (!state.terms.has(saved.info.id)) mountTerminal(saved);
-  if (!state.activeTerm && state.terms.size) showTerm([...state.terms.keys()].at(-1));
-  library.render();
+  for (const saved of await attempt(() => api.terms.restore()) || []) if (!state.terms.has(saved.info.id)) addTerminal(saved);
 }
 
-function showTerm(id) {
-  state.activeTerm = id;
-  for (const [tid, t] of state.terms) t.pane.classList.toggle('active', tid === id);
-  $('#term-empty').style.display = state.terms.size ? 'none' : '';
-  renderTabs();
-  fitActiveTerm();
-}
-
-function activateTerm(id) {
-  state.activeTerm = id;
-  $('#term-project').value = state.terms.get(id)?.info.projectId || '';
-  library.reveal($('#term-project').value);
-  showTerm(id);
+// Put a terminal into a pane of the workspace (or take it out again).
+function mountTerm(holder, id) {
   const t = state.terms.get(id);
-  if (t) setTimeout(() => t.term.focus(), 20);
+  if (!t) { holder.replaceChildren(); return; }
+  if (t.pane.parentElement !== holder || holder.childElementCount !== 1) holder.replaceChildren(t.pane);
+  fitTerm(holder);
 }
-
-function fitActiveTerm() {
-  const t = state.terms.get(state.activeTerm);
-  if (!t || state.view !== 'terminals') return;
+function fitTerm(holder) {
+  const t = [...state.terms.values()].find((x) => x.pane.parentElement === holder);
+  if (!t || !holder.clientWidth || !holder.clientHeight) return;
   if (!t.term.element) t.term.open(t.pane);   // it measures its font, so not while it is hidden
-  requestAnimationFrame(() => { try { t.fit.fit(); } catch { /* hidden */ } });
-}
-window.addEventListener('resize', fitActiveTerm);
-
-function termStatus(t) {
-  if (t.info.exited) return 'exited';
-  return Date.now() - t.lastData < 1500 ? 'active' : 'idle';
+  requestAnimationFrame(() => { try { if (holder.clientWidth) t.fit.fit(); } catch { /* hidden meanwhile */ } });
 }
 
-function renderTabs() {
-  const tabs = $('#term-tabs');
-  const html = [...state.terms.values()].map((t) => `
-    <div class="tab ${t.info.id === state.activeTerm ? 'active' : ''}" data-id="${t.info.id}" title="${esc(t.info.cwd)}">
-      <span class="dot ${termStatus(t)}"></span>
-      ${t.info.kind === 'shell' ? '<span class="badge">sh</span>' : agentBadge(t.info.kind)}
-      <span class="t">${esc(t.info.title.replace(/^(Claude|Codex|Shell) · /, ''))}</span>
-      <button class="x" title="Close">×</button>
-    </div>`).join('');
-  if (tabs.drawn === html) return;   // a tab replaced between press and release loses the click
-  tabs.drawn = tabs.innerHTML = html;
-  $$('.tab', tabs).forEach((el) => {
-    el.onclick = (e) => {
-      if (e.target.classList.contains('x')) closeTerm(el.dataset.id);
-      else activateTerm(el.dataset.id);
-    };
-  });
-}
-
-function closeTerm(id) {
+// Closing its tab ends a terminal. Ask first when something is still running in it.
+async function closeTerm(id) {
   const t = state.terms.get(id);
   if (!t) return;
   const doClose = () => {
@@ -1641,24 +1637,19 @@ function closeTerm(id) {
     t.term.dispose();
     t.pane.remove();
     state.terms.delete(id);
-    if (state.activeTerm === id) state.activeTerm = [...state.terms.keys()].pop() || null;
-    activateTerm(state.activeTerm);
+    earlyOutput.delete(id);
+    workspace.othersChanged();
+    library.render();
   };
-  if (!t.info.exited && t.info.kind !== 'shell') {
-    modal('Close terminal?', `<p class="muted">This ends the running ${agentLabel(t.info.kind)} session. Its conversation stays in History and can be resumed.</p>`, { okLabel: 'Close', danger: true, onOk: doClose });
-  } else doClose();
+  if (t.info.exited || !await api.terms.busy(id).catch(() => true)) { doClose(); return; }
+  modal('Close terminal?', `<p class="muted">${t.info.kind === 'shell' ? 'The command running in it will be stopped.' : `This ends the running ${agentLabel(t.info.kind)} session. Its conversation stays on this computer and can be resumed.`}</p>`, { okLabel: 'Close', danger: true, onOk: doClose });
 }
-
-$$('[data-new-term]').forEach((b) => { b.onclick = () => openTerminal({ kind: b.dataset.newTerm, projectId: $('#term-project').value || null }); });
 
 const earlyOutput = new Map();   // terminal id -> what arrived before it was mounted here
 api.terms.onData((id, data, at) => {
   const t = state.terms.get(id);
   if (!t) { earlyOutput.set(id, [...(earlyOutput.get(id) || []), { data, at }]); return; }
   t.term.write(data);
-  const wasIdle = Date.now() - t.lastData >= 1500;
-  t.lastData = Date.now();
-  if (wasIdle) renderTabs();
 });
 api.terms.onExit((id, code) => {
   const t = state.terms.get(id);
@@ -1666,9 +1657,7 @@ api.terms.onExit((id, code) => {
   t.info.exited = true;
   library.render();
   t.term.write(`\r\n\x1b[2m[process exited with code ${code}]\x1b[0m\r\n`);
-  renderTabs();
 });
-setInterval(() => { if (state.view === 'terminals' && state.terms.size) renderTabs(); }, 1500);
 
 // =====================================================================
 // History
@@ -1908,7 +1897,8 @@ async function renderSettings() {
     </section>
     <section id="settings-Sessions" hidden>
       <h2>Sessions</h2>
-      <label class="field"><span>Default location for session files</span><div class="folder-pick"><input class="input" data-k="taskRoot" value="${esc(s.taskRoot)}"><button class="btn" id="s-root">Choose…</button></div></label>
+      <label class="field"><span>Default location for session files</span><div class="folder-pick"><input class="input" data-k="taskRoot" value="${esc(s.taskRoot)}"><button class="btn" data-folder-for="taskRoot">Choose…</button></div></label>
+      <label class="field"><span>Notes folder</span><div class="folder-pick"><input class="input" data-k="notesRoot" value="${esc(s.notesRoot || '')}" placeholder="${esc(s.taskRoot)}/Notes"><button class="btn" data-folder-for="notesRoot">Choose…</button></div><div class="hint">One Markdown file per note. Changing the folder does not move the notes you have.</div></label>
       <label class="field"><span>Parallel sessions</span><input class="input" type="number" min="1" max="16" data-k="maxParallel" value="${s.maxParallel}" style="width:100px"><div class="hint">Read-only sessions can run alongside writers without using a slot.</div></label>
       <label class="field"><span>Worktree mode</span><select data-k="worktreeMode">${worktreeOptions(s.worktreeMode)}</select>
         <div class="hint" id="settings-worktree-help">${worktreeHelp[s.worktreeMode]}</div></label>
@@ -1947,9 +1937,11 @@ async function renderSettings() {
     }
   };
   $$('[data-k]', main).forEach((el) => { el.onchange = async () => { await save(); toast('Saved'); if (el.dataset.k.endsWith('Path')) renderSettings(); }; });
-  $('#s-root').onclick = async () => {
-    const p = await attempt(() => api.pickFolder(s.taskRoot));
-    if (p) { $('[data-k="taskRoot"]', main).value = p; await save(); toast('Saved'); }
+  for (const b of $$('[data-folder-for]', main)) b.onclick = async (e) => {
+    e.preventDefault();
+    const field = $(`[data-k="${b.dataset.folderFor}"]`, main);
+    const p = await attempt(() => api.pickFolder(field.value || field.placeholder || undefined));
+    if (p) { field.value = p; await save(); toast('Saved'); }
   };
 }
 
@@ -2106,15 +2098,15 @@ function setShelf(rows) { state.shelf = new Map(rows.map((a) => [a.id, a])); }
   for (const t of tasks) state.tasks.set(t.id, t);
   state.projects = await attempt(() => api.projects.list()) || [];
   state.newConv = makeDraft(null);
-  $('#term-project').innerHTML = library.options(null);
   renderAttention();
   state.usage = await attempt(() => api.usage.get()) || null;
   renderUsage();
   setShelf(await attempt(() => api.artifacts.list()) || []);
+  // Tabs can show terminals and notes that were there before this window.
+  await Promise.all([restoreTerminals(), notes.refresh()]);
   workspace.start();
   booted = true;
   if (openLater) openFromOutside(openLater);
-  restoreTerminals();
   api.artifacts.onUpdate((rows) => { setShelf(rows); workspace.shelfChanged(); });
   if (!state.info.agents?.claude && !state.info.agents?.codex) {
     toast('Neither claude nor codex was found. Check Settings.', true);

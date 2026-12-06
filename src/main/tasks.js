@@ -21,7 +21,7 @@ const { withHistory } = require('./quick-ask');
 const { worktreeMode } = require('./settings');
 const { sourceInfo, status, addWorktree, worktreeState, reviewWorktree, changeWorktree } = require('./worktrees');
 const { normalizeLevel } = require('./sessions/policy');
-const { ArtifactStore, isDocument, relInside, changedSince, kindOf } = require('./artifacts');
+const { ArtifactStore, relInside, resolveInside, documentStamp, documentState, changedSince, kindOf } = require('./artifacts');
 const { Shelf } = require('./shelf');
 const { saveUploads, withAttachmentNote, safeName, PREFIX: UPLOADS } = require('./attachments');
 const { folderKeywords, englishKeywords, slugify } = require('./folder-name');
@@ -104,15 +104,6 @@ function sessionTitle(opts) {
   return opts.title?.trim() || opts.prompt?.trim().split('\n')[0].slice(0, 80) || '';
 }
 
-// Git just wrote every file in a new worktree. Keep the normal one-second
-// timestamp tolerance without counting that checkout as agent output.
-function fileCutoff(task, at = task.createdAt) {
-  // In a shared folder, the previous session may have saved a document less
-  // than a second ago. Do not attribute that write to a newly opened chat.
-  if (!task.ownFolder && !task.worktree) return at;
-  return task.worktree ? Math.max(task.createdAt + 1, at - 1000) : at - 1000;
-}
-
 // Claude's cost and Codex's tokens come as running totals for the session, not per turn. A lower
 // total than last time means the count restarted; a zero comes with crashes and says nothing.
 function addTotal(t, field, total) {
@@ -164,7 +155,7 @@ class TaskManager extends EventEmitter {
     this.missingNewline = new Set();
     this.chatDir = path.join(dataDir, 'chat');   // shared folder of chats made before each had its own
     this.artifacts = new ArtifactStore(this.dir);
-    this.turnInfo = new Map();  // id -> { start, writes: Map(tool id -> path), captured: Set(rel) }
+    this.turnInfo = new Map();  // session -> current turn, including document stamps and pending writes
     this.settings = settings;
     this.projects = new Projects(dataDir);
     this.memory = new MemoryStore(dataDir, this.projects);
@@ -199,6 +190,12 @@ class TaskManager extends EventEmitter {
         t.uploadsDir = this.uploadsDir(t.id);
         const events = this.events(t.id);
         t.lastMessageAt = restoreMessageTime(t, events);
+        // Old logs have no delivery markers. Keep only the documents the user
+        // explicitly kept, without rewriting events or guessing from filenames.
+        if (!Array.isArray(t.chatFiles)) {
+          const kept = new Set(this.shelf.items.filter(a => a.sessionId === t.id).map(a => path.resolve(a.cwd, a.rel)));
+          t.chatFiles = events.filter(e => e.kind === 'artifact' && e.rel && kept.has(path.resolve(t.cwd, e.rel))).map(e => e.seq);
+        }
         if (this.activity) for (const ev of events) this.activity.observe(t, ev);
         t.seq = events.reduce((m, e) => Math.max(m, e.seq || 0), 0);
         if (t.autoTitle === undefined) {   // titles used to be the whole first line
@@ -276,6 +273,29 @@ class TaskManager extends EventEmitter {
     const t = this.tasks.get(id);
     if (!t) throw new Error('This conversation no longer exists.');
     return t;
+  }
+
+  // Keep visibility on the file event, so changing a card doesn't change
+  // another turn's delivery, the file itself, or its membership in Artifacts.
+  setChatFile(id, rel, visible, seq) {
+    const t = this.must(id);
+    if (typeof visible !== 'boolean' || typeof rel !== 'string') throw new Error('Invalid file selection.');
+    let event = this.events(id).findLast(e => e.kind === 'artifact' && e.rel === rel && (seq == null || e.seq === seq));
+    if (visible) {
+      const versions = this.artifacts.versions(id, rel);
+      if (!versions.length || !resolveInside(t.cwd, rel)) throw new Error('This file is no longer available.');
+      // Older code and text snapshots were listed in Changes without a chat event.
+      if (!event && seq == null) {
+        const last = versions.at(-1);
+        event = { kind: 'artifact', rel, fileKind: kindOf(rel), version: last.n, size: last.size, t: t.updatedAt };
+        this.appendEvent(t, event);
+      }
+    }
+    if (!event) throw new Error('No recorded change for this file.');
+    const selected = new Set(t.chatFiles);
+    if (visible) selected.add(event.seq); else selected.delete(event.seq);
+    t.chatFiles = [...selected];
+    this.save(t);
   }
 
   update(id, patch) {
@@ -441,7 +461,7 @@ class TaskManager extends EventEmitter {
       addDirs,
       sessionId: opts.sessionId || null,
       status: 'done', createdAt: Date.now(), turns: 0, costUsd: 0, inputTokens: 0, outputTokens: 0,
-      pending: [], openRequests: [],
+      pending: [], openRequests: [], chatFiles: [],
     };
   }
 
@@ -651,7 +671,8 @@ class TaskManager extends EventEmitter {
 
   newTurn(task, userText) {
     const turn = {
-      start: fileCutoff(task, Date.now()), writes: new Map(), captured: new Set(),
+      documents: task.cwd === this.chatDir ? null : documentState(task.cwd), writes: new Map(),
+      outputs: new Map(), deliveries: new Set(),
       projectId: task.projectId, userText, seq: task.seq,
       // Settings can change while this reply is still streaming.
       activity: {
@@ -763,24 +784,46 @@ class TaskManager extends EventEmitter {
 
   capture(t, p) {
     if (t.cwd === this.chatDir) return;
+    const turn = this.turnInfo.get(t.id);
+    const before = turn?.documents;
     let r = null;
-    try { r = this.artifacts.snapshot(t.id, t.cwd, p); } catch { /* unreadable */ }
+    try {
+      const rel = relInside(t.cwd, p);
+      if (!rel) return;
+      const file = path.join(t.cwd, rel);
+      const stamp = documentStamp(file);
+      if (before?.get(file) === stamp) return;
+      r = this.artifacts.snapshot(t.id, t.cwd, file);
+      // A script may still rewrite a tool's output before the end of the turn.
+      before?.set(file, stamp);
+    } catch { /* unreadable */ }
     this.shelf.sync(t);
     if (!r) return;
-    this.turnInfo.get(t.id)?.captured.add(r.rel);
-    if (isDocument(r.kind)) this.appendEvent(t, { kind: 'artifact', rel: r.rel, fileKind: r.kind, version: r.version, size: r.size });
+    this.appendEvent(t, { kind: 'artifact', rel: r.rel, fileKind: r.kind, version: r.version, size: r.size });
+    turn?.outputs?.set(r.rel, t.seq);
   }
 
   // At the end of a turn, pick up documents made some other way (scripts, shell commands, compilers).
-  captureChanged(t) {
+  captureChanged(t, success) {
     const info = this.turnInfo.get(t.id);
-    this.turnInfo.delete(t.id);
     this.shelf.sync(t);
-    if (!info || t.cwd === this.chatDir) return;
-    for (const f of changedSince(t.cwd, info.start)) {
-      const rel = relInside(t.cwd, f);
-      if (rel && !info.captured.has(rel)) this.capture(t, f);
+    if (info?.documents) {
+      const requested = new Set();
+      if (success) {
+        for (const p of info.deliveries) {
+          const rel = relInside(t.cwd, p);
+          if (rel) requested.add(path.join(t.cwd, rel));
+        }
+      }
+      for (const file of changedSince(t.cwd, info.documents, requested)) this.capture(t, file);
+      // A marker can only select a version actually captured in this turn.
+      for (const file of requested) {
+        const rel = relInside(t.cwd, file);
+        const seq = info.outputs.get(rel);
+        if (seq && !t.chatFiles.includes(seq)) t.chatFiles.push(seq);
+      }
     }
+    this.turnInfo.delete(t.id);
   }
 
   artifactVersions(id, rel) { if (!this.shelf.get(id)) this.must(id); return this.artifacts.versions(id, rel); }
@@ -880,12 +923,19 @@ class TaskManager extends EventEmitter {
       const current = this.turnInfo.get(id);
       // A reply can end with a request for Artifacts and a memory proposal, in either order.
       const spoken = ['text', 'result'].includes(ev.kind);
-      const take = () => (spoken && ev.text ? this.shelf.take(t, ev, (entry.marked ||= new Set())) : []);
+      const deliveries = new Set();
+      const take = () => (spoken && ev.text ? this.shelf.take(t, ev, (entry.marked ||= new Set()), deliveries) : []);
       const notes = take();
       if (entry.memoryInstructions === suggestionRules && current && (ev.kind === 'text' || ev.kind === 'result')) {
         const proposal = parseSuggestion(ev);
         if (proposal) current.suggestion = proposal;
         notes.push(...take());
+      }
+      if (current && spoken) {
+        // The result often repeats the final text. Disregard markers in earlier progress notes.
+        if (ev.kind === 'text' || (ev.text && ev.text !== current.finalText)) current.deliveries = deliveries;
+        else for (const file of deliveries) current.deliveries.add(file);
+        current.finalText = ev.text;
       }
       if (ev.kind === 'usage') {
         const options = this.turnInfo.get(id)?.activity;
@@ -937,7 +987,7 @@ class TaskManager extends EventEmitter {
           if (change && change.result !== 'duplicate') this.emit('remembered', t.id, change);
         } catch (err) { this.emit('remembered', t.id, { error: err.message }); }
       }
-      this.captureChanged(t);
+      this.captureChanged(t, !isError && !interrupted && t.status === 'running');
       if (t.status === 'stopping' || interrupted) t.status = 'stopped';
       else t.status = isError ? 'failed' : 'done';
       t.error = t.status === 'failed' ? (text || 'The agent reported an error.') : null;
@@ -1163,6 +1213,7 @@ class TaskManager extends EventEmitter {
     const task = this.tasks.get(id);
     if (!task) return [];
     if (task.cwd === this.chatDir || task.worktree?.removed) return this.uploads(id);
+    const recorded = this.artifacts.index(id).files;
     const out = [];
     const walk = (dir, depth) => {
       let entries = [];
@@ -1175,7 +1226,7 @@ class TaskManager extends EventEmitter {
           try {
             const st = fs.statSync(full);
             const rel = path.relative(task.cwd, full).split(path.sep).join('/');
-            out.push({ path: full, rel, kind: kindOf(rel), size: st.size, mtimeMs: st.mtimeMs, newer: st.mtimeMs >= fileCutoff(task) });
+            out.push({ path: full, rel, kind: kindOf(rel), size: st.size, mtimeMs: st.mtimeMs, newer: Object.hasOwn(recorded, rel) });
           } catch { /* vanished */ }
         }
         if (out.length > 500) return;

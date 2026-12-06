@@ -14,7 +14,7 @@ const SORT = 'olympus.projects.sort';
 const STATUS = { waiting: 'Needs you', running: 'Working', queued: 'Queued', failed: 'Error', stopping: 'Stopping' };
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
-export function createProjects({ api, state, el, modal, attempt, toast, ago, tilde, changed, colorChanged, openPage, openSession, openMemory, openArtifacts, sessionOptions }) {
+export function createProjects({ api, state, el, modal, attempt, toast, ago, tilde, changed, colorChanged, openPage, openSession, openMemory, openArtifacts, openNote, sessionOptions }) {
   const get = (id) => state.projects.find((p) => p.id === id);
   const terminals = () => Array.from(state.terms.values(), ({ info }) => ({ ...info, terminal: true, agent: info.kind, status: info.exited ? 'exited' : 'live' }));
   const members = (id) => [...state.tasks.values(), ...terminals()].filter((t) => t.projectId === id);
@@ -84,10 +84,10 @@ export function createProjects({ api, state, el, modal, attempt, toast, ago, til
     const merge = (list, more) => [...list.filter((s) => !more.some((a) => a.name === s.name)), ...more];
     let sources = merge(p.sources || [], added).map((s) => ({ ...s }));
     const m = modal('Knowledge', `
-      <div class="field"><div class="knowledge-head"><label for="project-notes">Notes</label><span class="size" id="knowledge-size"></span><button class="btn small" id="import-sources">+ Add PDF or text</button></div>
-        <textarea rows="5" id="project-notes" placeholder="Add notes, background or references…">${esc(p.notes)}</textarea>
+      <div class="field"><div class="knowledge-head"><label for="project-notes">Background</label><span class="size" id="knowledge-size"></span><button class="btn small" id="import-sources">+ Add PDF or text</button></div>
+        <textarea rows="5" id="project-notes" placeholder="What an agent should know about this project…">${esc(p.notes)}</textarea>
         <div id="project-sources"></div></div>
-      <p class="hint">Review and trim imported text below each filename. Notes and extracted text can total 64 KB. They are sent to the selected model in each session in this project, from its next message.</p>`, {
+      <p class="hint">Review and trim imported text below each filename. Background and extracted text can total 64 KB. They are sent to the selected model in each session in this project, from its next message.</p>`, {
       okLabel: 'Save', onOk: async () => !!await save(p.id, { notes: $('#project-notes', m).value, sources }),
     });
     m.firstElementChild.classList.add('project-editor');
@@ -205,13 +205,13 @@ export function createProjects({ api, state, el, modal, attempt, toast, ago, til
     const kept = artifacts(p.id).length;
     const row = (what, icon, label, detail, action) => `<button data-do="${what}">${uiIcon(icon)}<span class="about-name">${label}</span><span class="about-detail">${esc(detail)}</span><span class="about-do">${action}</span></button>`;
     return row('instructions', 'text', 'Instructions', '', p.instructions ? 'Edit' : 'Add')
-      + row('knowledge', 'markdown', 'Knowledge', [p.notes && 'Notes', files && plural(files, 'file')].filter(Boolean).join(', '), p.notes || files ? 'Edit' : 'Add')
+      + row('knowledge', 'markdown', 'Knowledge', [p.notes && 'Background', files && plural(files, 'file')].filter(Boolean).join(', '), p.notes || files ? 'Edit' : 'Add')
       + row('memory', 'memory', 'Memory', '', 'View')
       + row('artifacts', 'keep', 'Artifacts', kept ? String(kept) : '', 'View')
       + row('folder', 'folder', 'Folder', p.cwd ? p.cwd.split('/').filter(Boolean).pop() || p.cwd : '', p.cwd ? 'Change' : 'Add');
   }
 
-  const unfolded = new Set();   // projects whose archived sessions are shown
+  const unfolded = new Set();   // lists shown: project id, for archived sessions, or 'notes:' and the id
   function sessionsHtml(p) {
     const row = (t) => `<button data-do="open" data-id="${t.id}" title="${esc([t.title, cardText(t.card)].filter(Boolean).join('\n\n'))}">
       ${t.agent === 'shell' ? uiIcon('terminal') : agentMark(t.agent)}<span class="page-title">${esc(t.title)}</span>${t.pinned ? uiIcon('pin') : ''}
@@ -219,7 +219,11 @@ export function createProjects({ api, state, el, modal, attempt, toast, ago, til
     const all = members(p.id).sort(compareSessions);
     const list = all.filter((t) => !t.archived), archived = all.filter((t) => t.archived);
     const open = unfolded.has(p.id);
+    // Notes started in this project. They are all on the Notes page; this is where to find these again.
+    const notes = [...state.notes.values()].filter((n) => n.projectId === p.id), shown = unfolded.has('notes:' + p.id);
     return (list.length ? `<h2>Sessions</h2><div class="page-list">${list.map(row).join('')}</div>` : '')
+      + (notes.length ? `<button class="page-archived" data-do="notes" aria-expanded="${shown}"><span class="chevron">›</span>Notes<span class="about-detail">${notes.length}</span></button>` : '')
+      + (notes.length && shown ? `<div class="page-list">${notes.map((n) => `<button data-do="note" data-id="${n.id}" title="${esc(n.title)}">${uiIcon('note')}<span class="page-title">${esc(n.title)}</span><span class="page-when">${esc(ago(n.updatedAt))}</span></button>`).join('')}</div>` : '')
       + (archived.length ? `<button class="page-archived" data-do="archived" aria-expanded="${open}"><span class="chevron">›</span>Archived<span class="about-detail">${archived.length}</span></button>` : '')
       + (archived.length && open ? `<div class="page-list">${archived.map((t) => `<div class="page-row">${row(t)}<button class="icon-btn" data-do="restore" data-id="${t.id}" title="Move back to the session list" aria-label="Move back to the session list · ${esc(t.title)}">${uiIcon('restore')}</button></div>`).join('')}</div>` : '');
   }
@@ -252,6 +256,7 @@ export function createProjects({ api, state, el, modal, attempt, toast, ago, til
         instructions: () => instructions(p), knowledge: () => knowledge(p), folder: () => folder(p),
         memory: () => openMemory(p.id), artifacts: () => openArtifacts(), open: () => openSession(button.dataset.id),
         restore: () => restore(button.dataset.id),
+        notes() { if (!unfolded.delete('notes:' + p.id)) unfolded.add('notes:' + p.id); paint(page); }, note: () => openNote(button.dataset.id, p.id),
         archived() { if (!unfolded.delete(p.id)) unfolded.add(p.id); paint(page); },
       })[button.dataset.do]();
     };

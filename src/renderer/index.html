@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-src olympus-preview:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-QwuEpxSlqgC5LoUQpCBtblxsclmCgO2yXh5qwg58lpE='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-src olympus-preview:">
   <title>Olympus</title>
   <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
   <link rel="stylesheet" href="styles.css">
@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="projects.css">
   <link rel="stylesheet" href="preview.css">
   <link rel="stylesheet" href="workspace.css">
+  <link rel="stylesheet" href="notes.css">
   <link rel="stylesheet" href="project-colors.css">
 </head>
 <body>
@@ -30,10 +31,10 @@
       </label>
       <div class="list" id="session-list"></div>
       <div class="library-foot">
+        <button class="rail-btn" data-view="notes" title="Notes (⌘2)">
+          <svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Zm0 0v6h6M8 13h8M8 17h5"/></svg>Notes</button>
         <button class="rail-btn" data-view="live" title="What every session is doing (⌘5)">
           <svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Live</button>
-        <button class="rail-btn" data-view="terminals" title="Terminals (⌘3)">
-          <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>Terminals</button>
         <button class="rail-btn" data-view="history" title="CLI history (⌘4)">
           <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2"/></svg>History</button>
         <button class="rail-btn" data-view="settings" title="Settings (⌘,)">
@@ -53,24 +54,8 @@
       <main class="main" id="projects-main"></main>
     </section>
 
-    <!-- Terminals -->
-    <section class="view" id="view-terminals">
-      <div class="term-bar">
-        <div id="term-tabs" class="tabs"></div>
-        <div class="term-actions">
-          <select id="term-project" aria-label="Project for new terminals"></select>
-          <button class="btn small" data-new-term="claude" data-icon="claude">Claude</button>
-          <button class="btn small" data-new-term="codex" data-icon="codex">Codex</button>
-          <button class="btn small ghost" data-new-term="shell"><span class="shell-ico">›_</span>Shell</button>
-        </div>
-      </div>
-      <div id="term-stage" class="term-stage">
-        <div class="empty" id="term-empty">
-          <p>Run Claude Code, Codex or a shell side by side.</p>
-          <p class="muted">Choose a project or pick a folder. Terminals use the project folder only. CLI conversations can be resumed from History.</p>
-        </div>
-      </div>
-    </section>
+    <!-- Notes -->
+    <section class="view" id="view-notes"></section>
 
     <!-- Live -->
     <section class="view" id="view-live">
@@ -108,6 +93,34 @@
 
   <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <!-- The note editor's packages import each other by name. The policy above holds the hash of this map (test/notes.test.js). -->
+  <script type="importmap">
+  { "imports": {
+    "@codemirror/state": "../../node_modules/@codemirror/state/dist/index.js",
+    "@codemirror/view": "../../node_modules/@codemirror/view/dist/index.js",
+    "@codemirror/commands": "../../node_modules/@codemirror/commands/dist/index.js",
+    "@codemirror/language": "../../node_modules/@codemirror/language/dist/index.js",
+    "@codemirror/streamparser": "../../node_modules/@codemirror/streamparser/dist/index.js",
+    "@codemirror/lang-markdown": "../../node_modules/@codemirror/lang-markdown/dist/index.js",
+    "@codemirror/lang-html": "../../node_modules/@codemirror/lang-html/dist/index.js",
+    "@codemirror/lang-css": "../../node_modules/@codemirror/lang-css/dist/index.js",
+    "@codemirror/lang-javascript": "../../node_modules/@codemirror/lang-javascript/dist/index.js",
+    "@codemirror/autocomplete": "../../node_modules/@codemirror/autocomplete/dist/index.js",
+    "@codemirror/lint": "../../node_modules/@codemirror/lint/dist/index.js",
+    "@lezer/common": "../../node_modules/@lezer/common/dist/index.js",
+    "@lezer/highlight": "../../node_modules/@lezer/highlight/dist/index.js",
+    "@lezer/lr": "../../node_modules/@lezer/lr/dist/index.js",
+    "@lezer/markdown": "../../node_modules/@lezer/markdown/dist/index.js",
+    "@lezer/html": "../../node_modules/@lezer/html/dist/index.js",
+    "@lezer/css": "../../node_modules/@lezer/css/dist/index.js",
+    "@lezer/javascript": "../../node_modules/@lezer/javascript/dist/index.js",
+    "style-mod": "../../node_modules/style-mod/src/style-mod.js",
+    "crelt": "../../node_modules/crelt/index.js",
+    "w3c-keyname": "../../node_modules/w3c-keyname/index.js",
+    "@marijn/find-cluster-break": "../../node_modules/@marijn/find-cluster-break/src/index.js",
+    "@codemirror/legacy-modes/": "../../node_modules/@codemirror/legacy-modes/"
+  } }
+  </script>
   <script type="module" src="app.js"></script>
 </body>
 </html>

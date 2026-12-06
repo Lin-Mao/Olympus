@@ -168,8 +168,8 @@ async function drive(win) {
   await waitFor(`${$('#app')}.dataset.projectColor === 'blue'`);
   await doIn('instructions'); await fill('#project-instructions', 'Answer in Chinese.'); await shot('2-instructions'); await ok();
   await doIn('knowledge'); await fill('#project-notes', 'Use 64 experts.'); await ok();
-  await waitFor(`document.querySelector('.page-about').textContent.includes('Notes')`);
-  assert.deepEqual((await texts('.page-about button')).slice(0, 2), ['InstructionsEdit', 'KnowledgeNotesEdit']);
+  await waitFor(`document.querySelector('.page-about').textContent.includes('Background')`);
+  assert.deepEqual((await texts('.page-about button')).slice(0, 2), ['InstructionsEdit', 'KnowledgeBackgroundEdit']);
   assert.equal(await js(`${$('#composer [data-input]')}.value`), 'Unsent question');
   const [p] = await js('window.olympus.projects.list()');
   assert.equal(p.color, 'blue');

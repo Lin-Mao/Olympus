@@ -27,8 +27,6 @@ const KINDS = {
   '.tex': 'code', '.bib': 'code', '.sty': 'code', '.cls': 'code', '.ipynb': 'code', '.ini': 'code', '.cfg': 'code',
   '.txt': 'text', '.log': 'text', '.rst': 'text',
 };
-// Kinds worth opening on their own when the agent makes them. Code and plain text only show on request.
-const DOCUMENT_KINDS = new Set(['html', 'markdown', 'svg', 'mermaid', 'pdf', 'image', 'csv']);
 const MAX_SNAPSHOT = 25 * 1024 * 1024;
 const MAX_VERSIONS = 50;
 const SKIP_DIRS = new Set(['node_modules', '__pycache__', 'attachments', 'venv', '.venv', 'dist', 'build', 'out', 'target']);
@@ -36,7 +34,8 @@ const SKIP_DIRS = new Set(['node_modules', '__pycache__', 'attachments', 'venv',
 function kindOf(p) {
   return KINDS[path.extname(p || '').toLowerCase()] || null;
 }
-const isDocument = (kind) => DOCUMENT_KINDS.has(kind);
+// These can be delivered and versioned, but only opened in the system app.
+const isOffice = file => /\.(?:docx?|xlsx?|pptx?)$/i.test(file);
 
 function real(p) {
   try { return fs.realpathSync(p); } catch { return null; }
@@ -90,7 +89,7 @@ class ArtifactStore {
     const rel = relInside(cwd, p);
     if (!rel) return null;
     const kind = kindOf(rel);
-    if (!kind && !any) return null;
+    if (!kind && !any && !isOffice(rel)) return null;
     const abs = resolveInside(cwd, rel);
     let st;
     try { st = fs.statSync(abs); } catch { return null; }
@@ -153,23 +152,38 @@ class ArtifactStore {
   }
 }
 
-// Document files under cwd changed at or after `since` (for files made by scripts or shell commands).
-function changedSince(cwd, since, limit = 50) {
-  const out = [];
-  const walk = (dir, depth) => {
-    let entries = [];
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
-    for (const e of entries) {
-      if (out.length >= limit) return;
-      if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue;
-      const full = path.join(dir, e.name);
-      if (e.isDirectory()) { if (depth < 3) walk(full, depth + 1); continue; }
-      if (!e.isFile() || !isDocument(kindOf(e.name))) continue;
-      try { if (fs.statSync(full).mtimeMs >= since) out.push(full); } catch { /* vanished */ }
-    }
-  };
-  walk(cwd, 0);
-  return out;
+// Compare the same paths before and after a turn. A checkout or a copy can
+// preserve an arbitrary mtime, including one hours ahead of the local clock.
+function documentStamp(file) {
+  const st = fs.statSync(file, { bigint: true });
+  return [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join('/');
 }
 
-module.exports = { ArtifactStore, kindOf, isDocument, relInside, resolveInside, changedSince };
+function* documents(dir, depth = 0) {
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  for (const e of entries) {
+    if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue;
+    const full = path.join(dir, e.name);
+    if (e.isDirectory() && depth < 3) yield* documents(full, depth + 1);
+    if (!e.isFile() || (!kindOf(e.name) && !isOffice(e.name))) continue;
+    try { yield [full, documentStamp(full)]; } catch { /* vanished */ }
+  }
+}
+
+// Only keep metadata in memory. The limit applies to changes, never to the baseline.
+function documentState(cwd) { return new Map(documents(cwd)); }
+
+function changedSince(cwd, before, priority = new Set(), limit = 50) {
+  const out = [];
+  const first = [];
+  for (const [file, stamp] of documents(cwd)) {
+    if (before.get(file) === stamp) continue;
+    if (priority.has(file)) first.push(file);
+    else if (out.length < limit) out.push(file);
+    if (out.length >= limit && !priority.size) break;
+  }
+  return first.concat(out).slice(0, limit);
+}
+
+module.exports = { ArtifactStore, kindOf, relInside, resolveInside, documentStamp, documentState, changedSince };
