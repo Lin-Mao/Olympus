@@ -121,8 +121,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
             <span class="project-name">${esc(p.name)}</span>
             ${waiting ? `<span class="needs">${waiting}</span>` : ''}
           </button>
-          <button class="library-action" data-action="new" title="New session in this project" aria-label="New session in project">${icon('plus')}</button>
-          <button class="library-action" data-action="settings" title="Project options" aria-label="Project options">•••</button>
+          <button class="library-action" data-action="page" title="Project page" aria-label="Project page · ${esc(p.name)}">•••</button>
         </div>
         ${expanded ? `<div class="project-children">${members.map((t) => row(t)).join('') ||
           '<button class="empty-project" data-action="new">+ New session</button>'}</div>` : ''}
@@ -280,7 +279,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     switch (action) {
       case 'create': return pages().create();
       case 'projects': return showProjects();
-      case 'settings': return pages().openMenu(e.target, pid, [['Project page', () => newSession(pid)]]);
+      case 'page': return newSession(pid);   // where its new sessions start
       case 'workspace': folded.delete(pid); return openProject(pid);
       case 'fold':
         if (folded.has(pid)) folded.delete(pid); else folded.add(pid);
@@ -291,6 +290,13 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       case 'pin': return togglePin(state.tasks.get(id) || state.terms.get(id).info, e.detail === 0);
       case 'edit': return editSession(state.tasks.get(id) || state.terms.get(id).info);
     }
+  };
+  // Everything here is also on the project's page.
+  list.oncontextmenu = (e) => {
+    const pid = e.target.closest('.project-row')?.closest('[data-project]').dataset.project;
+    if (!pid) return;
+    e.preventDefault();
+    pages().openMenu({ x: e.clientX, y: e.clientY }, pid, [['Project page', () => newSession(pid)]]);
   };
   return { render, reveal, draftChanged, project, options, editSession, summaryLabel, refreshSummary };
 }

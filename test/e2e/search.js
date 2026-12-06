@@ -66,13 +66,13 @@ async function drive(win) {
   const side = () => js(`[...document.querySelectorAll('#session-list > .session-row')].map((r) => [r.querySelector('.session-title').firstChild.textContent, r.querySelector('small')?.textContent || ''])`);
   const doIn = (what) => js(`document.querySelector('.project-page [data-do=${what}]').click()`);
   const pick = (label) => js(`[...document.querySelectorAll('.ws-menu button')].find((b) => b.textContent === ${JSON.stringify(label)}).click()`);
-  const colors = async (selector = '.project-block [data-action=settings]') => {
-    await click(selector); await pick('Project color');
+  const colors = async (selector = '.project-block .project-row') => {
+    await (selector.endsWith('.project-row') ? rightClick(selector) : click(selector)); await pick('Project color');
     await waitFor(`document.querySelectorAll('.project-colors button').length === 13`);
   };
   const theme = () => js(`${$('#app')}.dataset.projectColor || null`);
   const background = sel => js(`getComputedStyle(${$(sel)}).backgroundColor`);
-  const page = async () => { await click('.project-block [data-action=settings]'); await pick('Project page'); await waitFor(`document.querySelector('.project-page')`); };
+  const page = async () => { await click('.project-block [data-action=page]'); await waitFor(`document.querySelector('.project-page')`); };
   const ok = async () => { await js(`document.querySelector('.modal [data-ok]').click()`); await waitFor(`!document.querySelector('.modal')`); };
 
   // The heading opens the overview. Its grid takes no space from New project.

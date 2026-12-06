@@ -184,10 +184,10 @@ export function createProjects({ api, state, el, modal, attempt, toast, ago, til
     });
   }
 
-  // button: what was clicked; the menu opens under it.
-  function openMenu(button, id, more = []) {
+  // at: the button that was clicked, with the menu under it, or a point { x, y }.
+  function openMenu(at, id, more = []) {
     const p = get(id);
-    const { left, bottom } = button.getBoundingClientRect();
+    const { left, bottom } = at instanceof Element ? at.getBoundingClientRect() : { left: at.x, bottom: at.y - 4 };
     const anchor = { preventDefault() {}, clientX: left, clientY: bottom + 4 };
     menu(anchor, [...more,
       ['Project color', () => colorMenu(anchor, p)],

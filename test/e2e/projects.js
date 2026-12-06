@@ -23,8 +23,9 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   })()`);
   const ok = () => click('.modal-back:last-child [data-ok]');
   // Choose from the menu of a project: on its page, or beside its name in the sidebar.
+  const menuOf = (s) => js(`(() => { const n = document.querySelector(${JSON.stringify(s)}); const { left, top } = n.getBoundingClientRect(); n.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: left + 20, clientY: top + 10 })); })()`);
   const choose = async (button, label) => {
-    await click(button);
+    await (button.endsWith('.project-row') ? menuOf(button) : click(button));
     await js(`[...document.querySelectorAll('.ws-menu button')].find((b) => b.textContent === ${JSON.stringify(label)}).click()`);
   };
   const saved = () => waitFor(`!${sel('.modal')}`);
@@ -70,7 +71,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   assert.equal(await js(`${sel('#project-sources .source:last-child textarea')}.value`), 'Edited PDF excerpt');
   await ok();
   await saved();
-  await choose('.project-block [data-action=settings]', 'Rename…');
+  await choose('.project-block .project-row', 'Rename…');
   await fill('#project-name', 'Inference research lab');
   await ok();
   await waitFor(`${sel('.project-name')}.textContent === 'Inference research lab' && !${sel('.modal')}`);
@@ -106,7 +107,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await click('#session-pin');
   await ok();
   await waitFor(`${sel('#chat-main h1')}.textContent === 'Decode performance' && !${sel('.modal')}`);
-  await click('.project-block .project-row [data-action=new]');
+  await click('.project-block .project-row [data-action=page]');
   assert.equal(await js(`${sel('#composer [data-level]')}.value`), 'ask');
   assert.equal(await js(`${sel('#composer [data-pick]')}.title`), projCwd);
   await choose('.project-page [data-do=more]', 'Session options…');
@@ -148,7 +149,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await shot('projects-review');
   await ok();
   await waitFor(`!${sel('.modal')}`);
-  await click('.project-block .project-row [data-action=new]');
+  await click('.project-block .project-row [data-action=page]');
   await click('.ws-group.focused [data-ws=new]');
   await click('.add-menu [data-add=terminal]');
   await waitFor(`document.querySelectorAll('.project-block .session-row').length === 3`);
@@ -171,11 +172,11 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await waitFor(`document.querySelectorAll('.found-row').length === 1`);
   await fill('#session-search', '');
   await waitFor(`!document.querySelector('.found-row')`);
-  await click('.project-block .project-row [data-action=new]');
+  await click('.project-block .project-row [data-action=page]');
   await fill('#composer [data-input]', 'Unsent research draft');
   await click('#new-session');
   assert.equal(await js(`${sel('#composer [data-input]')}.value`), '');
-  await click('.project-block .project-row [data-action=new]');
+  await click('.project-block .project-row [data-action=page]');
   assert.equal(await js(`${sel('#composer [data-input]')}.value`), 'Unsent research draft');
   await click('.project-block .session-open');
   await waitFor(`${sel('#view-chat.active h1')}?.textContent === 'Decode performance'`);
@@ -187,7 +188,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   assert.equal(await js(`getComputedStyle(${recent}).paddingTop`), '3px');
   await type('#chat-main [data-input]', 'Resume outside the project');
   await waitFor(`document.querySelectorAll('#chat-timeline .ev.text').length === 3`);
-  await choose('.project-block [data-action=settings]', 'Delete project…');
+  await choose('.project-block .project-row', 'Delete project…');
   await ok();
   await waitFor(`!${sel('.project-block')} && !${sel('.modal')}`);
   assert.ok(await js(`window.olympus.tasks.list().then(tasks => tasks.some(t => !t.projectId && t.title === 'Profile memory use' && t.cwd === ${JSON.stringify(worktree)}))`));
