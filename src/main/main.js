@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification, net, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, net, nativeTheme, clipboard, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Settings, notesFolder } = require('./settings');
@@ -262,6 +262,12 @@ app.whenReady().then(async () => {
   handle('preview:versions', (id, rel) => tasks.artifactVersions(id, rel));
   handle('preview:inline', (id, kind, content) => tasks.inlineArtifact(id, kind, content));
   const thumbs = new Thumbs({ tasks, artifacts: tasks.artifacts });
+  handle('preview:bytes', (id, rel, v) => preview.imageBytes({ tasks, artifacts: tasks.artifacts }, id, rel, v));
+  handle('clipboard:image', (png) => {
+    const image = nativeImage.createFromBuffer(Buffer.from(png));
+    if (image.isEmpty()) throw Error('This image could not be copied.');
+    clipboard.writeImage(image);
+  });
   handle('preview:thumb', (id, rel, v) => thumbs.get(id, rel, v));
   handle('preview:exportPdf', (id, rel, v) => preview.exportPdf(win, { tasks, artifacts: tasks.artifacts }, id, rel, v));
   handle('tasks:respond', (id, requestId, response) => tasks.respond(id, requestId, response));

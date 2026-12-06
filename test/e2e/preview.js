@@ -1,7 +1,7 @@
 // End-to-end test of conversations and the preview pane: launches the real app with scripted agent
 // sessions (test/fixtures/fake-session.js), drives the UI, checks what the preview frames render,
 // and saves screenshots. Run with:  npx electron test/e2e/preview.js --out=/tmp/olympus-preview
-const { app, BrowserWindow, dialog, nativeTheme } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, nativeTheme } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
@@ -306,6 +306,26 @@ async function drive(win) {
   await js(`document.querySelector('.att-preview').click()`);
   await waitFor(`document.querySelector('dialog[open] .image-size')?.textContent === '760 × 380'`);
   await shot('9-image-preview');
+  // Copying it: the button, ⌘C and the menu. Stands in for the clipboard, so yours is left alone.
+  const copied = [];
+  clipboard.writeImage = (image) => copied.push(image.getSize());
+  const key = JSON.stringify({ key: 'c', metaKey: process.platform === 'darwin', ctrlKey: process.platform !== 'darwin', bubbles: true, cancelable: true });
+  const pickCopy = (sel) => js(`(() => {
+    document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 400, clientY: 300 }));
+    [...document.querySelectorAll('.ws-menu button')].find((b) => b.textContent === 'Copy image').click();
+  })()`);
+  const copies = async (n) => { for (let i = 0; i < 100 && copied.length < n; i++) await sleep(50); assert.equal(copied.length, n); };
+  await js(`document.querySelector('.image-preview [data-copy]').click()`);
+  await copies(1);
+  await waitFor(`document.querySelector('.image-preview [data-copy]').title === 'Copied'`);
+  await js(`document.querySelector('.image-preview').dispatchEvent(new KeyboardEvent('keydown', ${key}))`);
+  await copies(2);
+  await pickCopy('.image-preview img');
+  await copies(3);
+  assert.equal(await js(`!!document.querySelector('.image-preview[open]')`), true);
+  await pickCopy('#composer .att-preview');
+  await copies(4);
+  assert.deepEqual(copied, Array(4).fill({ width: 760, height: 380 }));
   nativeTheme.themeSource = 'dark';
   await waitFor(`matchMedia('(prefers-color-scheme: dark)').matches`);
   await shot('9-image-preview-dark');
@@ -387,6 +407,40 @@ async function drive(win) {
   await waitFor(`document.querySelector('#composer [data-model] .mb-effort')?.textContent === 'High'`);
   const convId = await js(`document.querySelector('.session-row.selected')?.dataset.session`);
   r.effortSaved = await js(`window.olympus.tasks.list().then(l => l.find(t => t.id === ${JSON.stringify(convId)})?.effort)`);
+  // A picture that was sent can be copied too, from the message and where it is open. Any format.
+  copied.length = 0;
+  await js(`(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 320; canvas.height = 200;
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#a99fe0'; g.fillRect(0, 0, 320, 200);
+    const blob = await new Promise((done) => canvas.toBlob(done, 'image/webp'));
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob], 'sent.webp', { type: 'image/webp' }));
+    document.querySelector('#composer [data-input]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  })()`);
+  await waitFor(`document.querySelector('#composer .att-preview')`);
+  await js(`document.querySelector('#composer [data-send]').click()`);
+  const chip = '#chat-timeline .file-chip[data-kind=image]';
+  await waitFor(`document.querySelector('${chip}')`);
+  await idle();
+  await js(`document.querySelector('${chip}').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 300 }))`);
+  await shot('12-copy-sent');
+  await js(`[...document.querySelectorAll('.ws-menu button')].find((b) => b.textContent === 'Copy image').click()`);
+  await copies(1);
+  await js(`document.querySelector('${chip}').click()`);
+  await waitFor(`[...document.querySelectorAll('.document-pane iframe[id]:not(.loading)')].some((f) => f.src.includes('sent.webp'))`);
+  await js(`document.querySelector('.document-pane [data-copy]').click()`);
+  await copies(2);
+  const inSent = (code) => wc.mainFrame.frames.find((f) => f.url.includes('sent.webp')).executeJavaScript(code);
+  await inSent(`document.dispatchEvent(new KeyboardEvent('keydown', ${key}))`);
+  await copies(3);
+  await inSent(`document.querySelector('img').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 60 }))`);
+  await waitFor(`document.querySelector('.ws-menu')`);
+  await js(`document.querySelector('.ws-menu button').click()`);
+  await copies(4);
+  assert.deepEqual(copied, Array(4).fill({ width: 320, height: 200 }));
+  await shot('12-copy-open');
   r.conversations = await js(`document.querySelectorAll('#session-list .session-row').length`);
   r.errors = errors;
   assert.deepEqual(errors.filter(e => !e.includes('Content Security Policy')), []);

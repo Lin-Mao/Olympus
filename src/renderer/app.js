@@ -21,7 +21,7 @@ import { treeButton, fileList } from './worktree.js';
 import { agentIcon, agentMark, decorateIcons } from './icons.js';
 import { createModelPicker } from './model-picker.js';
 import { esc, renderMarkdown, renderMessage } from './md.js';
-import { createWorkspace } from './workspace.js';
+import { createWorkspace, menu } from './workspace.js';
 import { pageBlocks, kindOf, kindIcon, kindLabel, uiIcon, fileOnDisk } from './preview.js';
 
 const api = window.olympus;
@@ -639,6 +639,8 @@ function createChatPane(main, pane) {
     thread.el.oncontextmenu = (e) => {
       const card = e.target.closest('[data-rel]');
       if (card) workspace.fileMenu(e, t.id, card.dataset.rel, card.dataset.outputSeq);
+      const sent = e.target.closest('.bubble .file-chip[data-kind=image]');
+      if (sent) workspace.fileMenu(e, t.id, sent.dataset.file);
     };
     thread.refreshMarks = turnMarks(thread.el, $('#turn-marks'));
     renderTimeline(thread);
@@ -1074,13 +1076,14 @@ function createChatPane(main, pane) {
         <button class="x" data-i="${i}" title="Remove">×</button>
       </span>`).join('');
     for (const button of $$('.att-preview', box)) {
+      button.oncontextmenu = (e) => { const { thumb } = list[Number(button.dataset.image)]; menu(e, [['Copy image', () => workspace.copy(thumb)]]); };
       button.onclick = () => {
         if (sending.has(key)) return;
         const field = draftField();
         const index = $$('.draft-editor textarea', main).indexOf(field);
         const { selectionStart, selectionEnd, selectionDirection, scrollTop } = field;
         const editorTop = field.closest('.draft-editor').scrollTop;
-        showImagePreview(list, list[Number(button.dataset.image)], () => {
+        showImagePreview({ api, menu }, list, list[Number(button.dataset.image)], () => {
           if (composerKey() !== key || state.view !== 'chat') return;
           const target = field.isConnected ? field : $$('.draft-editor textarea', main)[index] || $('#composer [data-input]');
           if (!target) return;

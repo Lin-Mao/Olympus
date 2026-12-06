@@ -50,6 +50,7 @@ const LINES = {
   queue: '<path d="M4 7h16M4 12h9M4 17h9M18 12v7m-3.5-3.5h7"/>',
   down: '<path d="M12 5v14m-6-6 6 6 6-6"/>',
   download: '<path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 20h14"/>',
+  copy: '<rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6A2.5 2.5 0 0 0 13 3.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   terminal: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m5.5 0H17"/>',
   archive: '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>',
@@ -90,7 +91,7 @@ const FINDER = navigator.platform.startsWith('Mac') ? 'Show in Finder' : 'Show i
 const HAS_SOURCE = new Set(['html', 'markdown', 'svg', 'mermaid', 'csv']);
 
 // One isolated document viewer per group. Reading position belongs to its tab.
-export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, save, focus, primary, kept, keep }) {
+export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, save, focus, primary, kept, keep, menu, copy }) {
   let item = null;
   let id = null;
   let askBtn = null;
@@ -199,6 +200,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
       <span class="spacer"></span>
       <button class="icon-btn" data-reload title="Reload" aria-label="Reload">${uiIcon('reload')}</button>
       ${onDisk && !isUpload(it.rel) ? `<button class="icon-btn pv-keep" data-keep aria-pressed="${!!kept(it)}" title="${kept(it) ? 'In Artifacts. Click to remove' : 'Add to Artifacts'}" aria-label="Keep in Artifacts">${uiIcon('keep')}</button>` : ''}
+      ${it.kind === 'image' ? `<button class="icon-btn" data-copy title="Copy image" aria-label="Copy image">${uiIcon('copy')}</button>` : ''}
       ${onDisk ? `<button class="icon-btn" data-ext title="Open in its default app" aria-label="Open in its default app">${uiIcon('external')}</button>` : ''}
       <span class="pv-more">
         <button class="icon-btn" data-menu="more" title="More" aria-label="More" aria-haspopup="menu" aria-expanded="false">${uiIcon('more')}</button>
@@ -216,6 +218,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
       const p = await attempt(() => api.preview.exportPdf(id, it.rel, s.v));
       if (p) toast(`Saved ${p.split('/').pop()}`);
     };
+    if ($('[data-copy]')) $('[data-copy]').onclick = copyShown;
     if ($('[data-keep]')) $('[data-keep]').onclick = () => keep(it);
     if (onDisk) {
       $('[data-ext]').onclick = () => api.openPath(fileOnDisk(t, it.rel));
@@ -315,6 +318,8 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
 
   // ---------- messages from preview frames ----------
 
+  const copyShown = () => copy({ id, rel: item.rel, v: item.v });
+
   function hideAsk() { if (askBtn) { askBtn.remove(); askBtn = null; } }
 
   window.addEventListener('message', (e) => {
@@ -338,6 +343,12 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
       const top = fr.top + r.y - height - 8;
       askBtn.style.left = `${Math.max(fr.left + 8, Math.min(fr.right - width - 8, left))}px`;
       askBtn.style.top = `${top >= fr.top ? top : Math.min(fr.bottom - height, fr.top + r.y + r.h + 8)}px`;
+    } else if (e.data.olympus === 'copy-image') {
+      if (item.kind === 'image') copyShown();
+    } else if (e.data.olympus === 'image-menu') {
+      if (item.kind !== 'image' || !Number.isFinite(e.data.x) || !Number.isFinite(e.data.y)) return;
+      const at = frame.getBoundingClientRect();
+      menu({ preventDefault() {}, clientX: at.left + e.data.x, clientY: at.top + e.data.y }, [['Copy image', copyShown]]);
     } else if (e.data.olympus === 'open' && typeof e.data.url === 'string') {
       let u;
       try { u = new URL(e.data.url); } catch { return; }

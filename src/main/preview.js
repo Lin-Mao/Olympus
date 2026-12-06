@@ -131,6 +131,24 @@ ${libs.map((l) => `<script src="${LIB}/${l}"></script>`).join('')}${katex}
 <script src="${LIB}/viewer.js"></script><script src="${LIB}/bridge.js"></script></body></html>`;
 }
 
+// The file a preview shows, or null when it is not one this conversation may show.
+function fileOf({ tasks, artifacts }, id, rel, v) {
+  const task = previewRoot(tasks, id, rel);
+  if (!task) return null;
+  if (task.project) return v ? null : resolveInside(task.cwd, rel);
+  if (rel.startsWith('__inline/')) return artifacts.inlinePath(id, rel.slice(9));
+  if (rel.startsWith('__uploads/')) return task.uploadsDir ? resolveInside(task.uploadsDir, rel.slice(10)) : null;
+  if (v) return artifacts.versionPath(id, rel, v);
+  return task.archived ? null : resolveInside(task.cwd, rel);
+}
+
+// What is in a picture, for copying it.
+async function imageBytes(stores, id, rel, v) {
+  const file = kindOf(rel) === 'image' && fileOf(stores, id, rel, v);
+  if (!file) throw new Error('This image is no longer available.');
+  return fs.promises.readFile(file);
+}
+
 function register({ tasks, artifacts }) {
   protocol.handle(SCHEME, async (req) => {
     let u;
@@ -152,15 +170,9 @@ function register({ tasks, artifacts }) {
     const id = u.hostname;
     const view = pathname.startsWith('__view/');
     const rel = view ? pathname.slice(7) : pathname;
-    const task = previewRoot(tasks, id, rel);
-    if (!task) return notFound('This folder is no longer available.');
+    if (!previewRoot(tasks, id, rel)) return notFound('This folder is no longer available.');
     const v = u.searchParams.get('v');
-    let file = null;
-    if (task.project) file = v ? null : resolveInside(task.cwd, rel);
-    else if (rel.startsWith('__inline/')) file = artifacts.inlinePath(id, rel.slice(9));
-    else if (rel.startsWith('__uploads/')) file = task.uploadsDir ? resolveInside(task.uploadsDir, rel.slice(10)) : null;
-    else if (v) file = artifacts.versionPath(id, rel, v);
-    else if (!task.archived) file = resolveInside(task.cwd, rel);
+    const file = fileOf({ tasks, artifacts }, id, rel, v);
     if (!file) return notFound(`${rel} is not in this conversation's folder.`);
     let st;
     try { st = fs.statSync(file); } catch { return notFound(); }
@@ -223,4 +235,4 @@ async function exportPdf(win, { tasks, artifacts }, id, rel, v) {
   return r.filePath;
 }
 
-module.exports = { SCHEME, CSP, registerScheme, register, previewUrl, guardFrames, exportPdf };
+module.exports = { SCHEME, CSP, registerScheme, register, previewUrl, guardFrames, exportPdf, imageBytes };

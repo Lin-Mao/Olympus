@@ -2,6 +2,7 @@ import { esc } from './md.js';
 import { agentIcon } from './icons.js';
 import { createViewer, uiIcon, kindIcon, kindOf, fileOnDisk } from './preview.js';
 import { Workspace, chatKey, fileKey, sessionOnly } from './workspace-state.mjs';
+import { copyImage } from './copy-image.js';
 import { createExplorer } from './explorer.js';
 import { isBusy } from '../session-pins.mjs';
 
@@ -26,12 +27,12 @@ export function menu(e, entries, prepare) {
   }
   const cleanup = prepare?.(box, close);
   dismissMenu = close;
-  document.body.append(box);
+  (document.querySelector('.image-preview[open]') || document.body).append(box);   // above it, not behind
   box.style.left = Math.max(4, Math.min(e.clientX, innerWidth - box.offsetWidth - 8)) + 'px';
   box.style.top = Math.max(4, Math.min(e.clientY, innerHeight - box.offsetHeight - 8)) + 'px';
   const signal = controller.signal;
   document.addEventListener('pointerdown', ev => { if (!box.contains(ev.target)) close(); }, { signal, capture: true });
-  document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.stopImmediatePropagation(); close(); } }, { signal, capture: true });
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopImmediatePropagation(); close(); } }, { signal, capture: true });
   window.addEventListener('blur', close, { signal });
   (box.querySelector('[aria-pressed=true]') || box.firstElementChild)?.focus();
 }
@@ -219,6 +220,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       focus: () => focus(i), onAsk: (text, file) => quote(i, text, file),
       kept: tab => keptAt(pathOf(tab)), keep: tab => { const a = keptAt(pathOf(tab)); if (a) unkeep(a); else addKept(tab); },
       open: file => openFile({ ...file, scope: w.current(i).scope }, { group: i }),
+      menu, copy,
     });
     el.addEventListener('pointerdown', e => {
       if (!e.target.closest('.ws-head')) focus(i);
@@ -661,10 +663,13 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     if (!file.upload && !stamp) return toast('This file is no longer available.');
     panes[group].chat.attach({ ...file, size: file.size ?? Number(stamp?.split('/')[1]) });
   }
+  async function copy(source) {
+    if (await attempt(async () => { await copyImage(api, source); return true; })) toast('Image copied');
+  }
   function fileMenu(e, id, rel, seq) {
     const t = state.tasks.get(id);
     const f = { scope: id, rel, kind: kindOf(rel), path: fileOnDisk(t, rel) };
-    menu(e, [['Open', () => fromChat(id, f)], ...shelf.entry(f, id),
+    menu(e, [['Open', () => fromChat(id, f)], ...(f.kind === 'image' ? [['Copy image', () => copy({ id, rel })]] : []), ...shelf.entry(f, id),
       ...(seq ? [['Hide from chat', () => attempt(() => api.tasks.chatFile(id, rel, false, Number(seq)))]] : []),
       ['Open in default app', () => api.openPath(f.path)],
       ['Copy path', () => navigator.clipboard.writeText(f.path)], ['Show in Finder', () => api.reveal(f.path)]]);
@@ -889,7 +894,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   }, 2400);
 
   return {
-    start, select, project, started, render, taskUpdate, fromChat, fileMenu, bookmark, shelfChanged, forget, projectsChanged, shortcut, toggleFiles, showArtifacts,
+    start, select, project, started, render, taskUpdate, fromChat, fileMenu, bookmark, copy, shelfChanged, forget, projectsChanged, shortcut, toggleFiles, showArtifacts,
     openNote, openTerm, othersChanged, hasNote, resume,
     keep, showRail() { w.left = true; layout(); save(); }, activeChat: () => w?.current()?.chat,
     refreshFiles: explorer.refresh,
