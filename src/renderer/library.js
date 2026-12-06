@@ -13,6 +13,7 @@ const icons = {
   folderOpen: '<path d="M2.2 18.7V5.5A1.5 1.5 0 0 1 3.7 4H9l2.8 3H18a1.5 1.5 0 0 1 1.5 1.5v2"/><path d="M2.3 18.4 5.4 11.6a1.9 1.9 0 0 1 1.8-1.1h14.2a1 1 0 0 1 .9 1.4L19.4 19a1.8 1.8 0 0 1-1.7 1H3.5a1.2 1.2 0 0 1-1.2-1.6Z" fill="currentColor" fill-opacity=".17"/>',
   pin: '<path d="m15 3 6 6-3 1-5 5-1 5-8-8 5-1 5-5Zm-7 13-5 5"/>',
   plus: '<path d="M5 12h14M12 5v14"/>',
+  grid: '<rect x="2.5" y="2.5" width="7.5" height="7.5" rx="1.5"/><rect x="14" y="2.5" width="7.5" height="7.5" rx="1.5"/><rect x="2.5" y="14" width="7.5" height="7.5" rx="1.5"/><rect x="14" y="14" width="7.5" height="7.5" rx="1.5"/>',
 };
 function icon(name) { return `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`; }
 
@@ -94,7 +95,10 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(t);
     }
-    let html = `<div class="library-section">Projects<button class="all-projects" data-action="projects" aria-current="${state.view === 'projects'}" title="All projects">All</button><button id="new-project"data-action="create" title="New project" aria-label="New project">${icon('plus')}</button></div>`;
+    let html = `<div class="library-section">
+      <button class="all-projects" data-action="projects" aria-current="${state.view === 'projects'}" title="All projects">Projects${icon('grid')}</button>
+      <button id="new-project" data-action="create" title="New project" aria-label="New project">${icon('plus')}</button>
+    </div>`;
     let shown = 0;
     for (const p of projects()) {
       if (!p.pinned && !q) continue;
@@ -126,9 +130,11 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     // Archived sessions are on their project's page. Here only a search brings them up.
     if (q && archived.length) html += '<div class="library-section">Archived</div>' + archived.map((t) => row(t, project(t.projectId))).join('');
     if (q && !shown && !recent.length && !archived.length) html += '<div class="empty-note">No matching projects or sessions.</div>';
-    const focused = document.activeElement?.matches('.project-fold') && document.activeElement.closest('[data-project]').dataset.project;
+    const focused = document.activeElement;
+    const fold = focused?.matches('.project-fold') && focused.closest('[data-project]').dataset.project;
     list.innerHTML = html;
-    if (focused) $(`[data-project="${CSS.escape(focused)}"] .project-fold`, list)?.focus({ preventScroll: true });
+    if (fold) $(`[data-project="${CSS.escape(fold)}"] .project-fold`, list)?.focus({ preventScroll: true });
+    if (focused?.matches('.all-projects')) $('.all-projects', list).focus({ preventScroll: true });
   }
 
   async function updateSession(t, patch) {

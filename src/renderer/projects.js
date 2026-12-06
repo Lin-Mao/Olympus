@@ -131,7 +131,7 @@ export function createProjects({ api, state, el, modal, attempt, toast, ago, til
 
   async function togglePin(p) {
     const saved = await save(p.id, { pinned: !p.pinned });
-    if (saved && !saved.pinned) toast('Removed from the sidebar. Find it under All projects.');
+    if (saved && !saved.pinned) toast('Removed from the sidebar. Click Projects to find it.');
   }
 
   // button: what was clicked; the menu opens under it.

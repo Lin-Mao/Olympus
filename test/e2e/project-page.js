@@ -59,6 +59,28 @@ async function drive(win) {
   const page = async () => { await click('.project-block [data-action=settings]'); await pick('Project page'); await waitFor(`document.querySelector('.project-page')`); };
   const ok = async () => { await js(`document.querySelector('.modal [data-ok]').click()`); await waitFor(`!document.querySelector('.modal')`); };
 
+  // The heading opens the overview. Its grid takes no space from New project.
+  const heading = $('#session-list .all-projects');
+  await waitFor(heading);
+  assert.equal(await js(`${heading}.closest('.library-section').textContent.trim()`), 'Projects');
+  assert.equal(await js(`getComputedStyle(${heading}.querySelector('svg')).opacity`), '0');
+  const addLeft = await js(`${$('#new-project')}.getBoundingClientRect().left`);
+  // Background windows don't match :focus-visible. Emulate focus in this
+  // renderer only, keeping the foreground application and pointer untouched.
+  wc.debugger.attach('1.3');
+  try {
+    await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await js(`${heading}.focus({focusVisible: true})`);
+    assert.equal(await js(`getComputedStyle(${heading}.querySelector('svg')).opacity`), '1');
+    assert.equal(await js(`${heading}.getBoundingClientRect().right`), addLeft);
+    assert.equal(await js(`${$('#new-project')}.getBoundingClientRect().left`), addLeft);
+    await js(`${heading}.querySelector('svg').dispatchEvent(new MouseEvent('click', {bubbles:true}))`);
+    await waitFor(`document.querySelector('#view-projects.active .projects-all')`);
+    assert.ok(await js(`document.activeElement === ${heading} && ${heading}.getAttribute('aria-current') === 'true'`));
+  } finally {
+    wc.debugger.detach();
+  }
+
   // A new project opens its page and stays in the sidebar.
   const cwd = path.join(tmp, 'CPU notes');
   fs.mkdirSync(cwd);
@@ -112,7 +134,8 @@ async function drive(win) {
   await waitFor(`document.querySelector('#chat-main h1')?.textContent === 'make a review'`);
 
   // A project's name goes back to the session you were in, not to the page.
-  await js(`document.querySelector('#session-list .all-projects').click()`);
+  await click('#session-list .all-projects');
+  await waitFor(`document.querySelector('#view-projects.active .project-card')`);
   await click('.project-toggle');
   await waitFor(`document.querySelector('#view-chat.active #chat-main h1')?.textContent === 'make a review' && !document.querySelector('.project-page')`);
 
