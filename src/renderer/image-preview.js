@@ -1,7 +1,8 @@
 // Local, pre-send inspection only. The attachment list owns the object URLs.
 import { uiIcon } from './preview.js';
+import { copyImage, isCopy } from './copy-image.js';
 
-export function showImagePreview(attachments, selected, restoreFocus) {
+export function showImagePreview({ api, menu }, attachments, selected, restoreFocus) {
   const images = attachments.filter(a => a.thumb);
   let index = images.indexOf(selected);
   if (index < 0 || document.querySelector('.image-preview')) return;
@@ -13,6 +14,7 @@ export function showImagePreview(attachments, selected, restoreFocus) {
     '<button data-minus aria-label="Zoom out" title="Zoom out">−</button>' +
     '<button data-fit title="Fit image to window">Fit</button>' +
     '<button data-plus aria-label="Zoom in" title="Zoom in">+</button>' +
+    '<button data-copy aria-label="Copy image" title="Copy image">' + uiIcon('copy') + '</button>' +
     '<button data-close autofocus aria-label="Close preview" title="Close preview (Esc)">' + uiIcon('close') + '</button></header>' +
     '<div class="image-stage"><img draggable="false" alt=""><span role="alert" hidden>Unable to preview this image.</span></div>' +
     '<footer><span class="image-zoom" role="status"></span><span class="spacer"></span>' +
@@ -23,6 +25,17 @@ export function showImagePreview(attachments, selected, restoreFocus) {
   let scale = 1;
   let pan = null;
   const close = () => dialog.close();
+  // Toasts are behind this dialog, so the button itself says that it worked.
+  let told;
+  async function copy() {
+    const button = $('[data-copy]');
+    let error;
+    await copyImage(api, images[index].thumb).catch(err => { error = err.message; });
+    button.innerHTML = uiIcon(error ? 'close' : 'check');
+    button.title = button.ariaLabel = error || 'Copied';
+    clearTimeout(told);
+    told = setTimeout(() => { button.innerHTML = uiIcon('copy'); button.title = button.ariaLabel = 'Copy image'; }, error ? 4000 : 1400);
+  }
   function zoom(factor, x = stage.clientWidth / 2, y = stage.clientHeight / 2) {
     if (!dialog.open || !image.naturalWidth || !image.naturalHeight || !stage.clientWidth || !stage.clientHeight) return;
     const fit = Math.min(stage.clientWidth / image.naturalWidth, stage.clientHeight / image.naturalHeight, 1);
@@ -63,6 +76,8 @@ export function showImagePreview(attachments, selected, restoreFocus) {
     image.src = item.thumb;
   }
   $('[data-close]').onclick = $('[data-done]').onclick = close;
+  $('[data-copy]').onclick = copy;
+  image.oncontextmenu = e => menu(e, [['Copy image', copy]]);
   $('[data-prev]').onclick = () => show(index - 1);
   $('[data-next]').onclick = () => show(index + 1);
   $('[data-minus]').onclick = () => zoom(scale / 1.4);
@@ -88,6 +103,7 @@ export function showImagePreview(attachments, selected, restoreFocus) {
   dialog.onkeydown = e => {
     e.stopPropagation();
     if (e.key === 'Escape') { e.preventDefault(); close(); }
+    else if (isCopy(e)) { e.preventDefault(); copy(); }
     else if (e.key === 'ArrowLeft' && images.length > 1) show(index - 1);
     else if (e.key === 'ArrowRight' && images.length > 1) show(index + 1);
     else if (e.key === '+' || e.key === '=') zoom(scale * 1.4);

@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld('olympus', {
   pickFolder: (defaultPath) => call('dialog:folder', defaultPath),
   openPath: (p) => call('shell:open', p),
   reveal: (p) => call('shell:reveal', p),
+  copyImage: (png) => call('clipboard:image', png),
   workspace: {
     release: (id) => call('workspace:release', id),
     changes: (id) => call('workspace:changes', id),
@@ -151,6 +152,7 @@ contextBridge.exposeInMainWorld('olympus', {
   preview: {
     versions: (id, rel) => call('preview:versions', id, rel),
     inline: (id, kind, content) => call('preview:inline', id, kind, content),
+    bytes: (id, rel, v) => call('preview:bytes', id, rel, v),
     thumb: (id, rel, v) => call('preview:thumb', id, rel, v),
     exportPdf: (id, rel, v) => call('preview:exportPdf', id, rel, v),
   },

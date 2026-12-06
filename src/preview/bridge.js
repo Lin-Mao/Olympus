@@ -31,6 +31,14 @@
     for (const ms of [150, 600]) setTimeout(go, ms);   // math and diagrams may still be growing the page
   });
 
+  // A picture is copied by Olympus: ⌘C, or the menu of the right button.
+  if (document.body.classList.contains('kind-image')) {
+    document.addEventListener('contextmenu', (e) => { e.preventDefault(); post({ olympus: 'image-menu', x: e.clientX, y: e.clientY }); });
+    document.addEventListener('keydown', (e) => {
+      if ((navigator.platform.startsWith('Mac') ? e.metaKey : e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') { e.preventDefault(); post({ olympus: 'copy-image' }); }
+    });
+  }
+
   document.addEventListener('mouseup', () => setTimeout(report, 0));
   document.addEventListener('keyup', (e) => { if (e.shiftKey || e.key === 'Shift') report(); });
   document.addEventListener('scroll', () => { if (shown) { shown = false; post({ olympus: 'selection', text: '' }); } }, true);
