@@ -108,6 +108,33 @@ async function drive(win) {
   await js(`document.querySelectorAll('.file-thumb')[1].click()`);
   await waitFor(`[...document.querySelectorAll('.ws-tab')].some((t) => t.textContent.includes('notes.md'))`);
 
+  // The fake agent echoes this prompt. Only its answer should produce cards, even
+  // for hidden directories and more than six explicitly requested positions.
+  const cwd = created[0].task.cwd;
+  const paths = Array.from({ length: 11 }, (_, i) => '.local/shots/' + (i + 1) + '.png');
+  fs.mkdirSync(path.join(cwd, '.local/shots'), { recursive: true });
+  for (const file of paths) fs.copyFileSync(path.join(cwd, 'plot.png'), path.join(cwd, file));
+  await say('Screenshots\n' + paths.map(path => 'visualize' + JSON.stringify({ path })).join('\n'));
+  const selector = '#chat-timeline .file-slot .file-thumb[data-rel^=".local/shots/"]';
+  const checkShots = async () => {
+    await waitFor(`document.querySelectorAll('${selector}').length === 11`);
+    assert.deepEqual(await js(`[...document.querySelectorAll('${selector}')].map(c => c.dataset.rel)`), paths);
+    assert.equal(await js(`document.querySelectorAll('.ev.user .file-slot').length`), 0);
+    assert.ok(!await js(`[...document.querySelectorAll('#chat-timeline .ev.text')].some(n => n.textContent.includes('visualize{'))`));
+  };
+  await checkShots();
+  const loaded = new Promise(resolve => wc.once('did-finish-load', resolve));
+  wc.reload();
+  await loaded;
+  await checkShots();
+  for (const file of paths) {
+    const button = `document.querySelector('${selector}[data-rel="${file}"]')`;
+    await js(`${button}.scrollIntoView({block:'center'})`);
+    await waitFor(`${button}.querySelector('img')?.naturalWidth > 0`);
+  }
+  await js(`document.querySelectorAll('${selector}')[10].click()`);
+  await waitFor(`document.querySelector('.pv-tab.active[data-rel=".local/shots/11.png"]')`);
+
   // Everything the pages tried was refused.
   assert.deepEqual(errors.filter((e) => !/Unsafe attempt to initiate navigation|Framing 'https|Ignored call to 'alert|Blocked opening/.test(e)), []);
   assert.equal(win.isFocused(), false);

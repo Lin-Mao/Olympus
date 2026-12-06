@@ -15,7 +15,7 @@ import { quoteSelection } from './quote.js';
 import { createSteps } from './steps.js';
 import { createFind } from './find.js';
 import { showDiagrams } from './diagrams.js';
-import { placeThumbs, fillSlots, showPages, isPage } from './thumbs.js';
+import { placeThumbs, fillSlots, showPages, isPage, previewPath } from './thumbs.js';
 import { createFollow } from './follow.js';
 import { treeButton, fileList } from './worktree.js';
 import { agentIcon, agentMark, decorateIcons } from './icons.js';
@@ -1169,7 +1169,8 @@ function createChatPane(main, pane) {
 
   // What the agent wrote. Diagrams in it are drawn where they are.
   function replyNode(th, ev, live) {
-    const node = div('ev text', `<div class="md">${renderMarkdown(ev.text)}</div>`);
+    const localFile = p => previewPath(state.tasks.get(th.id)?.cwd, p);
+    const node = div('ev text', `<div class="md">${renderMarkdown(ev.text, localFile)}</div>`);
     th.turn.answer = ev.text.trim();
     showDiagrams(node.firstElementChild, {
       open: (block) => openBlock(th.id, block),
@@ -1180,8 +1181,8 @@ function createChatPane(main, pane) {
       file: async (block) => ({ id: th.id, rel: (await api.preview.inline(th.id, block.kind, block.code)).rel }),
     });
     fillSlots(node.firstElementChild, (p) => {
-      const file = rel(th, p).replace(/^\.\//, '');
-      if (file.startsWith('/') || !kindOf(file)) return null;   // not in this session's folder
+      const file = localFile(p);
+      if (!file) return null;
       th.turn.placed.add(file);
       return fileCard(th, th.turn, file);
     }, (p) => {

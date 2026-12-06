@@ -22,7 +22,7 @@ const PROMPT = 'At the very end of the final answer, list only the files the use
   + 'For each, use a separate line exactly <!-- olympus-deliver: PATH --> with its path relative to the working folder. This shows a chat card only. '
   + 'Include every requested final format. Omit intermediate files, build outputs, test screenshots and implementation files unless requested as deliverables. '
   + 'For explanatory diagrams use fenced mermaid or svg directly where you discuss them. Do not mark an illustration as a deliverable unless the user wants the file. '
-  + 'For a generated chart or image on disk, put \ue200visualize\ue202{"path":"relative/path.png"}\ue201 on its own line beside its explanation, using the real path. '
+  + 'For a generated chart or image on disk, put visualize{"path":"relative/path.png"} on its own line beside its explanation, using the real path relative to the working folder. '
   + 'Olympus keeps a separate short list called Artifacts: documents the user wants to come back to. Never add to it on your own, and writing a report or document is not a request to add it. '
   + 'Only when the user explicitly asks to put a file in Artifacts, end that reply with one line per file, exactly <!-- olympus-artifact: PATH -->. Olympus removes the line and shows that the file was added.';
 

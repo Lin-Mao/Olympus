@@ -2,7 +2,7 @@
 // files stay in Changes. The pictures come from src/main/thumbs.js
 // and are only asked for once a card is on screen.
 import { esc } from './md.js';
-import { blockKind, blockTitle, kindIcon, kindLabel } from './preview.js';
+import { blockKind, blockTitle, kindIcon, kindLabel, kindOf } from './preview.js';
 
 const MAX = 6;        // in one turn; the rest are in the cards at the end
 const KEEP = 300;
@@ -91,7 +91,18 @@ export function placeThumbs(mds, files, placed, card) {
   return changed;
 }
 
-// Codex marks where a page it made belongs (md.js): put it there right away.
+// Only strip a leading workspace root. The main process still resolves symlinks
+// and checks the real path before reading a thumbnail or opening a preview.
+export function previewPath(cwd, path) {
+  if (!cwd) return null;
+  const root = cwd.endsWith('/') ? cwd : cwd + '/';
+  const prefix = [root, '/private' + root].find(dir => path.startsWith(dir));
+  const file = prefix ? path.slice(prefix.length) : path;
+  const rel = file.replace(/^\.\//, '');
+  return rel.startsWith('/') || !kindOf(rel) ? null : rel;
+}
+
+// Explicit markers in a reply set their own positions, independent of the automatic limit.
 export function fillSlots(md, card, chip) {
   for (const slot of md.querySelectorAll('.file-slot')) {
     const made = card(slot.dataset.path);
