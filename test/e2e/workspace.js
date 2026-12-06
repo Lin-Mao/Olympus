@@ -20,7 +20,7 @@ const projects = ['Research', 'Review'].map(name => {
   fs.writeFileSync(path.join(cwd, 'Papers', 'paper.md'), '# ' + name + ' paper');
   fs.writeFileSync(path.join(cwd, 'abstract.txt'), 'A short text');
   fs.writeFileSync(path.join(cwd, '.secret'), 'hidden');
-  return { id: randomUUID(), name, cwd, sources: [] };
+  return { id: randomUUID(), name, cwd, sources: [], pinned: true };
 });
 fs.writeFileSync(path.join(tmp, 'settings.json'), JSON.stringify({
   taskRoot: path.join(tmp, 'sessions'), defaultAutonomy: 'edits', notifications: false,
@@ -54,6 +54,17 @@ app.once('browser-window-created', (_e, win) => {
     if (${send}) input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   })()`);
   const switchTo = i => click('[data-project="' + projects[i].id + '"] [data-action=workspace]');
+  // Leave for the other project. Coming back opens the project's page, with every tab still there;
+  // close that page again.
+  const visitOther = async (there) => {
+    const keys = await js("[...document.querySelectorAll('.ws-group:not([hidden]) .ws-tab.active')].map(t => t.dataset.key)");
+    await switchTo(1);
+    await there();
+    await switchTo(0);
+    await wait(el('.project-page[data-page="' + projects[0].id + '"]'));
+    await js("[...document.querySelectorAll('.ws-tab')].find(t => t.dataset.key === 'chat:new').querySelector('.ws-x').click()");
+    for (const key of keys) await js("[...document.querySelectorAll('.ws-tab')].find(t => t.dataset.key === " + JSON.stringify(key) + ").querySelector('.ws-pick').click()");
+  };
   const open = id => click('[data-session="' + id + '"] .session-open');
   const selected = () => js(el('.session-row.selected') + '.dataset.session');
   const ready = async id => {
@@ -109,10 +120,10 @@ app.once('browser-window-created', (_e, win) => {
     await ready(a);
     assert.equal(await exists('#side .active[data-rel="report.html"]'), true);
     await type(left, 'my private draft');
-    await switchTo(1);
-    await wait(el(left));
-    assert.equal(await js(el(left) + '.value'), '');
-    await switchTo(0);
+    await visitOther(async () => {
+      await wait(el(left));
+      assert.equal(await js(el(left) + '.value'), '');
+    });
     await ready(a);
     assert.equal(await js(el(left) + '.value'), 'my private draft');
     await wait(el('.file[data-rel="Papers/paper.md"]'));
@@ -169,9 +180,7 @@ app.once('browser-window-created', (_e, win) => {
     assert.equal(await js("document.querySelector('#composer [data-input]')?.value ?? null"), leftDraft);
     await type('#right-composer .draft-quote textarea', 'Edited quote\nsecond line');
     await type(right, 'Right-hand reply');
-    await switchTo(1);
-    await wait('!' + el(right));
-    await switchTo(0);
+    await visitOther(() => wait('!' + el(right)));
     await wait(el('#right-composer .draft-quote textarea'));
     assert.equal(await js(el('#right-composer .draft-quote textarea') + '.value'), 'Edited quote\nsecond line');
     assert.equal(await js(el(right) + '.value'), 'Right-hand reply');

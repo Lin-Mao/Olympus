@@ -1,5 +1,6 @@
 import { createLibrary } from './library.js';
 import { mountQuickAsk } from './quick-ask.js';
+import { createProjects } from './projects.js';
 import { isBusy } from '../session-pins.mjs';
 import { mountMemory, memoryDialog, saveSelection } from './memory-ui.js';
 import { mountProfile } from './profile.js';
@@ -119,7 +120,12 @@ function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false } = {}) {
 
 // ---------- views ----------
 
-const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, projectsChanged, renderTabs, openMemory, openProject: id => workspace.project(id) });
+const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, renderTabs, projects: () => projects, showProjects: () => setView('projects') });
+const projects = createProjects({
+  api, state, el: $('#projects-main'), modal, attempt, toast, ago, tilde, openSession, openMemory, openPage: newSession,
+  changed() { projectsChanged(); library.render(); },
+  openArtifacts: () => workspace.showArtifacts(), sessionOptions: () => sessionOptions(state.newConv),
+});
 mountQuickAsk({ api, state, toast });
 
 function currentProject() {
@@ -137,6 +143,7 @@ function setView(v) {
   library.render();
   $$('.view').forEach((s) => s.classList.toggle('active', s.id === `view-${v}`));
   if (v === 'chat') workspace.refreshFiles();
+  if (v === 'projects') projects.showAll();
   if (v === 'terminals') fitActiveTerm();
   if (v === 'history' && !state.hist.sessions.length) loadHistory();
   if (v === 'settings') renderSettings();
@@ -420,7 +427,7 @@ const sending = new Set();
 const justSent = new Set();    // conversations whose next message should be scrolled to (follow.js)
 function draftKey(pid) { return 'new:' + (pid || ''); }
 const workspace = createWorkspace({
-  api, state, library, toast, attempt, createChatPane, setView, loadEvents, modal, ago,
+  api, state, library, toast, attempt, createChatPane, setView, loadEvents, modal, ago, projects: () => projects,
   draft: pid => state.newSessions.get(pid) || makeDraft(pid),
 });
 quoteSelection();
@@ -515,6 +522,15 @@ function createChatPane(main, pane) {
     if (!id || (id !== 'new' && !t)) return;
 
 
+    const p = !t && library.project(state.newConv.projectId);
+    if (p) {
+      thread = null;
+      main.innerHTML = projects.pageHtml(p, composerHtml());
+      scopeIds();
+      projects.mount(main.firstElementChild);
+      mountComposer(null);
+      return;
+    }
     if (!t) {
       thread = null;
       main.innerHTML = `
@@ -526,7 +542,6 @@ function createChatPane(main, pane) {
         <div class="session-start">
           <div class="session-welcome">
             <h2>What can I help with?</h2>
-            ${state.newConv.projectId ? `<p>Using the instructions and knowledge in <strong>${esc(library.project(state.newConv.projectId)?.name)}</strong>.</p>` : ''}
             ${composerHtml()}
             <div class="suggest">${SUGGESTIONS.map((s, i) => `<button data-sg="${i}" title="${esc(s.text)}">${esc(s.label)}</button>`).join('')}</div>
           </div>
@@ -966,7 +981,8 @@ function createChatPane(main, pane) {
     const t = state.tasks.get(key);
     const who = agentLabel(t ? t.agent : state.newConv.agent);
     const busy = isBusy(t);
-    input.placeholder = busy ? 'Queue a message…' : `Message ${who}…`;
+    const p = !t && library.project(state.newConv.projectId);
+    input.placeholder = busy ? 'Queue a message…' : p ? `New session in ${p.name}` : `Message ${who}…`;
     input.disabled = $('[data-attach]', root).disabled = sending.has(key);
     for (const control of $$('.draft-parts textarea, .draft-parts button, .att-chip button', root)) control.disabled = input.disabled;
     paintContext(root, t);
@@ -1793,7 +1809,7 @@ function renderProjectMemory() {
   const area = $('#mm-browser');
   if (!area) return;
   manager = mountMemory(area, {
-    state, toast, ago, editProject:library.editProject, openSession:openMemorySource,
+    state, toast, ago, editProject:p => newSession(p.id), openSession:openMemorySource,
     initial:requestedScope || state.projectId || manager?.scope || state.projects[0]?.id || 'user',
   });
   requestedScope = null;

@@ -22,6 +22,12 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
     field.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true }));
   })()`);
   const ok = () => click('.modal-back:last-child [data-ok]');
+  // Choose from the menu of a project: on its page, or beside its name in the sidebar.
+  const choose = async (button, label) => {
+    await click(button);
+    await js(`[...document.querySelectorAll('.ws-menu button')].find((b) => b.textContent === ${JSON.stringify(label)}).click()`);
+  };
+  const saved = () => waitFor(`!${sel('.modal')}`);
   const repo = path.join(projCwd, 'Local project');
   fs.mkdirSync(repo);
   const git = (...args) => execFileSync('git', args, { cwd: repo });
@@ -33,7 +39,15 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await click('#new-project');
   await fill('#project-name', 'Inference research');
   await fill('#project-folder', projCwd);
+  await shot('projects-create');
+  await ok();
+  await waitFor(`${sel('.project-page')} && !${sel('.modal')}`);
+  const projectId = await js(`${sel('.project-page')}.dataset.page`);
+  await click('.project-page [data-do=instructions]');
   await fill('#project-instructions', 'Report timings in milliseconds.');
+  await ok();
+  await saved();
+  await click('.project-page [data-do=knowledge]');
   await fill('#project-notes', 'Use decode batch size 32 for comparisons.');
   const file = path.join(projCwd, 'timings.md');
   fs.writeFileSync(file, 'Use <b>median</b> time per token.');
@@ -48,14 +62,15 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
     assert.ok(await js(`${sel('#project-sources .source:last-child textarea')}.value.length > 20`));
     await fill('#project-sources .source:last-child textarea', 'Edited PDF excerpt');
   } finally { dialog.showOpenDialog = picker; }
-  await click('#project-pin');
-  await shot('projects-create');
   await ok();
-  await waitFor(`${sel('#ch-project')}?.value && !${sel('.modal')}`);
-  const projectId = await js(`${sel('#ch-project')}.value`);
-  await click('.project-block [data-action=settings]');
+  await saved();
+  await waitFor(`${sel('.page-about')}.textContent.includes('Notes, 2 files')`);
+  await click('.project-page [data-do=knowledge]');
   assert.equal(await js(`${sel('#project-sources summary')}.textContent`), 'timings.md');
   assert.equal(await js(`${sel('#project-sources .source:last-child textarea')}.value`), 'Edited PDF excerpt');
+  await ok();
+  await saved();
+  await choose('.project-block [data-action=settings]', 'Rename…');
   await fill('#project-name', 'Inference research lab');
   await ok();
   await waitFor(`${sel('.project-name')}.textContent === 'Inference research lab' && !${sel('.modal')}`);
@@ -64,7 +79,6 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   assert.equal(await js(`${sel('#composer [data-pick]')}.title`), projCwd);
   await click('#composer [data-clear]');
   await fill('#composer [data-level]', 'read', 'change');
-  await click('[data-sg]');
   assert.equal(await js(`${sel('#composer [data-level]')}.value`), 'read');
   assert.ok(await js(`${sel('#composer [data-pick]')}.ariaLabel === 'Add folder'`));
   await type('#chat-main [data-input]', 'Compare decode performance');
@@ -95,7 +109,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await click('.project-block .project-row [data-action=new]');
   assert.equal(await js(`${sel('#composer [data-level]')}.value`), 'ask');
   assert.equal(await js(`${sel('#composer [data-pick]')}.title`), projCwd);
-  await click('#session-options');
+  await choose('.project-page [data-do=more]', 'Session options…');
   assert.equal(await js(`${sel('#c-folder')}.value`), projCwd);
   await fill('#c-folder', repo);
   assert.equal(await js(`${sel('#c-worktree')}.selectedOptions[0].textContent`), 'Use setting · Auto');
@@ -104,7 +118,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await shot('projects-worktree');
   await ok();
   await waitFor(`!${sel('.modal')}`);
-  assert.equal(await js(`${sel('#ch-project')}.value`), projectId);
+  assert.equal(await js(`${sel('.project-page')}.dataset.page`), projectId);
   await pickAgent('codex');
   await fill('#composer [data-input]', 'Profile memory use');
   await shot('projects-agent');
@@ -171,8 +185,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   assert.equal(await js(`getComputedStyle(${recent}).paddingTop`), '6px');
   await type('#chat-main [data-input]', 'Resume outside the project');
   await waitFor(`document.querySelectorAll('#chat-timeline .ev.text').length === 3`);
-  await click('[data-action=settings]');
-  await click('#remove-project');
+  await choose('.project-block [data-action=settings]', 'Delete project…');
   await ok();
   await waitFor(`!${sel('.project-block')} && !${sel('.modal')}`);
   assert.ok(await js(`window.olympus.tasks.list().then(tasks => tasks.some(t => !t.projectId && t.title === 'Profile memory use' && t.cwd === ${JSON.stringify(worktree)}))`));

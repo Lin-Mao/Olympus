@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { TaskManager } = require('../src/main/tasks');
-const { SessionPins, compareSessions } = require('../src/session-pins.mjs');
+const { SessionPins, compareProjects, compareSessions, inRecents } = require('../src/session-pins.mjs');
 const { readSources } = require('../src/main/projects');
 const { claudeOptions, codexPolicy } = require('../src/main/sessions/policy');
 const fake = require('./fixtures/fake-session');
@@ -410,4 +410,24 @@ test('one session with Full access never changes the default for the next sessio
   assert.equal(first.autonomy, 'full');
   assert.equal(second.autonomy, 'ask');
   await Promise.all([done(first), done(second)]);
+});
+
+test('sessions of projects outside the sidebar stay in Recents while they matter', () => {
+  const now = Date.now(), day = 24 * 60 * 60 * 1000;
+  const at = (days, more = {}) => inRecents({ status: 'done', updatedAt: now - days * day, ...more }, now);
+  assert.deepEqual([at(0), at(6.9), at(7.1)], [true, true, false]);
+  for (const more of [{ status: 'waiting' }, { status: 'running' }, { status: 'queued' }, { status: 'live' }, { pinned: true }]) assert.equal(at(30, more), true);
+  assert.equal(inRecents({ status: 'done', createdAt: now - day }, now), true);
+});
+
+test('projects keep the order they were dragged into, also after editing and a restart', (t) => {
+  const { tm, load } = setup(t);
+  const [a, b, c] = ['A', 'B', 'C'].map((name) => tm.projects.save({ name, pinned: true }));
+  const names = (manager) => [...manager.projects.items].sort(compareProjects).map((p) => p.name);
+  assert.deepEqual(names(tm), ['A', 'B', 'C']);
+  tm.projects.reorder([c.id, a.id, b.id]);
+  tm.projects.save({ ...tm.projects.get(a.id), notes: 'edited' });
+  assert.deepEqual(names(tm), ['C', 'A', 'B']);
+  tm.projects.save({ name: 'AA', pinned: true });
+  assert.deepEqual(names(load()), ['C', 'A', 'B', 'AA']);
 });

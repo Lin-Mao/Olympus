@@ -9,7 +9,7 @@ const STORAGE = 'olympus.workspaces.v1';
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const iconButton = (action, icon, label) => `<button class="icon-btn" data-ws="${action}" title="${label}" aria-label="${label}">${uiIcon(icon)}</button>`;
 
-function menu(e, entries) {
+export function menu(e, entries) {
   e.preventDefault();
   document.querySelector('.ws-menu')?.remove();
   const box = document.createElement('div');
@@ -32,7 +32,7 @@ function menu(e, entries) {
   box.firstElementChild?.focus();
 }
 
-export function createWorkspace({ api, state, library, toast, attempt, createChatPane, setView, loadEvents, draft, modal, ago }) {
+export function createWorkspace({ api, state, library, toast, attempt, createChatPane, setView, loadEvents, draft, modal, ago, projects }) {
   const spaces = new Map();
   const detached = new Map();
   let w, pid, dragTab, dragFile, saveTimer, zoom = null;
@@ -134,7 +134,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   const explorer = createExplorer({
     shelf, ago,
     api, state, context, save, toast, toggle: toggleFiles, menu, open: openFile, attach,
-    editProject: library.editProject, loadEvents, drag: f => { dragFile = f; },
+    projects, loadEvents, drag: f => { dragFile = f; },
   });
   const panes = [0, 1].map(i => {
     const el = document.createElement('section');
@@ -331,9 +331,10 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     const tabs = w.group(i);
     const html = tabs.map(t => {
       const task = state.tasks.get(t.chat);
-      const name = t.chat ? task?.title || 'New session' : t.title;
+      const page = t.chat === 'new' && library.project(pid);   // the project's own page
+      const name = t.chat ? task?.title || page?.name || 'New session' : t.title;
       const active = w.current(i) === t;
-      const icon = t.chat ? agentIcon(task?.agent || state.newConv.agent) : kindIcon(t.kind);
+      const icon = page ? uiIcon('folder') : t.chat ? agentIcon(task?.agent || state.newConv.agent) : kindIcon(t.kind);
       const pinLabel = t.pinned ? 'Unpin from workspace' : 'Pin to workspace';
       const status = ['running', 'waiting', 'queued'].includes(task?.status) ? `<i class="session-dot state-${task.status}"></i>` : '';
       return `<div class="ws-tab ${t.chat ? 'chat-tab' : 'pv-tab'} ${active ? 'active' : ''} ${t.temporary ? 'temporary' : ''}"
@@ -414,6 +415,10 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     library.render();
     explorer.render();
     save();
+  }
+  function showArtifacts() {
+    Object.assign(w.tree, { changes: false, kept: true });
+    toggleFiles(true);
   }
   function toggleFiles(show) {
     w.files = typeof show === 'boolean' ? show : !w.files;
@@ -654,7 +659,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   }, 2400);
 
   return {
-    start, select, project, started, render, taskUpdate, fromChat, fileMenu, shelfChanged, forget, projectsChanged, shortcut, toggleFiles,
+    start, select, project, started, render, taskUpdate, fromChat, fileMenu, shelfChanged, forget, projectsChanged, shortcut, toggleFiles, showArtifacts,
     keep, showRail() { w.left = true; layout(); save(); }, activeChat: () => w.current()?.chat,
     refreshFiles: explorer.refresh,
     // Escape closes it before it stops the agent. True when there was one to close.

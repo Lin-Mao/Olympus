@@ -1,0 +1,63 @@
+/* The page of one project, and the page with all of them */
+.project-page { flex: 1; min-height: 0; overflow-y: auto; container: page / inline-size; }
+.page-grid { display: grid; grid-template-columns: minmax(0, 1fr) 260px; grid-template-areas: "head head" "composer about" "sessions about"; grid-template-rows: auto auto 1fr; gap: 0 40px; max-width: 1080px; margin: 0 auto; padding: 34px 30px 48px; }
+.page-head { grid-area: head; display: flex; align-items: center; gap: 4px; min-width: 0; margin-bottom: 18px; }
+.page-head h1 { font-size: 23px; font-weight: 600; letter-spacing: -.02em; line-height: 1.3; margin: 0 6px 0 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-composer { grid-area: composer; min-width: 0; }
+.page-composer .composer2 { margin: 0; --pad-y: 13px; --pad-x: 14px; box-shadow: 0 4px 16px #00000008; }
+.page-composer .composer2 textarea { min-height: 60px; font-size: 15px; }
+.page-about { grid-area: about; }
+.page-sessions { grid-area: sessions; margin-top: 26px; min-width: 0; }
+.page-sessions h2 { font-size: 12.5px; font-weight: 500; color: var(--text-2); margin: 0 0 4px; }
+.page-about button, .page-sessions button { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; padding: 11px 6px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
+.page-about button:last-child, .page-sessions button:last-child { border-bottom-color: transparent; }
+.page-about button:hover, .page-sessions button:hover { background: var(--bg-3); border-radius: 7px; }
+.page-about .ui-ico, .page-sessions .ui-ico, .page-sessions .agent-mark { flex: none; }
+.page-about .ui-ico, .page-sessions .ui-ico { width: 16px; height: 16px; color: var(--text-2); }
+.about-name { flex: none; }
+.about-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-2); }
+.about-do { flex: none; color: var(--text-2); font-size: 12.5px; }
+.page-about button:hover .about-do { color: var(--text); }
+.page-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-when, .page-state { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+.page-when { color: var(--text-2); }
+.page-state.state-waiting, .project-card .state-waiting { color: var(--needs-text); }
+.page-state.state-queued, .page-state.state-stopping { color: var(--text-2); }
+.project-pin .ui-ico { width: 16px; height: 16px; }
+.project-pin[aria-pressed=true] { color: var(--accent-2); }
+.project-pin[aria-pressed=true] svg { fill: currentColor; }
+@container page (max-width: 700px) {
+  .page-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "composer" "about" "sessions"; grid-template-rows: none; padding: 22px 16px 32px; }
+  .page-about { margin-top: 14px; }
+  .page-about button { padding-block: 8px; }
+}
+
+#projects-main { overflow-y: auto; }
+.projects-all { max-width: 980px; width: 100%; margin: 0 auto; padding: 46px 30px 48px; box-sizing: border-box; }
+.projects-all header { display: flex; align-items: center; gap: 10px; margin-bottom: 26px; }
+.projects-all h1 { flex: 1; font-size: 23px; font-weight: 600; letter-spacing: -.02em; margin: 0; }
+.projects-all .library-search { margin: 0; width: 200px; box-sizing: border-box; }
+.projects-all .library-search .ui-ico { width: 15px; height: 15px; flex: none; }
+.projects-all select { width: auto; font-size: 13px; }
+.project-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.project-cards > p { grid-column: 1 / -1; }
+.project-card { display: flex; align-items: center; min-width: 0; padding-right: 12px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px; }
+.project-card:hover { border-color: var(--line-strong); }
+.project-card > [data-do=page] { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 15px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.card-ico { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 9px; background: var(--bg-4); color: var(--accent-2); }
+.card-ico .ui-ico { width: 17px; height: 17px; }
+.card-text { display: grid; gap: 2px; min-width: 0; }
+.card-text .page-title { font-size: 14px; }
+.project-card .project-pin[aria-pressed=false]:not(:focus-visible) { opacity: 0; }
+.project-card:hover .project-pin { opacity: 1 !important; }
+
+/* Sidebar */
+#rail .library-section .all-projects { width: auto; padding: 0 8px; margin-left: auto; font: inherit; font-weight: 500; font-size: 12px; text-transform: none; letter-spacing: 0; }
+#rail .library-section .all-projects[aria-current=true] { color: var(--accent-2); background: var(--bg-4); }
+.session-title small { display: block; font-size: 11.5px; line-height: 15px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
+
+#rail .project-block { position: relative; }
+#rail .project-block.dragging { opacity: .45; }
+#rail .project-block:is(.drop-before, .drop-after)::after { content: ''; position: absolute; left: 4px; right: 4px; height: 2px; border-radius: 2px; background: var(--accent-2); pointer-events: none; }
+#rail .project-block.drop-before::after { top: -1px; }
+#rail .project-block.drop-after::after { bottom: -1px; }

@@ -74,6 +74,7 @@ contextBridge.exposeInMainWorld('olympus', {
   projects: {
     list: () => call('projects:list'),
     save: (input) => call('projects:save', input),
+    reorder: (ids) => call('projects:reorder', ids),
     remove: (id) => call('projects:remove', id),
     import: () => call('projects:import'),
   },

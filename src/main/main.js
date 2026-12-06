@@ -161,6 +161,7 @@ app.whenReady().then(async () => {
 
   // Projects and local session metadata
   handle('projects:list', () => tasks.projects.items);
+  handle('projects:reorder', (ids) => tasks.projects.reorder(ids));
   handle('projects:save', (input) => tasks.projects.save(input));
   handle('projects:remove', async (id) => {
     if (tasks.list().some(t => t.projectId === id && ['running','waiting','queued','stopping'].includes(t.status))) {

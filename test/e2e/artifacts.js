@@ -57,7 +57,7 @@ async function drive(win) {
   const cwd = path.join(tmp, 'Study');
   fs.mkdirSync(cwd);
   fs.writeFileSync(path.join(cwd, 'review.md'), '# Review\n\nA longer read about on-die CPUs.');
-  const p = await js(`window.olympus.projects.save({ name: 'Study', cwd: ${JSON.stringify(cwd)} })`);
+  const p = await js(`window.olympus.projects.save({ name: 'Study', pinned: true, cwd: ${JSON.stringify(cwd)} })`);
   await sleep(500);
   wc.reload(); await sleep(1500);
   await click('.project-name'); await sleep(300);

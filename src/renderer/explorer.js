@@ -3,7 +3,7 @@ import { uiIcon, kindIcon, fileOnDisk } from './preview.js';
 
 const VIEWS = ['files', 'changes', 'artifacts'];
 
-export function createExplorer({ api, state, context, save, toggle, toast, menu, open, attach, editProject, loadEvents, drag, shelf, ago }) {
+export function createExplorer({ api, state, context, save, toggle, toast, menu, open, attach, projects, loadEvents, drag, shelf, ago }) {
   const el = document.querySelector('#explorer');
   const $ = s => el.querySelector(s);
   el.innerHTML = `
@@ -66,7 +66,7 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
       last = '';
       box.innerHTML = note(project ? 'Choose a project folder to browse files before starting a chat.' : 'Select a project or open a session to browse its files.') +
         (project ? '<button class="btn small" data-pick-root>Choose folder…</button>' : '');
-      if (project) $('[data-pick-root]').onclick = () => editProject(project);
+      if (project) $('[data-pick-root]').onclick = () => projects().folder(project);
       return;
     }
     box.replaceChildren();
@@ -174,7 +174,7 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
           ...(ctx.project && !f.upload ? [['Add to project knowledge…', async () => {
             try {
               const added = await api.workspace.import(f.scope, f.rel);
-              if (context().project === ctx.project) editProject(ctx.project, added);
+              if (context().project === ctx.project) projects().knowledge(ctx.project, added);
             } catch (err) { toast(err.message, true); }
           }]] : []),
           ...shelf.entry(f, changes ? task.id : null),
@@ -212,10 +212,10 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
   }
   $('[data-hide]').onclick = toggle;
   $('[data-options]').onclick = e => {
-    const { w, project } = context();
+    const { w } = context();
     menu(e, [['Refresh', refresh], [w.tree.hidden ? 'Hide hidden and build files' : 'Show hidden and build files', () => {
       w.tree.hidden = !w.tree.hidden; save(); render();
-    }], ...(project ? [['Project settings…', () => editProject(project)]] : [])]);
+    }]]);
   };
   return { render, refresh: schedule, search() { $('[data-tab=files]').click(); field.focus(); field.select(); } };
 }

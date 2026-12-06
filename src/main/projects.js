@@ -102,9 +102,16 @@ class Projects {
     const notes = input.notes?.trim() || '';
     const sources = (input.sources || []).map(({ name, text }) => ({ name: path.basename(name), text: String(text) }));
     checkSize(notes + sources.map((s) => s.name + s.text).join(''));
-    const project = { id: old?.id || crypto.randomUUID(), name, cwd, instructions, notes, sources, pinned: !!input.pinned };
+    const project = { id: old?.id || crypto.randomUUID(), name, cwd, instructions, notes, sources, pinned: !!input.pinned, ...(old && 'order' in old ? { order: old.order } : {}) };
     this.write([project, ...this.items.filter((p) => p.id !== project.id)]);
     return project;
+  }
+
+  // The order you dragged them into. Projects not named keep their place after these.
+  reorder(ids) {
+    const places = new Map(ids.map((id, i) => [id, i]));
+    this.write(this.items.map((p) => (places.has(p.id) ? { ...p, order: places.get(p.id) } : p)));
+    return this.items;
   }
 
   remove(id) {

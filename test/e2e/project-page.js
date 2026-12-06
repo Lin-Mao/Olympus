@@ -1,0 +1,171 @@
+// The page of a project, the page with all projects, and what the sidebar lists: the real app with
+// scripted sessions (test/fixtures/fake-session.js). Run with:
+//   npx electron test/e2e/project-page.js --out=/tmp/olympus-project-page
+const { app, nativeTheme } = require('electron');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+// Run in the background: never take keyboard focus or post notifications while you work.
+process.env.OLYMPUS_BACKGROUND = '1';
+const outDir = path.resolve(process.argv.find((a) => a.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'olympus-project-page'));
+fs.mkdirSync(outDir, { recursive: true });
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-pp-'));
+const userData = path.join(tmp, 'userData');
+fs.mkdirSync(userData, { recursive: true });
+fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ taskRoot: path.join(tmp, 'Olympus'), usageCheckMinutes: 0, claudeUsagePolling: false, sessionCards: false, notifications: false }));
+process.env.OLYMPUS_SESSION_FACTORY = path.join(__dirname, '..', 'fixtures', 'fake-session.js');
+process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude-home');
+process.env.CODEX_HOME = path.join(tmp, 'codex-home');
+app.setPath('userData', userData);
+nativeTheme.themeSource = 'light';
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+
+const errors = [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let started = false;
+app.on('browser-window-created', (_e, win) => {
+  win.webContents.on('console-message', (e) => { const level = e.level ?? e.params?.level; if (level === 'error' || level === 3) errors.push(e.message || e.params?.message); });
+  win.webContents.once('did-finish-load', () => {
+    if (started) return;
+    started = true;
+    drive(win).catch((err) => { console.error(err, errors); app.exit(1); });
+  });
+});
+
+async function drive(win) {
+  const wc = win.webContents;
+  wc.setBackgroundThrottling(false);
+  const js = (code) => wc.executeJavaScript(code);
+  const shot = async (name) => { await sleep(300); fs.writeFileSync(path.join(outDir, `${name}.png`), (await wc.capturePage()).toPNG()); };
+  const waitFor = async (expr) => {
+    for (const end = Date.now() + 10000; Date.now() < end; await sleep(60)) if (await js(`!!(${expr})`)) return;
+    throw new Error(`timed out: ${expr}`);
+  };
+  const $ = (sel) => `document.querySelector(${JSON.stringify(sel)})`;
+  const click = async (sel) => { await waitFor($(sel)); await js(`${$(sel)}.click()`); };
+  const say = (text) => js(`(() => { const t = [...document.querySelectorAll('#composer [data-input], #right-composer [data-input]')].find((x) => x.offsetWidth); t.value = ${JSON.stringify(text)}; t.dispatchEvent(new Event('input')); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
+  const tasks = () => js('window.olympus.tasks.list()');
+  const idle = async (n) => { for (let i = 0; i < 200; i++) { const l = await tasks(); if (l.length === n && l.every((t) => t.status === 'done')) return l; await sleep(50); } throw new Error('not idle'); };
+  const rightClick = (sel) => js(`${$(sel)}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 300 }))`);
+  const choose = (label) => js(`[...document.querySelectorAll('.ws-menu button')].find((b) => b.textContent === ${JSON.stringify(label)}).click()`);
+  const idleIn = (title) => waitFor(`window.olympus && [...document.querySelectorAll('#session-list .session-row')].some((r) => r.textContent.includes(${JSON.stringify(title)}) && !r.querySelector('.session-dot'))`);
+  const texts = (sel) => js(`[...document.querySelectorAll(${JSON.stringify(sel)})].filter((n) => n.offsetWidth).map((n) => n.textContent.trim().replace(/\\s+/g, ' '))`);
+  const fill = (sel, value) => js(`(() => { const f = ${$(sel)}; f.value = ${JSON.stringify(value)}; f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  const side = () => js(`[...document.querySelectorAll('#session-list > .session-row')].map((r) => [r.querySelector('.session-title').firstChild.textContent, r.querySelector('small')?.textContent || ''])`);
+  const doIn = (what) => js(`document.querySelector('.project-page [data-do=${what}]').click()`);
+  const ok = async () => { await js(`document.querySelector('.modal [data-ok]').click()`); await waitFor(`!document.querySelector('.modal')`); };
+
+  // A new project opens its page and stays in the sidebar.
+  const cwd = path.join(tmp, 'CPU notes');
+  fs.mkdirSync(cwd);
+  await click('#new-project');
+  await fill('#project-name', 'On-die CPU');
+  await fill('#project-folder', cwd);
+  await shot('1-new-project');
+  await ok();
+  await waitFor(`document.querySelector('.project-page h1')?.textContent === 'On-die CPU'`);
+  assert.equal(await js(`${$('#composer [data-input]')}.placeholder`), 'New session in On-die CPU');
+  assert.deepEqual(await texts('.page-about button'), ['InstructionsAdd', 'KnowledgeAdd', 'MemoryView', 'ArtifactsView', 'FolderCPU notesChange']);
+  assert.deepEqual(await texts('.project-name'), ['On-die CPU']);
+
+  // One thing is edited at a time, and what is typed in the message box stays.
+  await fill('#composer [data-input]', 'Unsent question');
+  await doIn('instructions'); await fill('#project-instructions', 'Answer in Chinese.'); await shot('2-instructions'); await ok();
+  await doIn('knowledge'); await fill('#project-notes', 'Use 64 experts.'); await ok();
+  await waitFor(`document.querySelector('.page-about').textContent.includes('Notes')`);
+  assert.deepEqual((await texts('.page-about button')).slice(0, 2), ['InstructionsEdit', 'KnowledgeNotesEdit']);
+  assert.equal(await js(`${$('#composer [data-input]')}.value`), 'Unsent question');
+  const [p] = await js('window.olympus.projects.list()');
+  assert.deepEqual([p.instructions, p.notes, p.cwd, p.pinned], ['Answer in Chinese.', 'Use 64 experts.', cwd, true]);
+
+  // Sessions start from the page and are listed on it.
+  await say('make a review');
+  const [first] = await idle(1);
+  await click('.project-toggle');
+  await waitFor(`document.querySelectorAll('.page-sessions button').length === 1`);
+  await say('approve the benchmark');
+  await waitFor(`document.querySelector('.ev.req.open')`);
+  await click('.project-toggle');
+  await waitFor(`document.querySelector('.page-sessions .state-waiting')`);
+  assert.deepEqual(await texts('.page-sessions button'), ['approve the benchmark Needs you', 'make a review just now']);
+  await shot('3-page');
+  await js(`document.querySelector('.page-sessions [data-id="${first.id}"]').click()`);
+  await waitFor(`document.querySelector('#chat-main h1')?.textContent === 'make a review'`);
+
+  // A second project, not kept in the sidebar.
+  await click('#new-project');
+  await fill('#project-name', 'Reading'); await ok();
+  await doIn('pin');
+  await waitFor(`document.querySelectorAll('.project-name').length === 1`);
+  await say('read the survey');
+  await idleIn('read the survey');
+  assert.deepEqual(await texts('.project-name'), ['On-die CPU']);
+  assert.deepEqual(await side(), [['read the survey', 'Reading']]);
+
+  // Dragging a project above another, and the order stays.
+  await click('#new-project'); await fill('#project-name', 'Writing'); await ok();
+  assert.deepEqual(await texts('.project-name'), ['On-die CPU', 'Writing']);
+  await js(`(() => {
+    const [to, from] = [...document.querySelectorAll('.project-block')];
+    const dataTransfer = new DataTransfer();
+    const fire = (node, type, y) => node.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientY: y, dataTransfer }));
+    fire(from.querySelector('.project-row'), 'dragstart', 0);
+    window.over = () => fire(to, 'dragover', to.getBoundingClientRect().top + 2);
+    window.over();
+    window.finish = () => { fire(to, 'drop', to.getBoundingClientRect().top + 2); from.isConnected && fire(from, 'dragend', 0); };
+  })()`);
+  assert.ok(await js(`!!document.querySelector('.project-block.drop-before')`));
+  await shot('4-drag');
+  await js('window.finish()');
+  await waitFor(`document.querySelector('.project-name').textContent === 'Writing'`);
+  await sleep(200);
+  assert.deepEqual((await js('window.olympus.projects.list()')).filter((x) => x.pinned).sort((x, y) => x.order - y.order).map((x) => x.name), ['Writing', 'On-die CPU']);
+  await js(`window.olympus.projects.list().then((l) => window.olympus.projects.remove(l.find((x) => x.name === 'Writing').id))`);
+  wc.reload(); await sleep(1500);
+  assert.deepEqual(await texts('.project-name'), ['On-die CPU']);
+
+  // Taking a project out of the sidebar moves its sessions to Recents, the one that waits first.
+  await click('.project-toggle'); await doIn('pin');
+  await waitFor(`!document.querySelector('.project-name')`);
+  assert.deepEqual(await side(), [['approve the benchmark', 'On-die CPU'], ['read the survey', 'Reading'], ['make a review', 'On-die CPU']]);
+  await shot('4-sidebar');
+
+  // All projects: what needs you, search, and back into the sidebar.
+  await js(`document.querySelector('#session-list .all-projects').click()`);
+  await waitFor(`document.querySelectorAll('.project-card').length === 2`);
+  assert.deepEqual((await texts('.project-card .page-title')).sort(), ['On-die CPU', 'Reading']);
+  assert.ok((await texts('.project-card .page-when')).includes('1 needs you'));
+  await shot('5-all');
+  await fill('.projects-all input', 'read');
+  assert.deepEqual(await texts('.project-card .page-title'), ['Reading']);
+  await fill('.projects-all input', '');
+  await js(`[...document.querySelectorAll('.project-card')].find((c) => c.textContent.includes('On-die')).querySelector('.project-pin').click()`);
+  await waitFor(`document.querySelector('.project-name')?.textContent === 'On-die CPU'`);
+  assert.deepEqual(await side(), [['read the survey', 'Reading']]);
+  // The sidebar search still finds what is not listed.
+  await fill('#session-search', 'reading');
+  assert.deepEqual(await texts('.project-name'), ['Reading']);
+  await fill('#session-search', '');
+
+  // Renaming and deleting from the page's menu.
+  await click('.project-toggle'); await doIn('more'); await shot('6-menu');
+  await js(`[...document.querySelectorAll('.ws-menu button')].find((b) => b.textContent === 'Rename…').click()`);
+  await fill('#project-name', 'CPU necessity'); await ok();
+  await waitFor(`document.querySelector('.project-page h1').textContent === 'CPU necessity' && document.querySelector('.ws-tab.active').textContent.trim() === 'CPU necessity'`);
+  // Narrow: one column, nothing cut off.
+  await js(`document.querySelector('.project-page').style.maxWidth = '420px'`); await sleep(150);
+  assert.ok(await js(`(() => { const g = document.querySelector('.project-page'); return g.scrollWidth <= g.clientWidth && getComputedStyle(g.firstElementChild).gridTemplateColumns.split(' ').length === 1; })()`));
+  await shot('7-narrow');
+  await js(`document.querySelector('.project-page').style.maxWidth = ''`);
+  nativeTheme.themeSource = 'dark';
+  await shot('8-dark');
+  await js(`document.querySelector('#session-list .all-projects').click()`);
+  await shot('9-all-dark');
+  assert.deepEqual(errors, []);
+  console.log('project page: passed');
+  app.exit(0);
+}
+
+require('../../src/main/main.js');

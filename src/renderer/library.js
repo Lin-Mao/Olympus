@@ -3,7 +3,7 @@ import { esc } from './md.js';
 import { agentMark } from './icons.js';
 import { cardText } from './session-card.js';
 import { treeMark } from './worktree.js';
-import { compareSessions } from '../session-pins.mjs';
+import { compareProjects, compareSessions, inRecents } from '../session-pins.mjs';
 
 const api = window.olympus;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -15,20 +15,22 @@ const icons = {
 };
 function icon(name) { return `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`; }
 
-export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, projectsChanged, renderTabs, openProject, openMemory }) {
+export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, renderTabs, projects: pages, showProjects }) {
   const list = $('#session-list');
   const search = $('#session-search');
   const folded = new Set();
   const updating = new Set();
   let showArchived = false;
   const project = (id) => state.projects.find((p) => p.id === id);
-  const pinnedFirst = (a, b) => Number(!!b.pinned) - Number(!!a.pinned);
-  const projects = () => [...state.projects].sort((a, b) => pinnedFirst(a, b) || a.name.localeCompare(b.name));
+  const projects = () => [...state.projects].sort(compareProjects);
+  let dragged = null;   // the project being moved
 
   function options(selected) {
     return '<option value="">No project</option>' + projects().map((p) =>
       `<option value="${p.id}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
   }
+
+  const selectedId = () => (state.view === 'terminals' ? state.activeTerm : state.view === 'chat' ? state.conv.selected : null);
 
   function reveal(id) {
     folded.delete(id);
@@ -49,20 +51,21 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
 
   // One line per session: provider, title, then the time. A colored dot replaces the time while
   // the session is active or has failed. The card and the full title are in the tooltip.
-  function row(t) {
+  // from: the project to name under a session that is not listed inside it.
+  function row(t, from) {
     const terminal = t.terminal;
-    const active = state.view === 'terminals' ? state.activeTerm : state.view === 'chat' ? state.conv.selected : null;
+    const active = selectedId();
     const status = { waiting: 'Needs you', running: 'Working', queued: 'Queued', failed: 'Error', stopping: 'Stopping' }[t.status];
     const when = ago(t.updatedAt || t.createdAt);
     const end = status ? `<span class="session-dot state-${t.status}" role="img" title="${status}" aria-label="${status}"></span>`
       : !terminal ? esc(when.replace('just now', 'now').replace(' ago', ''))
       : t.status === 'exited' ? 'Exited' : t.agent === 'shell' ? '' : icon('terminal');
-    const tip = [t.title, cardText(t.card), status || (terminal ? 'Terminal' : when)].filter(Boolean).join('\n\n');
+    const tip = [t.title, from && `In ${from.name}`, cardText(t.card), status || (terminal ? 'Terminal' : when)].filter(Boolean).join('\n\n');
     const pin = t.pinned ? 'Unpin' : 'Pin to top';
     return `<div class="session-row${t.pinned ? ' pinned' : ''}${active === t.id ? ' selected' : ''}" data-session="${t.id}">
       <button class="session-open" data-action="open" title="${esc(tip)}">
         ${t.agent === 'shell' ? icon('terminal') : agentMark(t.agent)}
-        <span class="session-title">${esc(t.title)}</span>
+        <span class="session-title">${esc(t.title)}${from ? `<small>${esc(from.name)}</small>` : ''}</span>
         ${treeMark(state.trees.get(t.id))}
       </button>
       <button class="library-action" data-action="pin" title="${pin}" aria-label="${pin} · ${esc(t.title)}" aria-pressed="${!!t.pinned}">${icon('pin')}</button>
@@ -73,6 +76,8 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
 
   function render() {
     syncSummaryButton();
+    pages().refresh();
+    if (dragged) return;   // drawing the list again would end the drag; it is drawn when that ends
     const q = search.value.toLowerCase().trim();
     const groups = new Map([[null, []]]);
     const archived = [];
@@ -83,40 +88,44 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       const p = project(t.projectId);
       if (q && ![t.title, ...(t.titleAliases || []), t.agent, t.terminal ? 'terminal' : 'session', t.cwd, ...(t.addDirs || []), p?.name, t.card?.goal, t.card?.progress].some((v) => v?.toLowerCase().includes(q))) continue;
       if (t.archived) { archived.push(t); continue; }
-      const key = p?.id || null;
+      // While searching, every match is listed under its project.
+      const key = p && (p.pinned || q) ? p.id : null;
+      if (p && !key && !inRecents(t) && t.id !== selectedId()) continue;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(t);
     }
-    let html = `<div class="library-section">Projects<button id="new-project" data-action="create" title="New project" aria-label="New project">${icon('plus')}</button></div>`;
+    let html = `<div class="library-section">Projects<button class="all-projects" data-action="projects" aria-current="${state.view === 'projects'}" title="All projects">All</button><button id="new-project"data-action="create" title="New project" aria-label="New project">${icon('plus')}</button></div>`;
     let shown = 0;
     for (const p of projects()) {
+      if (!p.pinned && !q) continue;
       const members = groups.get(p.id) || [];
       if (q && !members.length && !p.name.toLowerCase().includes(q)) continue;
       shown++;
       const expanded = !folded.has(p.id) || !!q;
       const waiting = members.filter((t) => t.status === 'waiting').length;
       html += `<div class="project-block" data-project="${p.id}">
-        <div class="project-row">
+        <div class="project-row" draggable="${!q}">
           <button class="project-fold" data-action="fold" aria-expanded="${expanded}" aria-label="Toggle sessions in ${esc(p.name)}"><span class="chevron">›</span></button>
-          <button class="project-toggle" data-action="workspace" aria-current="${state.projectId === p.id && state.view === 'chat'}" title="Open ${esc(p.name)} workspace">
+          <button class="project-toggle" data-action="workspace" aria-current="${state.projectId === p.id && state.view === 'chat'}" title="Open ${esc(p.name)}">
             ${icon('folder')}<span class="project-name">${esc(p.name)}</span>
-            ${p.pinned ? icon('pin') : ''}${waiting ? `<span class="needs">${waiting}</span>` : ''}
+            ${waiting ? `<span class="needs">${waiting}</span>` : ''}
           </button>
           <button class="library-action" data-action="new" title="New session in this project" aria-label="New session in project">${icon('plus')}</button>
-          <button class="library-action" data-action="settings" title="Project settings" aria-label="Project settings">•••</button>
+          <button class="library-action" data-action="settings" title="Project options" aria-label="Project options">•••</button>
         </div>
-        ${expanded ? `<div class="project-children">${members.map(row).join('') ||
+        ${expanded ? `<div class="project-children">${members.map((t) => row(t)).join('') ||
           '<button class="empty-project" data-action="new">+ New session</button>'}</div>` : ''}
       </div>`;
     }
     if (!state.projects.length && !q) html += '<button class="add-project" data-action="create">Create a project</button>';
+    else if (!shown && !q) html += '<button class="empty-project" data-action="projects">Pin a project to keep it here</button>';
     const recent = groups.get(null);
-    if (recent.length || !q) html += '<div class="library-section">Recents</div>' + (recent.map(row).join('') ||
-      '<div class="empty-note">Sessions without a project appear here.</div>');
+    if (recent.length || !q) html += '<div class="library-section">Recents</div>' + (recent.map((t) => row(t, project(t.projectId))).join('') ||
+      '<div class="empty-note">Sessions outside these projects appear here.</div>');
     if (archived.length) {
       const open = showArchived || !!q;
       html += `<button class="archived-toggle" data-action="archived" aria-expanded="${open}"><span class="chevron">›</span>Archived<span class="count">${archived.length}</span></button>`
-        + (open ? archived.map(row).join('') : '');
+        + (open ? archived.map((t) => row(t)).join('') : '');
     }
     if (q && !shown && !recent.length && !archived.length) html += '<div class="empty-note">No matching projects or sessions.</div>';
     list.innerHTML = html;
@@ -202,98 +211,45 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     }
   }
 
-  function editProject(p = {}, added = []) {
-    let sources = [...(p.sources || []).filter(s => !added.some(a => a.name === s.name)), ...added].map(source => ({ ...source }));
-    const m = modal(p.id ? 'Project settings' : 'New project', `
-      <label class="field"><span>Project name</span><input id="project-name" class="input" maxlength="100" placeholder="e.g. Research notes" value="${esc(p.name)}"></label>
-      <div class="field"><label for="project-folder">Default folder <span class="muted">· optional</span></label>
-        <div class="folder-pick"><input id="project-folder" class="input" value="${esc(p.cwd)}" placeholder="For new sessions and terminals"><button class="btn" id="pick-project-folder">Choose…</button></div></div>
-      <label class="field"><span>Instructions</span><textarea rows="3" maxlength="8000" id="project-instructions" placeholder="How should Claude and Codex work here?">${esc(p.instructions)}</textarea></label>
-      <div class="field"><div class="knowledge-head"><label for="project-notes">Knowledge</label><span class="size" id="knowledge-size"></span><button class="btn small" id="import-sources">+ Add PDF or text</button></div>
-        <textarea rows="3" id="project-notes" placeholder="Add notes, background or references…">${esc(p.notes)}</textarea>
-        <div id="project-sources"></div>
-        <p class="hint">Review and trim imported text below each filename. Notes and extracted text can total 64 KB. Olympus sends them and your instructions to the selected model in each session in this project. Edits apply on the next message.</p>
-      </div>
-      <label class="field check"><input type="checkbox" id="project-pin" ${p.pinned ? 'checked' : ''}><span>Pin project</span></label>`, {
-      okLabel: p.id ? 'Save changes' : 'Create project',
-      onOk: async (back) => {
-        const saved = await attempt(() => api.projects.save({
-          id: p.id, name: $('#project-name', back).value, cwd: $('#project-folder', back).value,
-          instructions: $('#project-instructions', back).value, notes: $('#project-notes', back).value,
-          pinned: $('#project-pin', back).checked, sources,
-        }));
-        if (!saved) return false;
-        state.projects = [saved, ...state.projects.filter((item) => item.id !== saved.id)];
-        projectsChanged();
-        reveal(saved.id);
-        if (!p.id) newSession(saved.id);
-        else toast('Project saved');
-      },
-    });
-    $('.modal', m).classList.add('project-editor');
-    $('#pick-project-folder', m).onclick = async () => {
-      const input = $('#project-folder', m);
-      const dir = await attempt(() => api.pickFolder(input.value || undefined));
-      if (dir) input.value = dir;
-    };
-    const files = $('#project-sources', m);
-    function renderSize() {
-      const size = $('#knowledge-size', m);
-      const bytes = new TextEncoder().encode($('#project-notes', m).value.trim() + sources.map((s) => s.name + s.text).join('')).length;
-      size.classList.toggle('over', bytes > 65536);
-      size.textContent = `${(bytes / 1024).toFixed(1)} / 64 KB`;
-    }
-    $('#project-notes', m).oninput = renderSize;
-    function renderFiles() {
-      renderSize();
-      files.innerHTML = sources.map((s, i) => `<div class="source"><details><summary>${esc(s.name)}</summary><textarea rows="5" data-source="${i}" aria-label="Extracted text">${esc(s.text)}</textarea></details>
-        <button data-index="${i}" title="Remove file" aria-label="Remove file">×</button></div>`).join('');
-    }
-    files.oninput = (e) => {
-      sources[Number(e.target.dataset.source)].text = e.target.value;
-      renderSize();
-    };
-    files.onclick = (e) => {
-      if (e.target.dataset.index !== undefined) { sources.splice(Number(e.target.dataset.index), 1); renderFiles(); }
-    };
-    $('#import-sources', m).onclick = async () => {
-      const add = $('#import-sources', m);
-      add.disabled = true;
-      add.textContent = 'Reading…';
-      $('[data-ok]', m).disabled = true;
-      const added = await attempt(() => api.projects.import());
-      add.textContent = '+ Add PDF or text';
-      add.disabled = false;
-      $('[data-ok]', m).disabled = false;
-      if (added?.length) {
-        sources = [...sources.filter((s) => !added.some((a) => a.name === s.name)), ...added];
-        renderFiles();
-      }
-    };
-    renderFiles();
-    if (p.id) {
-      $('.foot', m).insertAdjacentHTML('afterbegin', '<button class="btn ghost danger" id="remove-project">Delete project</button><button class="btn ghost" id="project-memory">Memory</button>');
-      $('#project-memory', m).onclick = () => {
-        if (($('#project-name', m).value !== p.name || $('#project-folder', m).value !== (p.cwd || '') ||
-            $('#project-notes', m).value !== (p.notes || '') || $('#project-instructions', m).value !== (p.instructions || '') ||
-            $('#project-pin', m).checked !== !!p.pinned || JSON.stringify(sources) !== JSON.stringify(p.sources || [])) &&
-            !confirm('Discard unsaved project edits and open memory?')) return;
-        m.remove();
-        openMemory(p.id);
-      };
-      $('#remove-project', m).onclick = () => modal('Delete project?', `<p>Delete “${esc(p.name)}” and its saved instructions and knowledge? Saved project memories move to the Trash. Its sessions move to Recents. Files, worktrees and branches will stay on disk.</p>`, {
-        okLabel: 'Delete project', danger: true,
-        onOk: async () => {
-          if (!await attempt(async () => { await api.projects.remove(p.id); return true; })) return false;
-          state.projects = state.projects.filter((item) => item.id !== p.id);
-          for (const { info } of state.terms.values()) if (info.projectId === p.id) info.projectId = null;
-          m.remove();
-          projectsChanged();
-          reveal(null);
-        },
-      });
-    }
-  }
+  // Drag a project by its name to move it, with its sessions, above or below another.
+  const blockAt = (e) => {
+    const block = e.target.closest?.('.project-block');
+    if (!dragged || !block || block.dataset.project === dragged) return null;
+    const { top, height } = block.getBoundingClientRect();
+    return { block, after: e.clientY > top + height / 2 };
+  };
+  const unmark = () => { for (const b of list.querySelectorAll('.drop-before, .drop-after')) b.classList.remove('drop-before', 'drop-after'); };
+  list.ondragstart = (e) => {
+    const row = e.target.closest?.('.project-row');
+    if (!row) return;
+    dragged = row.closest('.project-block').dataset.project;
+    e.dataTransfer.setData('application/x-olympus-project', dragged);
+    e.dataTransfer.effectAllowed = 'move';
+    row.closest('.project-block').classList.add('dragging');
+  };
+  list.ondragover = (e) => {
+    if (!dragged) return;
+    const at = blockAt(e);
+    unmark();
+    if (!at) return;
+    e.preventDefault();
+    at.block.classList.add(at.after ? 'drop-after' : 'drop-before');
+  };
+  list.ondragleave = (e) => { if (!list.contains(e.relatedTarget)) unmark(); };
+  list.ondrop = async (e) => {
+    const at = blockAt(e);
+    if (!at) return;
+    e.preventDefault();
+    const ids = projects().map((p) => p.id).filter((id) => id !== dragged);
+    ids.splice(ids.indexOf(at.block.dataset.project) + (at.after ? 1 : 0), 0, dragged);
+    // Show it in place at once, then keep it.
+    for (const p of state.projects) p.order = ids.indexOf(p.id);
+    dragged = null;
+    render();
+    const saved = await attempt(() => api.projects.reorder(ids));
+    if (saved) state.projects = saved;
+  };
+  list.ondragend = () => { dragged = null; unmark(); render(); };
 
   $('#new-session').onclick = () => newSession();
   list.onclick = (e) => {
@@ -301,9 +257,10 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     const id = e.target.closest('[data-session]')?.dataset.session;
     const pid = e.target.closest('[data-project]')?.dataset.project;
     switch (action) {
-      case 'create': return editProject();
-      case 'settings': return editProject(project(pid));
-      case 'workspace': folded.delete(pid); return openProject(pid);
+      case 'create': return pages().create();
+      case 'projects': return showProjects();
+      case 'settings': return pages().openMenu(e.target, pid);
+      case 'workspace': return newSession(pid);
       case 'fold':
         if (search.value) { search.value = ''; folded.add(pid); }
         else if (folded.has(pid)) folded.delete(pid); else folded.add(pid);
@@ -318,5 +275,5 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     }
   };
   search.oninput = render;
-  return { render, reveal, activity, project, options, editSession, editProject, summaryLabel, refreshSummary };
+  return { render, reveal, activity, project, options, editSession, summaryLabel, refreshSummary };
 }

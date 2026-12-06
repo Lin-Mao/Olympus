@@ -24,7 +24,7 @@ const projects = ['Olympus', 'Research'].map(name => {
   fs.writeFileSync(path.join(cwd, 'Papers', 'paper.md'), '# ' + name + ' paper');
   fs.writeFileSync(path.join(cwd, 'abstract.txt'), 'A short text');
   fs.writeFileSync(path.join(cwd, '.secret'), 'hidden');
-  return { id: randomUUID(), name, cwd, sources: [] };
+  return { id: randomUUID(), name, cwd, sources: [], pinned: true };
 });
 fs.writeFileSync(
   path.join(tmp, 'settings.json'),
@@ -187,11 +187,13 @@ app.once('browser-window-created', (_e, win) => {
     await action('undo');
     await waitUI('#mm-results .row');
     await action('knowledge');
-    await wait(el('#project-memory'));
-    await click('#project-memory');
+    await wait(el('.project-page'));
+    await click('.project-page [data-do=memory]');
     await waitUI('#mm-results .row');
     await switchTo(0);
-    await wait(el(task));
+    await wait(el('.page-sessions [data-id]'));
+    await click('.page-sessions [data-id]');
+    await wait(el('#chat-timeline .ev.text'));
     await type(task, 'Live 排队状态颜色');
     await click('#composer [data-memory]');
     await wait(el('[data-pick-memory]'));
