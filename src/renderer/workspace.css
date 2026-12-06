@@ -23,6 +23,15 @@ body:not(.in-workspace) #rail [data-ws=rail] {display:none}
 .ws-head > button,.tree-head > button {flex:none}
 .ws-head .icon-btn,.tree-head .icon-btn {width:26px;height:28px;border-radius:6px}
 .ws-head button.on,.tree-head button.on { color:var(--text);background:var(--bg-4) }
+.ws-head:has(.ws-layout) {padding-right:6px;gap:3px}
+.ws-head .icon-btn[data-ws=files] {width:24px}
+[data-ws=files] .ui-ico {width:18px;height:18px}
+[data-ws=files][aria-expanded=true] path {fill:currentColor}
+.ws-layout {display:flex;flex:none;padding:2px;margin-inline:3px 2px;border-radius:8px;background:var(--bg-4);-webkit-app-region:no-drag}
+.ws-layout .icon-btn {width:34px;height:26px;padding:0}
+.ws-layout .icon-btn[aria-pressed=true] {color:var(--codex);background:var(--bg);box-shadow:0 1px 3px #0002,0 0 0 1px #00000008}
+.ws-layout .ui-ico {width:20px;height:20px;fill:currentColor;stroke:none}
+.ws-layout [data-ws=left] rect:last-child,.ws-layout [data-ws=right] rect:first-child {fill:none;stroke:currentColor;stroke-width:1.5;opacity:.57}
 .ws-tabs {display:flex;gap:3px;min-width:0;flex:1;overflow-x:auto;scrollbar-width:none}
 .ws-tab {display:flex;align-items:center;position:relative;flex:0 0 auto;min-width:0;max-width:min(200px,100%);border-radius:7px;gap:2px;height:32px;padding-right:4px;color:var(--text-2);border:1px solid transparent;cursor:grab}
 .ws-tab:hover {background:var(--bg-3)}
@@ -82,7 +91,7 @@ body:not(.in-workspace) #rail [data-ws=rail] {display:none}
   .ws-group .chat-head,.ws-group .chat-facts,.ws-group .chat-timeline,.session-start {padding-inline:12px}
   .composer2 {margin-inline:9px}
   .ws-head {padding-inline:5px;gap:2px}
-  .ws-head .icon-btn {width:22px}
+  .ws-head > .icon-btn {width:22px}
   .session-welcome h2 {font-size:22px}
   .session-welcome .composer2 {--pad-x:10px}
   .ws-group .chat-facts {flex-wrap:wrap}
@@ -92,7 +101,8 @@ body:not(.in-workspace) #rail [data-ws=rail] {display:none}
   #explorer {max-width:232px}
 }
 #view-chat:has(.split) #explorer {max-width:min(32vw,calc(100% - 644px))}
-#view-chat.overlay-files #explorer {position:absolute;inset:0 0 0 auto;z-index:9;box-shadow:-6px 0 16px #0002}
+#view-chat.overlay-files #explorer {position:absolute;inset:var(--workspace-bar-height) 0 0 auto;z-index:9;box-shadow:-6px 0 16px #0002}
+#view-chat.overlay-files .tree-head {height:38px;-webkit-app-region:no-drag}
 #view-chat.overlay-files #tree-resize {display:none}
 
 @container group (max-width:470px) {

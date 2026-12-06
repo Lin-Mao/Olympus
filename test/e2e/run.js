@@ -229,7 +229,7 @@ async function drive(win) {
 
   // Files and progress live in the side pane's Files tab.
   const sideFiles = async (tab = 'changes') => {
-    if (!(await js(`!!document.querySelector('#explorer:not([hidden])')`))) await js(`document.querySelector('#primary-group [data-ws=files]').click()`);
+    await js(`document.querySelector('[data-ws=files][aria-expanded=false]')?.click()`);
     await js(`document.querySelector('#explorer [data-tab=${tab}]').click()`);
     await waitFor(`document.querySelector('#side-files .file, #side-files .pv-none')`);
     await sleep(300);

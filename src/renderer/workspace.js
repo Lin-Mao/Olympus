@@ -162,6 +162,29 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   const railButton = railHead.querySelector('[data-ws=rail]');
   railButton.setAttribute('aria-controls', 'rail');
   railButton.onclick = toggleRail;
+  const treeHead = $('#explorer .tree-head');
+  const filesButton = treeHead.querySelector('[data-ws=files]');
+  const layouts = document.createElement('div');
+  layouts.className = 'ws-layout';
+  layouts.setAttribute('role', 'group');
+  layouts.setAttribute('aria-label', 'Workspace layout');
+  layouts.innerHTML = iconButton('left', 'panes', 'Show left group only') +
+    iconButton('split', 'panes', 'Show both groups side by side') +
+    iconButton('right', 'panes', 'Show right group only');
+  const [leftOnly, both, rightOnly] = layouts.children;
+  leftOnly.onclick = () => showGroup(0);
+  both.onclick = showBoth;
+  rightOnly.onclick = () => showGroup(1);
+  layouts.onkeydown = e => {
+    if (e.altKey || e.ctrlKey || e.metaKey || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    e.preventDefault();
+    const buttons = [...layouts.children].filter(b => !b.disabled);
+    const step = e.key === 'ArrowRight' ? 1 : -1;
+    const next = e.key === 'Home' ? buttons[0] : e.key === 'End' ? buttons.at(-1)
+      : buttons.at((buttons.indexOf(e.target) + step) % buttons.length);
+    next.focus({ preventScroll: true });
+    next.click();
+  };
 
   const panes = [0, 1].map(i => {
     const el = document.createElement('section');
@@ -175,9 +198,6 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
         <span class="ws-project">${uiIcon('folder')}<span></span></span>
         <div class="ws-tabs" role="tablist" aria-label="Open chats and files"></div>
         ${iconButton('new', 'plus', 'New session, terminal or note')}
-        ${iconButton('split', 'split', 'Split or move tab to other group')}
-        ${iconButton('zoom', 'expand', 'Maximize group')}
-        ${iconButton('files', 'panel', 'Toggle project files')}
       </header>
       <main class="main chat-pane" id="${i ? 'right-chat-main' : 'chat-main'}"></main>
       <div class="document-pane side" hidden></div>
@@ -204,25 +224,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       if (!e.target.closest('.ws-head')) focus(i);
     }, true);
     el.addEventListener('focusin', e => { if (e.target.matches('textarea')) focus(i); });
-    el.querySelector('[data-ws=files]').onclick = toggleFiles;
     el.querySelector('[data-ws=new]').onclick = e => addMenu(e, i);
-    el.querySelector('[data-ws=split]').onclick = () => {
-      const tab = w.current(i);
-      if (!w.current(1 - i) && w.group(i).length === 1) {
-        if (tab.chat === 'new') {
-          const other = [...state.tasks.values()].find(t => !t.archived && (t.projectId || null) === pid);
-          if (other) select(other.id, pid, 1 - i);
-          else { toggleFiles(true); explorer.search(); toast('Choose a file to view beside this chat.'); }
-        }
-        else select('new', pid, 1 - i);
-      } else move(tab, 1 - i);
-    };
-    el.querySelector('[data-ws=zoom]').onclick = () => {
-      const maximize = w.zoom !== i;
-      focus(i);
-      w.zoom = maximize ? i : null;
-      render();
-    };
     el.ondragover = e => {
       if (dragTab || (dragFile && !e.target.closest('.chat-pane'))) {
         e.preventDefault();
@@ -446,6 +448,54 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     save();
   }
 
+  function showGroup(i) {
+    if (!w.active.every(Boolean) || w.zoom === i) return;
+    focus(i);
+    w.zoom = i;
+    render();
+  }
+
+  function showBoth() {
+    // Restoring a split never moves a tab, even if each group has just one.
+    if (w.active.every(Boolean)) {
+      if (w.zoom == null) return;
+      w.zoom = null;
+      render();
+      // A quick round trip can finish before the tab strip's resize observer runs.
+      for (const pane of panes) pane.revealTab();
+      return;
+    }
+    // Keep the existing split action when there is no second group yet.
+    const i = w.focused, tab = w.current(i);
+    if (w.group(i).length > 1) return move(tab, 1 - i);
+    if (tab.chat !== 'new') return select('new', pid, 1 - i);
+    const other = [...state.tasks.values()].find(t => !t.archived && (t.projectId || null) === pid);
+    if (other) return select(other.id, pid, 1 - i);
+    toggleFiles(true);
+    explorer.search();
+    toast('Choose a file to view beside this chat.');
+  }
+
+  function layoutControls(head, split, compact) {
+    // The same controls follow the visible edge, including during keyboard use.
+    const focused = document.activeElement;
+    if (layouts.parentElement !== head) head.append(layouts);
+    const filesHost = w.files && !compact ? treeHead : head;
+    if (filesButton.parentElement !== filesHost) filesHost.append(filesButton);
+    leftOnly.disabled = !w.active[0];
+    rightOnly.disabled = !w.active[1];
+    leftOnly.setAttribute('aria-pressed', String(w.zoom === 0 || !w.active[1]));
+    rightOnly.setAttribute('aria-pressed', String(w.zoom === 1 || !w.active[0]));
+    both.setAttribute('aria-pressed', String(split && w.zoom == null));
+    both.title = split ? 'Show both groups side by side' : 'Split into two groups';
+    both.setAttribute('aria-label', both.title);
+    filesButton.title = w.files ? 'Hide file browser' : 'Show file browser';
+    filesButton.setAttribute('aria-label', filesButton.title);
+    filesButton.setAttribute('aria-expanded', String(w.files));
+    filesButton.classList.toggle('on', w.files);
+    if (focused === filesButton || layouts.contains(focused)) focused.focus({ preventScroll: true });
+  }
+
   function layout() {
     if (!w) return;
     const split = w.active.every(Boolean);
@@ -455,8 +505,11 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     $('#rail').style.width = Math.min(w.rail, split && zoom == null ? innerWidth - 648 : innerWidth * .4) + 'px';
     $('#rail-resize').hidden = !left;
     $('#tree-resize').hidden = !w.files;
+    $('#explorer').hidden = !w.files;
     $('#explorer').style.width = w.width + 'px';
-    const compact = split && zoom == null && innerWidth - (left ? $('#rail').offsetWidth : 0) < 862;
+    // A floating browser starts below the layout controls. Keep the same
+    // placement when zooming either group so the controls stay under the pointer.
+    const compact = split && innerWidth - (left ? $('#rail').offsetWidth : 0) < 862;
     $('#view-chat').classList.toggle('overlay-files', compact);
     container.classList.toggle('split', split && zoom == null);
     container.style.setProperty('--share', w.ratio * 100 + '%');
@@ -467,13 +520,9 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       el.classList.toggle('focused', w.focused === i);
       // Name a colored workspace once. A project page already names its tab.
       el.querySelector('.ws-project').hidden = w.current(i)?.chat === 'new' || (i === 1 && !panes[0].el.hidden);
-      el.querySelector('[data-ws=files]').hidden = i === 0 && split && zoom == null;
-      el.querySelector('[data-ws=files]').classList.toggle('on', w.files);
-      const zoomBtn = el.querySelector('[data-ws=zoom]');
-      zoomBtn.hidden = !split;
-      zoomBtn.innerHTML = uiIcon(zoom == null ? 'expand' : 'shrink');
-      zoomBtn.title = zoom == null ? 'Maximize group' : 'Restore split';
     });
+    const last = panes.findLast(p => !p.el.hidden);
+    if (last) layoutControls(last.el.querySelector('.ws-head'), split, compact);
     // Only the leftmost visible header shares space with the native controls.
     // Zooming the right group can make it the first (and only) visible pane.
     const first = panes.find(p => !p.el.hidden);

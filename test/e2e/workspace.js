@@ -75,8 +75,8 @@ app.once('browser-window-created', (_e, win) => {
     const pdf = '#side-files .file[data-rel="main.pdf"]';
     await wait(el(pdf)); await click(pdf);
     await wait(el('#side .pv-tab.active[data-rel="main.pdf"]'));
-    await click('#explorer [data-hide]');
-    await click('#primary-group [data-ws=zoom]');
+    await click('#explorer [data-ws=files]');
+    await click('[data-ws=left]');
     await click('#primary-group [data-ws=new]');
     await click('.add-menu [data-add=session]');
     assert.equal(await exists('#side.open'), false);
@@ -110,7 +110,7 @@ app.once('browser-window-created', (_e, win) => {
     }
     await click('#side .pv-tab.active .pv-tab-x');
     await tab(a); await ready(a);
-    await click('#primary-group [data-ws=zoom]');
+    await click('[data-ws=split]');
     assert.equal(await exists('#side.open .pv-tab.active[data-rel="main.pdf"]'), true);
     await tab(b); await ready(b);
     assert.equal(await exists('#side.open'), false);
@@ -122,6 +122,19 @@ app.once('browser-window-created', (_e, win) => {
     assert.equal(await exists('#side.open .pv-tab.active[data-rel="report.html"]'), true);
   }
   const toggle = '[data-ws=rail]';
+  const layoutState = () => js(`(() => {
+    const switcher = document.querySelector('.ws-layout');
+    const files = document.querySelector('[data-ws=files]');
+    return {
+      buttons: [...document.querySelectorAll('.ws-layout button')].map(b => b.dataset.ws),
+      pressed: [...switcher.querySelectorAll('[aria-pressed=true]')].map(b => b.dataset.ws),
+      groups: [...document.querySelectorAll('.ws-group.open')].map(g => g.id),
+      tabs: [...document.querySelectorAll('.ws-group')].map(g => g.querySelector('.ws-tab.active')?.dataset.key),
+      x: switcher.getBoundingClientRect().left,
+      filesX: files.getBoundingClientRect().left,
+      filesCount: document.querySelectorAll('[data-ws=files]').length,
+    };
+  })()`);
   const topBar = async host => {
     const layout = await js(`(() => {
       const buttons = document.querySelectorAll('[data-ws=rail]');
@@ -152,6 +165,8 @@ app.once('browser-window-created', (_e, win) => {
       await wait(`${el(toggle)}.getBoundingClientRect().left === 84`);
     }
     await switchTo(0);
+    assert.ok(await exists('[data-ws=right]:disabled'));
+    assert.deepEqual((await layoutState()).pressed, ['left']);
     await wait(el('[data-rel="Papers"]'));
     assert.equal(await exists('[data-rel=".secret"]'), false);
     await click('[data-rel="Papers"]');
@@ -164,9 +179,22 @@ app.once('browser-window-created', (_e, win) => {
     await click(toggle);
     await topBar('#primary-group .ws-head');
     assert.ok(await js(`parseFloat(getComputedStyle(${el('#side .ws-head')}).paddingLeft) < 12`));
-    await click('#side [data-ws=zoom]');
-    await topBar('#side .ws-head');
-    await click('#side [data-ws=zoom]');
+    const initial = await layoutState();
+    assert.deepEqual(initial.buttons, ['left', 'split', 'right']);
+    assert.equal(initial.filesCount, 1);
+    for (const mode of ['split', 'left', 'right', 'left', 'split']) {
+      await click('[data-ws=' + mode + ']');
+      const now = await layoutState();
+      assert.deepEqual(now.pressed, [mode]);
+      assert.deepEqual(now.groups, mode === 'split' ? ['primary-group', 'side'] : [mode === 'right' ? 'side' : 'primary-group']);
+      assert.deepEqual(now.tabs, initial.tabs);
+      assert.equal(now.x, initial.x);
+      await topBar(mode === 'right' ? '#side .ws-head' : '#primary-group .ws-head');
+    }
+    await click('#explorer [data-ws=files]');
+    assert.equal((await layoutState()).filesX, initial.filesX);
+    await click('#side [data-ws=files]');
+    assert.ok(await exists('#explorer [data-ws=files][aria-expanded=true]'));
     await click(toggle);
     await topBar('.library-head');
     await shot('project');
@@ -197,8 +225,27 @@ app.once('browser-window-created', (_e, win) => {
     await shot('pinned');
     win.setSize(960, 680);
     await wait(el('#view-chat.overlay-files'));
-    await click('#explorer [data-hide]');
+    const overlay = await layoutState();
+    assert.ok(await js(`(() => {
+      const right = ${el('[data-ws=right]')}, r = right.getBoundingClientRect();
+      return right.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    })()`));
+    await click('[data-ws=left]');
+    assert.equal((await layoutState()).x, overlay.x);
+    await click('[data-ws=split]');
+    await click('[data-ws=files]');
     await topBar('.library-head');
+    const narrow = await layoutState();
+    assert.equal(narrow.x, overlay.x);
+    await click('[data-ws=right]');
+    assert.equal((await layoutState()).x, narrow.x);
+    await click('[data-ws=split]');
+    assert.deepEqual((await layoutState()).tabs, narrow.tabs);
+    assert.ok(await js(`(() => {
+      const tab = ${el('#side .ws-tab.active')}.getBoundingClientRect();
+      const bar = ${el('#side .ws-tabs')}.getBoundingClientRect();
+      return tab.left >= bar.left - 1 && tab.right <= bar.right + 1;
+    })()`));
     await shot('narrow');
     assert.ok(await js("[...document.querySelectorAll('.ws-group')].every(g => g.scrollWidth <= g.clientWidth+1)"));
     win.setSize(1400, 900);

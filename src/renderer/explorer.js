@@ -11,7 +11,7 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
       <button data-tab="files">Files</button><button data-tab="changes">Changes</button><button data-tab="artifacts" title="Documents you asked to keep, from every session in this project">Artifacts</button>
       <span class="spacer"></span>
       <button class="icon-btn" data-options title="File options">${uiIcon('more')}</button>
-      <button class="icon-btn" data-hide title="Hide file browser">${uiIcon('close')}</button>
+      <button class="icon-btn" data-ws="files" aria-controls="explorer">${uiIcon('panel')}</button>
     </header>
     <div class="tree-tools">
       <select class="input" aria-label="File browser folder"></select>
@@ -47,7 +47,6 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
     const source = fixed || opts[0];
     const view = viewOf(tree, task);
     const changes = view === 'changes', kept = view === 'artifacts';
-    el.hidden = !w.files;
     const key = JSON.stringify([w.files, project?.id, task?.id, view, tree.root, tree.hidden, opts]);
     if (key === signature && !force) return;
     signature = key;
@@ -211,7 +210,7 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
       field.value = ''; save(); render(true);
     };
   }
-  $('[data-hide]').onclick = toggle;
+  $('[data-ws=files]').onclick = toggle;
   $('[data-options]').onclick = e => {
     const { w } = context();
     menu(e, [['Refresh', refresh], [w.tree.hidden ? 'Hide hidden and build files' : 'Show hidden and build files', () => {
