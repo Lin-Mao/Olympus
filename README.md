@@ -23,6 +23,8 @@ Olympus uses the sign-ins you already have, so it runs on your existing subscrip
 
 Click the pencil icon in the sidebar’s top bar for a standalone **New session** (⌘N or Ctrl+N), or use **+** beside a project to start there. The lightning bubble opens **Quick Ask**. The sidebar toggle stays at the left edge of the workspace when the sidebar is closed. **Terminals**, **History** and **Settings** are at the bottom of the sidebar. Search the sidebar by title, project, provider or folder with ⌘K or Ctrl+K. **History** also searches the contents of saved CLI transcripts.
 
+**Quick Ask** (⇧⌘N or Ctrl+Shift+N) can search the web and read public pages when needed. Search terms and URLs may reach external services. Minimize the panel to keep working. A green dot means a reply is in progress, blue marks an unread answer, and red indicates an error. The purple background means you can return to the conversation. Closing the panel discards it. Choose **Save as chat** to keep it in Recents.
+
 The icons at the top right of a session continue it in a terminal, archive it or delete it. **Archive** takes it out of the sidebar, to **Archived** on its project's page, and ends its idle agent process. Sidebar search finds every archived session, also those without a project. Nothing is deleted, and it returns to the list when you send a message or use the same button again. **Delete** removes the conversation and its saved file versions from Olympus for good, and moves attachments to the Trash. Both keep your working files and the transcript the CLI saved.
 
 - Use **+** beside **Projects** to create a project. Its optional folder becomes the default for new sessions and terminals.

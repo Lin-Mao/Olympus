@@ -1,6 +1,18 @@
-#rail #quick-open { color: var(--accent-2); }
-#rail #quick-open:hover, #rail #quick-open[aria-expanded=true] { background: var(--bubble); }
+#rail #quick-open { position: relative; color: var(--accent-2); }
+#app #rail #quick-open:is([aria-expanded=true], [data-status]:not([data-status=empty])) {
+  color: var(--accent-2); background: var(--bubble);
+}
 #rail #quick-open svg { width: 19px; height: 19px; }
+:is(#quick-open, #quick-resume)[data-status=busy] { --quick-dot: var(--ok); }
+:is(#quick-open, #quick-resume)[data-status=unread] { --quick-dot: light-dark(#247bea, #58a6ff); }
+:is(#quick-open, #quick-resume)[data-status=error] { --quick-dot: var(--err); }
+:is(#quick-open, #quick-resume):is([data-status=busy], [data-status=unread], [data-status=error])::after {
+  content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--quick-dot); pointer-events: none;
+}
+#quick-open::after {
+  position: absolute; top: -1px; right: -1px;
+  box-shadow: 0 0 0 1.5px var(--project-bar, var(--bg-2));
+}
 #quick-ask {
   width: min(524px, 92vw); max-height: 86vh; padding: 0; overflow: hidden;
   border-radius: 16px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--text);
@@ -54,14 +66,12 @@
 #quick-ask [data-save] { gap: 6px; margin: -8px 18px 13px auto; font-size: 12.5px; font-weight: 550; color: var(--accent-2); }
 #quick-ask [data-save]:hover { background: var(--bubble); }
 #quick-ask [data-save][hidden] { display: none; }
-#quick-resume:not([hidden]) {
+/* The chat workspace can hide the rail. Keep a way back only in that case. */
+#quick-resume { display: none; }
+.in-workspace.hide-rail #quick-resume:not([hidden]) {
   position: fixed; bottom: 176px; right: 18px; z-index: 24; display: flex; align-items: center;
   gap: 7px; padding: 9px 13px; color: var(--accent-2); background: var(--bg);
   border: 1px solid var(--bubble-line); border-radius: 12px; box-shadow: 0 5px 18px #17182f24;
   font-size: 13px; font-weight: 550; cursor: pointer;
 }
 #quick-resume:hover { border-color: var(--accent-2); }
-#quick-resume:is(.ready, .working) span { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
-#quick-resume:not(.ready, .working) span { display: none; }
-#quick-resume.error span { background: var(--err); }
-#quick-resume.working span { background: var(--accent-2); animation: pulse 1.4s infinite; }

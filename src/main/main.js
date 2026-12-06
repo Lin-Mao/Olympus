@@ -131,7 +131,7 @@ app.whenReady().then(async () => {
   activity = new ActivityStore(dataDir);
   tasks = new TaskManager(dataDir, settings, { activity, trashItem: (p) => shell.trashItem(p) });
   quickAsk = new QuickAsk(tasks, settings);
-  handle('quick:ask', (agent, text) => quickAsk.ask(agent, text));
+  handle('quick:ask', (agent, text) => quickAsk.ask(agent, text, action => send('quick:web', action)));
   handle('quick:stop', () => quickAsk.stop());
   handle('quick:discard', () => quickAsk.discard());
   handle('quick:save', () => quickAsk.save());

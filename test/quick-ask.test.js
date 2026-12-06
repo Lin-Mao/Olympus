@@ -42,6 +42,67 @@ test('temporary questions stay out of the task, event, card and memory paths', a
   assert.equal(fs.existsSync(taskRoot), false);
 });
 
+test('web access is scoped to public pages and source links belong only to the current reply', async t => {
+  let previous;
+  const { quick, tm } = setup(t, async (_agent, prompt, _signal, _settings, web) => {
+    if (previous) {
+      previous.progress('search');
+      return 'No lookup this time.';
+    }
+    previous = web;
+    assert.equal((await web.allowTool('WebSearch', { query: 'example' })).behavior, 'allow');
+    for (const tool of ['Bash', 'Read', 'Write', 'Edit', 'AskUserQuestion']) {
+      assert.equal((await web.allowTool(tool, {})).behavior, 'deny');
+    }
+    for (const url of ['file:///tmp/notes', 'http://localhost', 'http://[::1]/', 'http://127.1', 'https://private.local', 'https://user:pass@example.org']) {
+      assert.equal((await web.allowTool('WebFetch', { url })).behavior, 'deny');
+      web.source(url);
+    }
+    web.progress('read');
+    web.source('https://example.org/guide');
+    web.source('https://example.org/guide');
+    return 'An answer';
+  });
+  const actions = [];
+  const first = await quick.ask('claude', 'read the guide', action => actions.push(action));
+  assert.equal(first, 'An answer\n\n[example.org](https://example.org/guide)');
+  assert.equal(await quick.ask('claude', 'follow up'), 'No lookup this time.');
+  assert.deepEqual(actions, ['read']);
+  assert.deepEqual(tm.list(), []);
+  assert.equal(tm.events(quick.save())[1].text, first);
+});
+
+test('Quick Ask opts into live Codex web access without granting shell, file or history access', async t => {
+  const actions = [];
+  const rpc = Object.assign(new EventEmitter(), {
+    initialize: async () => {}, close() {}, replyError() {},
+    async call(method, params) {
+      if (method === 'thread/start') {
+        assert.equal(params.ephemeral, true);
+        assert.deepEqual(params.environments, []);
+        assert.equal(params.sandbox, 'read-only');
+        return { thread: { id: 't', ephemeral: true } };
+      }
+      const item = { type: 'webSearch', action: { type: 'openPage', url: 'https://example.org/test' } };
+      this.emit('notification', 'item/started', { item });
+      this.emit('notification', 'item/completed', { item });
+      this.emit('notification', 'item/completed', { item: { type: 'agentMessage', text: '[Guide](https://example.org/test)' } });
+      this.emit('notification', 'turn/completed', { turn: { status: 'completed' } });
+    },
+  });
+  const { quick } = setup(t, (_agent, prompt, signal, _settings, web) => runCodex(prompt, {
+    bin: 'codex', isolated: true, web, signal,
+    rpcFactory: (_bin, { args }) => {
+      for (const flag of ['web_search="live"', 'features.shell_tool=false', 'features.view_image=false', 'history.persistence="none"', 'features.memories=false']) {
+        assert.ok(args.includes(flag), flag);
+      }
+      return rpc;
+    },
+  }));
+  assert.equal(await quick.ask('codex', 'read this', action => actions.push(action)), '[Guide](https://example.org/test)');
+  assert.deepEqual(actions, ['read']);
+});
+
 test('discard rejects a late reply without disturbing a new request', async t => {
   const pending = [];
   const { quick, tm } = setup(t, (_agent, _prompt, signal) => new Promise(resolve => pending.push({ resolve, signal })));
@@ -112,7 +173,10 @@ test('Codex must confirm ephemeral mode before the question can be sent', async 
         this.emit('notification','turn/completed',{ turn: { status: 'completed' } });
       },
     });
-    const answer = runCodex('my question', { bin: 'codex', system: 'Answer', isolated: true, rpcFactory: () => rpc });
+    const answer = runCodex('my question', { bin: 'codex', system: 'Answer', isolated: true, rpcFactory: (_bin, { args }) => {
+      assert.ok(args.includes('web_search="disabled"'));
+      return rpc;
+    } });
     if (ephemeral) assert.equal(await answer, 'Hello');
     else await assert.rejects(answer, /temporary thread/);
     assert.equal(calls.includes('turn/start'), ephemeral);

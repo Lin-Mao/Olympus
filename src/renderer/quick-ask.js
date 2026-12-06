@@ -8,14 +8,27 @@ const bookmark = '<svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><pa
 export function mountQuickAsk({ api, state, toast }) {
   const open = document.querySelector('#quick-open');
   open.innerHTML = bolt;
-  open.title = 'Quick Ask (' + (navigator.platform.startsWith('Mac') ? '⇧⌘N' : 'Ctrl+Shift+N') + ')';
+  const shortcut = navigator.platform.startsWith('Mac') ? '⇧⌘N' : 'Ctrl+Shift+N';
   const resume = document.createElement('button');
   resume.id = 'quick-resume';
-  resume.hidden = true;
-  resume.innerHTML = bolt + 'Quick Ask<span></span>';
+  resume.innerHTML = bolt + 'Quick Ask';
   document.body.append(resume);
   let panel;
   let restoreSelection;
+
+  // Only one entry is visible at a time. Neither its tooltip nor its accessible
+  // name should expose the contents of a temporary chat.
+  function indicate(status) {
+    const label = { empty: '', busy: 'Working', unread: 'New reply', read: 'Resume conversation', error: 'Error' }[status];
+    const name = label ? 'Quick Ask · ' + label : 'Quick Ask';
+    for (const button of [open, resume]) {
+      button.dataset.status = status;
+      button.title = name + ' (' + shortcut + ')';
+      button.setAttribute('aria-label', name);
+    }
+    resume.hidden = !panel || panel.open || status === 'empty';
+  }
+  indicate('empty');
 
   function hide() {
     panel.close();
@@ -29,7 +42,7 @@ export function mountQuickAsk({ api, state, toast }) {
     if (!panel) panel = createPanel();
     if (panel.open) {
       hide();
-      resume.hidden = false;
+      panel.querySelector('textarea').oninput();
     } else {
       const editor = document.activeElement;
       if (editor instanceof HTMLTextAreaElement || (editor instanceof HTMLInputElement && editor.selectionStart != null)) {
@@ -41,21 +54,24 @@ export function mountQuickAsk({ api, state, toast }) {
           editor.scrollLeft = scrollLeft;
         };
       }
-      resume.hidden = true;
+      const unread = open.dataset.status === 'unread';
       open.setAttribute('aria-expanded', 'true');
       panel.showModal();
       const field = panel.querySelector('textarea');
       field.focus({ preventScroll: true });
       field.oninput();
       const last = panel.querySelector('.quick-thread .md:last-child');
-      if (last && resume.classList.contains('ready')) last.scrollIntoView({ block: 'nearest' });
-      resume.classList.remove('ready', 'error');
+      if (last && unread) last.scrollIntoView({ block: 'nearest' });
     }
   }
   // Retain the original editor as the dialog's focus return target.
   open.onmousedown = resume.onmousedown = e => e.preventDefault();
   open.onclick = resume.onclick = toggle;
   api.workspace.onShortcut(input => { if (input.key === 'n' && input.shiftKey) toggle(); });
+  api.quickAsk.onWeb(action => {
+    const progress = panel?.querySelector('.quick-thinking');
+    if (progress) progress.textContent = action === 'read' ? 'Reading webpage…' : 'Searching the web…';
+  });
 
   function createPanel() {
     const dialog = document.createElement('dialog');
@@ -83,13 +99,14 @@ export function mountQuickAsk({ api, state, toast }) {
     const error = get('.quick-error');
     const send = get('.send-btn');
     const save = get('[data-save]');
-    let busy = false, saving = false, answered = false;
+    let busy = false, saving = false, answered = false, stopped = false, unread = false;
     select.value = state.settings?.defaultAgent === 'codex' ? 'codex' : 'claude';
     select.onchange = () => {
       get('.quick-provider span').innerHTML = agentIcon(select.value) + select.selectedOptions[0].text;
     };
     select.onchange();
     function sync() {
+      if (dialog.open) unread = false;
       send.disabled = saving || (!busy && !field.value.trim());
       send.dataset.icon = busy ? 'stop' : 'send';
       send.innerHTML = busy ? '' : uiIcon('send');
@@ -102,7 +119,10 @@ export function mountQuickAsk({ api, state, toast }) {
       save.hidden = !answered || busy;
       save.disabled = saving;
       get('[data-close]').disabled = saving;
-      resume.classList.toggle('working', busy);
+      if (busy) indicate('busy');
+      else if (error.textContent) indicate('error');
+      else if (unread) indicate('unread');
+      else indicate(answered || field.value.trim() ? 'read' : 'empty');
       if (dialog.open) {
         field.style.height = 'auto';
         field.style.height = Math.min(field.scrollHeight, 120) + 'px';
@@ -112,8 +132,7 @@ export function mountQuickAsk({ api, state, toast }) {
       if (dialog.open) hide();
       dialog.remove();
       panel = null;
-      resume.hidden = true;
-      resume.classList.remove('working', 'ready', 'error');
+      indicate('empty');
       open.setAttribute('aria-expanded', 'false');
     }
     function discard() {
@@ -141,6 +160,7 @@ export function mountQuickAsk({ api, state, toast }) {
     field.oninput = sync;
     send.onclick = async () => {
       if (busy) {
+        stopped = true;
         await api.quickAsk.stop().catch(err => { error.textContent = err.message; });
         return;
       }
@@ -154,6 +174,7 @@ export function mountQuickAsk({ api, state, toast }) {
       thread.append(user, reply);
       field.value = '';
       error.textContent = '';
+      stopped = false;
       busy = true;
       sync();
       thread.scrollTop = thread.scrollHeight;
@@ -161,6 +182,7 @@ export function mountQuickAsk({ api, state, toast }) {
         const answer = await api.quickAsk.ask(select.value, question);
         if (panel !== dialog) return;
         answered = true;
+        unread = !dialog.open;
         reply.className = 'md';
         reply.innerHTML = renderMarkdown(answer);
       } catch (err) {
@@ -168,7 +190,7 @@ export function mountQuickAsk({ api, state, toast }) {
         user.remove();
         reply.remove();
         field.value = question;
-        error.textContent = err.message;
+        error.textContent = stopped ? '' : err.message;
       } finally {
         if (panel === dialog) {
           busy = false;
@@ -176,9 +198,6 @@ export function mountQuickAsk({ api, state, toast }) {
           if (dialog.open) {
             if (document.activeElement === send) field.focus();
             reply.scrollIntoView({ block: 'nearest' });
-          } else {
-            resume.classList.add('ready');
-            resume.classList.toggle('error', !!error.textContent);
           }
         }
       }
