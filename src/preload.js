@@ -57,6 +57,14 @@ contextBridge.exposeInMainWorld('olympus', {
     browse: (id, options) => call('workspace:browse', id, options),
     stamp: (id, rel) => call('workspace:stamp', id, rel),
   },
+  artifacts: {
+    list: () => call('artifacts:list'),
+    add: (scope, rel, sessionId) => call('artifacts:add', scope, rel, sessionId),
+    move: (id, sessionId) => call('artifacts:move', id, sessionId),
+    remove: (id) => call('artifacts:remove', id),
+    opened: (id) => call('artifacts:opened', id),
+    onUpdate: (fn) => on('artifacts:update', fn),
+  },
   projects: {
     list: () => call('projects:list'),
     save: (input) => call('projects:save', input),

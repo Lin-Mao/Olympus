@@ -55,6 +55,7 @@ const LINES = {
   restore: '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M12 17v-5m-2.5 2.5L12 12l2.5 2.5"/>',
   trash: '<path d="M4 7h16M9.5 7V5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v2M6 7l.8 11.2A2 2 0 0 0 8.8 20h6.4a2 2 0 0 0 2-1.8L18 7M10 11v5M14 11v5"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>',
+  keep: '<path d="M7.5 4h9A1.5 1.5 0 0 1 18 5.5V20l-6-4-6 4V5.5A1.5 1.5 0 0 1 7.5 4Z"/>',
   quote: '<path stroke="none" fill="currentColor" d="M4 19c2-1.5 3.1-3.4 3-5.5A4 4 0 1 1 11 9c0 5-2.3 8.9-6.1 11.3Zm10 0c2-1.5 3.1-3.4 3-5.5A4 4 0 1 1 21 9c0 5-2.3 8.9-6.1 11.3Z"/>',
 };
 export const uiIcon = (name, cls = '') => `<svg class="ui-ico ${cls}" viewBox="0 0 24 24" aria-hidden="true">${LINES[name]}</svg>`;
@@ -88,7 +89,7 @@ const FINDER = navigator.platform.startsWith('Mac') ? 'Show in Finder' : 'Show i
 const HAS_SOURCE = new Set(['html', 'markdown', 'svg', 'mermaid', 'csv']);
 
 // One isolated document viewer per group. Reading position belongs to its tab.
-export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, save, focus, primary }) {
+export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, save, focus, primary, kept, keep }) {
   let item = null;
   let id = null;
   let askBtn = null;
@@ -196,6 +197,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
       <span class="pv-updated ${updated ? 'show' : ''}" role="status">Updated</span>
       <span class="spacer"></span>
       <button class="icon-btn" data-reload title="Reload" aria-label="Reload">${uiIcon('reload')}</button>
+      ${onDisk && !isUpload(it.rel) ? `<button class="icon-btn pv-keep" data-keep aria-pressed="${!!kept(it)}" title="${kept(it) ? 'In Artifacts. Click to remove' : 'Add to Artifacts'}" aria-label="Keep in Artifacts">${uiIcon('keep')}</button>` : ''}
       ${onDisk ? `<button class="icon-btn" data-ext title="Open in its default app" aria-label="Open in its default app">${uiIcon('external')}</button>` : ''}
       <span class="pv-more">
         <button class="icon-btn" data-menu="more" title="More" aria-label="More" aria-haspopup="menu" aria-expanded="false">${uiIcon('more')}</button>
@@ -213,6 +215,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
       const p = await attempt(() => api.preview.exportPdf(id, it.rel, s.v));
       if (p) toast(`Saved ${p.split('/').pop()}`);
     };
+    if ($('[data-keep]')) $('[data-keep]').onclick = () => keep(it);
     if (onDisk) {
       $('[data-ext]').onclick = () => api.openPath(fileOnDisk(t, it.rel));
       $('[data-reveal]').onclick = () => { closeMenus(); api.reveal(fileOnDisk(t, it.rel)); };
@@ -345,7 +348,10 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
   });
   document.addEventListener('mousedown', (e) => { if (askBtn && !askBtn.contains(e.target)) hideAsk(); });
 
-  return { show, changed };
+  // Whether the file is in Artifacts may have changed, and with it which versions there are.
+  const refreshBar = () => { if (item) { renderBar(); loadVersions(); } };
+
+  return { show, changed, refreshBar };
 }
 
 function agoText(ms) {

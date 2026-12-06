@@ -20,6 +20,7 @@ function instructions(task) {
   if (task.addDirs?.length) parts.push('Additional folders selected by the user: ' + JSON.stringify(task.addDirs));
   if (task.projectContext) parts.push(task.projectContext);
   if (task.memoryInstructions) parts.push(task.memoryInstructions);
+  if (task.shelfContext) parts.push(task.shelfContext);
   if (task.autonomy === 'read') parts.push('Read-only permission is active. Do not change files. Explain proposed changes in your reply.');
   return parts.join('\n\n');
 }

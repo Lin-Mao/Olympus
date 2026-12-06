@@ -86,9 +86,10 @@
 .ask-btn .ui-ico { width: 15px; height: 15px; }
 .ask-btn:hover { background: color-mix(in srgb, var(--accent) 9%, var(--bg)); border-color: var(--accent-2); }
 
-@container side (max-width: 430px) {
+@container side (max-width: 470px) {
   .pv-updated, .pv-pill > .ui-ico:first-child { display: none; }
   .pv-bar { gap: 2px; }
+  .pv-bar .icon-btn { width: 26px; }
   .pv-view button { padding: 3px 7px; }
   .pv-pill { padding: 0 3px 0 6px; gap: 2px; }
   .pv-ver { position: static; }   /* its menu lines up with the pane, which has no room further right */
@@ -118,3 +119,6 @@
 .image-stage [role=alert] { margin: auto; color: var(--text-2); }
 .image-nav[hidden] { display: none; }
 .image-nav { margin-right: 10px; }
+
+.pv-keep[aria-pressed=true] { color: var(--accent-2); }
+.pv-keep[aria-pressed=true] svg { fill: currentColor; }

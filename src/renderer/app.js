@@ -28,6 +28,7 @@ const state = {
   info: null,
   settings: null,
   tasks: new Map(),
+  shelf: new Map(),           // documents in Artifacts, by id
   events: new Map(),          // conversation id -> events[]
   projects: [],
   conv: { selected: 'new' },
@@ -417,7 +418,7 @@ const sending = new Set();
 const justSent = new Set();    // conversations whose next message should be scrolled to (follow.js)
 function draftKey(pid) { return 'new:' + (pid || ''); }
 const workspace = createWorkspace({
-  api, state, library, toast, attempt, createChatPane, setView, loadEvents,
+  api, state, library, toast, attempt, createChatPane, setView, loadEvents, modal, ago,
   draft: pid => state.newSessions.get(pid) || makeDraft(pid),
 });
 quoteSelection();
@@ -584,9 +585,10 @@ function createChatPane(main, pane) {
       if (saved) toast(saved.archived ? 'Archived. Find it at the bottom of the sidebar.' : 'Back in the session list.');
     };
     $('#c-del').onclick = () => {
+      const kept = [...state.shelf.values()].filter((a) => a.sessionId === t.id).length;
       const confirmation = modal('Delete conversation?', `
       <p>“${esc(t.title)}” and its saved file versions will be deleted from Olympus. This cannot be undone.</p>
-      <p class="muted">Attachments go to the Trash.${t.worktree?.removed ? '' : ` Files in <code>${esc(tilde(t.cwd))}</code> are kept.`} ${agentLabel(t.agent)}’s own transcript stays in History.${t.archived ? '' : ' To only clear it from the sidebar, archive it instead.'}</p>
+      <p class="muted">Attachments go to the Trash.${t.worktree?.removed ? '' : ` Files in <code>${esc(tilde(t.cwd))}</code> are kept.`} ${agentLabel(t.agent)}’s own transcript stays in History.${t.archived ? '' : ' To only clear it from the sidebar, archive it instead.'}${kept ? ` ${kept === 1 ? 'Its document' : `Its ${kept} documents`} in Artifacts will stay, with every version.` : ''}</p>
       <div data-affected></div>`, {
         okLabel: 'Delete', danger: true,
         onOk: async back => (await attempt(async () => {
@@ -606,6 +608,10 @@ function createChatPane(main, pane) {
     thread.el.dataset.memoryTask = t.id;
     thread.updateTokens = mountSessionTokens($('#session-tokens'));
     thread.updateTokens(t);
+    thread.el.oncontextmenu = (e) => {
+      const card = e.target.closest('[data-rel]');
+      if (card) workspace.fileMenu(e, t.id, card.dataset.rel);
+    };
     thread.refreshMarks = turnMarks(thread.el, $('#turn-marks'));
     renderTimeline(thread);
     mountComposer(t);
@@ -1143,7 +1149,7 @@ function createChatPane(main, pane) {
     const title = file.split('/').pop();
     const kind = kindOf(file);
     return {
-      kind, title, get: api.preview.thumb,
+      kind, title, rel: file, get: api.preview.thumb,
       file: () => ({ id: th.id, rel: file, v: turn.files.get(file)?.version }),
       open: () => workspace.fromChat(th.id, { rel: file, kind, title }),
     };
@@ -1216,7 +1222,7 @@ function createChatPane(main, pane) {
       case 'artifact':
         th.turn.files.set(ev.rel, ev);
         node = div('ev', `
-          <button class="artifact-card">
+          <button class="artifact-card" data-rel="${esc(ev.rel)}">
             <span class="art-ico">${kindIcon(ev.fileKind)}</span>
             <span class="art-text"><span class="art-name">${esc(ev.rel)}</span><span class="art-meta">${kindLabel(ev.fileKind)} · ${ev.version > 1 ? `version ${ev.version}` : 'new'}</span></span>
             <span class="art-open">Open</span>
@@ -1247,7 +1253,7 @@ function createChatPane(main, pane) {
       }
       case 'note':
         if (ev.imported) { steps.addStep({ ...ev, kind: 'raw' }); break; }   // a tool call from the CLI's transcript
-        role = 'aside';
+        if (!ev.keep) role = 'aside';
         node = div('ev note', esc(ev.text)); break;
       case 'error':
         node = div('ev error', esc(ev.text)); break;
@@ -2022,6 +2028,8 @@ api.onOpen(({ id }) => {
 // Boot
 // =====================================================================
 
+function setShelf(rows) { state.shelf = new Map(rows.map((a) => [a.id, a])); }
+
 (async function boot() {
   decorateIcons();
   // Model names for the message box and the Live view (read from the on-disk cache when fresh).
@@ -2040,7 +2048,9 @@ api.onOpen(({ id }) => {
   renderAttention();
   state.usage = await attempt(() => api.usage.get()) || null;
   renderUsage();
+  setShelf(await attempt(() => api.artifacts.list()) || []);
   workspace.start();
+  api.artifacts.onUpdate((rows) => { setShelf(rows); workspace.shelfChanged(); });
   if (!state.info.agents?.claude && !state.info.agents?.codex) {
     toast('Neither claude nor codex was found. Check Settings.', true);
   }

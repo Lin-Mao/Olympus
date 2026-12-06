@@ -11,6 +11,7 @@
 //   "files ..."    -> makes five files and talks about some of them, with a page in the reply
 //   "tall ..."     -> a flowchart much taller than the screen
 //   "work ..."     -> several steps with notes between them, one stage per next()
+//   "mark FILE ..." -> a reply that asks Olympus to put FILE in Artifacts
 //   anything else  -> answers right away
 const { EventEmitter } = require('events');
 const crypto = require('crypto');
@@ -123,6 +124,9 @@ class FakeSession extends EventEmitter {
     } else if (/^tall/i.test(text)) {
       turn.replyText = 'Steps:\n\n```mermaid\nflowchart TD\n' + Array.from({ length: 14 }, (_, i) => `  S${i}[Step ${i}] --> S${i + 1}[Step ${i + 1}]`).join('\n') + '\n```';
       setTimeout(reply, 30);
+    } else if (/^mark /i.test(text)) {
+      turn.replyText = `Here it is.\n\n<!-- olympus-artifact: ${/^mark ([^\s:]+)/i.exec(text)[1]} -->`;
+      setTimeout(reply, 10);
     } else if (/^work/i.test(text)) {
       this.work(turn, reply, /fail/i.test(text));
     } else {

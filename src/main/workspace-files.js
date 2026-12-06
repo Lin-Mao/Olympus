@@ -8,6 +8,10 @@ function workspaceRoot(tasks, id) {
     const p = tasks.projects.items.find(p => p.id === id.slice(8));
     return p?.cwd ? { cwd: p.cwd, project: true } : null;
   }
+  if (id.startsWith('artifact-')) {
+    const a = tasks.shelf?.get(id);
+    return a && fs.existsSync(a.cwd) ? { cwd: a.cwd } : null;
+  }
   if (!/^[0-9a-f-]{36}$/.test(id)) return null;
   const t = tasks.get(id);
   return t?.cwd && t.cwd !== tasks.chatDir && !t.worktree?.removed ? t : null;
@@ -90,6 +94,9 @@ function previewRoot(tasks, id, rel) {
   if (keep?.files.has(rel) && keep.files.get(rel) === resolveInside(keep.cwd, rel)) {
     return { cwd: keep.cwd, project: true };
   }
+  // An artifact whose folder is gone still has its saved versions.
+  const a = tasks.shelf?.get(id);
+  if (a) return { archived: true, cwd: a.cwd };
   // Removed worktrees may still have their own uploads and historical snapshots.
   const t = tasks.get(id);
   return t ? { uploadsDir: t.uploadsDir, archived: true, cwd: t.cwd } : null;

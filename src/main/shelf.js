@@ -1,0 +1,192 @@
+// Artifacts in the sense the user means: the few documents of a project worth coming back to. (The
+// `artifact` events and versions in artifacts.js are every file a session makes.)
+//
+// A file gets here only when the user asks for it, in the chat or from a menu. Each belongs to one
+// session, where it is worked on. Records are in artifacts.json. Saved versions are in
+// artifacts/<id>/versions, apart from the session's own, so that they outlive it.
+const crypto = require('crypto');
+const { EventEmitter } = require('events');
+const fs = require('fs');
+const path = require('path');
+const { kindOf, relInside, resolveInside } = require('./artifacts');
+
+const PREFIX = 'artifact-';
+const WORKING = new Set(['running', 'waiting', 'stopping']);
+
+// How an agent passes on the user's request: lines like this at the very end of a reply.
+const MARK = /(?:(?:^|\n)[ \t]*<!--[ \t]*olympus-artifact:[^\n]*?-->[ \t]*)+\s*$/;
+// Words the user has for it. An agent that adds something nobody asked for is not believed.
+const ASKED = /artifact|成果|产物|工件/i;
+const PROMPT = 'Olympus keeps a short list called Artifacts: documents the user wants to come back to. Never add to it on your own, and writing a report or document is not a request to add it. '
+  + 'Only when the user explicitly asks to put a file in Artifacts, end that reply with one line per file, exactly <!-- olympus-artifact: PATH -->. Olympus removes the line and shows that the file was added.';
+
+function takeMarks(text) {
+  const found = MARK.exec(text || '');
+  if (!found) return { text, files: [] };
+  const files = [...found[0].matchAll(/olympus-artifact:\s*(.*?)\s*-->/g)].map((m) => m[1].replace(/^[`"']|[`"']$/g, '')).filter(Boolean);
+  return { text: text.slice(0, found.index).trimEnd(), files };
+}
+
+const isFile = (p) => !!p && !!fs.statSync(p, { throwIfNoEntry: false })?.isFile();
+const within = (root, p) => { const r = path.relative(root, p); return !r.startsWith('..') && !path.isAbsolute(r); };
+
+class Shelf extends EventEmitter {
+  constructor(dataDir, tasks) {
+    super();
+    this.file = path.join(dataDir, 'artifacts.json');
+    this.tasks = tasks;
+    this.store = tasks.artifacts;
+    this.items = fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, 'utf8')) : [];
+    this.seen = new Map();   // id -> size and time of the file when it was last compared
+  }
+
+  write(items = this.items) {
+    fs.writeFileSync(this.file + '.tmp', JSON.stringify(items, null, 2), { mode: 0o600 });
+    fs.renameSync(this.file + '.tmp', this.file);
+    this.items = items;
+    this.emit('update', this.rows());
+  }
+
+  get(id) { return this.items.find((a) => a.id === id) || null; }
+  must(id) {
+    const a = this.get(id);
+    if (!a) throw new Error('This file is no longer in Artifacts.');
+    return a;
+  }
+
+  // A conversation's project is the artifact's project; without one it stays where it was.
+  project(a) {
+    const t = this.tasks.get(a.sessionId);
+    if (t) return t.projectId || null;
+    return this.tasks.projects.items.some((p) => p.id === a.projectId) ? a.projectId : null;
+  }
+
+  rows() {
+    return this.items.map((a) => ({
+      ...a, projectId: this.project(a), path: path.join(a.cwd, a.rel), kind: kindOf(a.rel),
+      missing: !isFile(resolveInside(a.cwd, a.rel)), versions: this.store.versions(a.id, a.rel).map((v) => v.n),
+    })).sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  list() { this.sync(); return this.rows(); }
+
+  // Folders a conversation works in. The first one that has the file becomes its root.
+  roots(t) { return [t.cwd, ...(t.addDirs || []), this.tasks.projects.items.find((p) => p.id === t.projectId)?.cwd].filter(Boolean); }
+
+  // sessionId: the conversation it will belong to. Returns { item, added }.
+  add(sessionId, file, cwd) {
+    const t = this.tasks.get(sessionId);
+    const roots = cwd ? [cwd] : t ? this.roots(t) : [];
+    const root = roots.find((dir) => isFile(resolveInside(dir, relInside(dir, file))));
+    if (!root) throw new Error(`${path.basename(file)} was not found in this session’s folders.`);
+    const rel = relInside(root, file);
+    const real = resolveInside(root, rel);
+    const old = this.items.find((a) => resolveInside(a.cwd, a.rel) === real);
+    if (old) return { item: old, added: false };
+    const item = { id: PREFIX + crypto.randomUUID(), sessionId: t?.id || null, projectId: t?.projectId || null, cwd: root, rel, addedAt: Date.now(), updatedAt: Date.now() };
+    if (!t) item.projectId = this.tasks.projects.items.find((p) => p.cwd === root)?.id || null;
+    if (t) this.store.adopt(t.id, relInside(t.cwd, real), item.id, rel);
+    this.store.snapshot(item.id, root, rel, { any: true });
+    this.write([item, ...this.items]);
+    return { item, added: true };
+  }
+
+  move(id, sessionId) {
+    const t = this.tasks.must(sessionId);
+    Object.assign(this.must(id), { sessionId: t.id, projectId: t.projectId || null, notice: undefined });
+    this.write();
+  }
+
+  // Only the entry and its saved versions. The file itself stays.
+  remove(id) {
+    this.must(id);
+    this.write(this.items.filter((a) => a.id !== id));
+    fs.rmSync(path.dirname(this.store.dir(id)), { recursive: true, force: true });
+    this.seen.delete(id);
+  }
+
+  opened(id) {
+    const a = this.get(id);
+    if (a?.notice) { delete a.notice; this.write(); }
+  }
+
+  // The conversation is being deleted: its artifacts stay, with every version.
+  release(sessionId) {
+    const own = this.items.filter((a) => a.sessionId === sessionId);
+    if (!own.length) return;
+    this.sync();
+    for (const a of own) Object.assign(a, { projectId: this.project(a), sessionId: null });
+    this.write();
+  }
+
+  // Save a version of whatever changed. `turn`: the conversation whose turn this is, if any.
+  sync(turn = null) {
+    let dirty = false;
+    for (const a of this.items) {
+      dirty = this.relocate(a) || dirty;
+      const real = resolveInside(a.cwd, a.rel);
+      const st = real && fs.statSync(real, { throwIfNoEntry: false });
+      if (!st?.isFile()) continue;
+      const stamp = `${st.size}/${st.mtimeMs}`;
+      if (this.seen.get(a.id) === stamp) continue;
+      this.seen.set(a.id, stamp);
+      if (!this.store.snapshot(a.id, a.cwd, a.rel, { any: true })) continue;
+      const by = this.writer(a, real, turn);
+      a.updatedAt = Date.now();
+      if (by && by.id === a.sessionId) delete a.notice;
+      else if (a.sessionId) a.notice = { by: by?.title || null };   // say so; the version before it is kept
+      dirty = true;
+    }
+    if (dirty) this.write();
+  }
+
+  // Whose work a change most likely is: its own session's when that is busy, else another one's here.
+  writer(a, real, turn) {
+    const busy = [turn, ...this.tasks.tasks.values()].filter((t) => t && (t === turn || WORKING.has(t.status)));
+    return busy.find((t) => t.id === a.sessionId) || busy.find((t) => this.roots(t).some((dir) => { try { return within(fs.realpathSync(dir), real); } catch { return false; } }));
+  }
+
+  // A merged worktree is gone, but its files are in the folder it came from.
+  relocate(a) {
+    const w = this.tasks.get(a.sessionId)?.worktree;
+    if (!w?.removed || !within(w.root, a.cwd)) return false;
+    const cwd = path.join(w.source, path.relative(w.root, a.cwd));
+    if (!isFile(resolveInside(cwd, a.rel))) return false;
+    a.cwd = cwd;
+    return true;
+  }
+
+  // ---------- what agents are told and what they ask for ----------
+
+  context(t) {
+    const others = this.items.filter((a) => a.sessionId && a.sessionId !== t.id && this.roots(t).some((dir) => within(dir, path.join(a.cwd, a.rel)))).slice(0, 40);
+    if (!others.length) return PROMPT;
+    return `${PROMPT}\nThese Artifacts are worked on in other conversations. You may read them, but do not change them unless the user explicitly asks you to: ${JSON.stringify(others.map((a) => path.join(a.cwd, a.rel)))}`;
+  }
+
+  // Take the request out of a reply. Returns what to say in the conversation, one line per file.
+  take(t, ev, done) {
+    const { text, files } = takeMarks(ev.text);
+    ev.text = text;
+    const fresh = files.filter((f) => !done.has(f));
+    if (!fresh.length) return [];
+    const asked = this.asked(t);
+    return fresh.map((f) => {
+      done.add(f);
+      const name = path.basename(f);
+      if (!asked) return `Not added to Artifacts: ${name}. To keep it there, choose Add to Artifacts in its menu.`;
+      try { return `${this.add(t.id, path.resolve(t.cwd, f)).added ? 'Added to Artifacts' : 'Already in Artifacts'}: ${name}`; }
+      catch (err) { return `Not added to Artifacts: ${err.message}`; }
+    });
+  }
+
+  // Did the user ask, in this turn or by agreeing to what the last reply proposed?
+  asked(t) {
+    const events = this.tasks.events(t.id);
+    const start = events.findLastIndex((e) => e.kind === 'user' && !e.steered);
+    const before = events.slice(0, Math.max(0, start)).findLast((e) => e.kind === 'text');
+    return [before, ...events.slice(Math.max(0, start)).filter((e) => e.kind === 'user')].some((e) => ASKED.test(e?.text || ''));
+  }
+}
+
+module.exports = { Shelf, takeMarks, PREFIX };

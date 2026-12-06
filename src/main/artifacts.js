@@ -68,7 +68,10 @@ function resolveInside(cwd, rel) {
 class ArtifactStore {
   constructor(tasksDir) { this.tasksDir = tasksDir; }
 
-  dir(id) { return path.join(this.tasksDir, id, 'versions'); }
+  // Documents in Artifacts keep their versions apart from any conversation (shelf.js).
+  dir(id) {
+    return id.startsWith('artifact-') ? path.join(path.dirname(this.tasksDir), 'artifacts', id, 'versions') : path.join(this.tasksDir, id, 'versions');
+  }
 
   index(id) {
     try { return JSON.parse(fs.readFileSync(path.join(this.dir(id), 'index.json'), 'utf8')); } catch { return { files: {} }; }
@@ -81,11 +84,12 @@ class ArtifactStore {
 
   // Record the current contents of a file as a new version if it changed.
   // Returns { rel, kind, version, versions, size } for a new version, or null.
-  snapshot(id, cwd, p) {
+  // any: also files Olympus cannot preview, such as Word documents.
+  snapshot(id, cwd, p, { any = false } = {}) {
     const rel = relInside(cwd, p);
     if (!rel) return null;
     const kind = kindOf(rel);
-    if (!kind) return null;
+    if (!kind && !any) return null;
     const abs = resolveInside(cwd, rel);
     let st;
     try { st = fs.statSync(abs); } catch { return null; }
@@ -104,6 +108,17 @@ class ArtifactStore {
     if (list.length > MAX_VERSIONS) list.splice(0, list.length - MAX_VERSIONS);
     this.writeIndex(id, idx);
     return { rel, kind, version: n, versions: list.length, size: st.size };
+  }
+
+  // Copy the versions of one file to another owner.
+  adopt(from, rel, to, toRel) {
+    const list = rel && this.index(from).files[rel];
+    if (!list?.length) return;
+    fs.mkdirSync(this.dir(to), { recursive: true });
+    const kept = list.filter((v) => { try { fs.copyFileSync(path.join(this.dir(from), v.blob), path.join(this.dir(to), v.blob)); return true; } catch { return false; } });
+    const idx = this.index(to);
+    idx.files[toRel] = kept;
+    this.writeIndex(to, idx);
   }
 
   versions(id, rel) {

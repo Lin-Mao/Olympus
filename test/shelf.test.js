@@ -1,0 +1,147 @@
+// Artifacts: the documents a user asked to keep (src/main/shelf.js).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { TaskManager } = require('../src/main/tasks');
+const { takeMarks } = require('../src/main/shelf');
+const { previewRoot } = require('../src/main/workspace-files');
+const { claudeOptions, codexPolicy } = require('../src/main/sessions/policy');
+const fake = require('./fixtures/fake-session');
+
+function setup(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-shelf-'));
+  const cwd = path.join(dir, 'Work');
+  fs.mkdirSync(cwd);
+  const load = () => {
+    const tm = new TaskManager(dir, { get: () => ({ taskRoot: path.join(dir, 'Olympus'), maxParallel: 3, defaultAutonomy: 'edits' }) }, { sessionFactory: fake.createSession });
+    t.after(() => tm.stopAll());
+    return tm;
+  };
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return { dir, cwd, load, tm: load() };
+}
+async function done(tm, task) {
+  for (let i = 0; tm.get(task.id).status !== 'done' && i < 400; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(tm.get(task.id).status, 'done');
+  return task;
+}
+const read = (tm, a, n) => fs.readFileSync(tm.artifacts.versionPath(a.id, a.rel, n), 'utf8');
+const notes = (tm, t) => tm.events(t.id).filter((e) => e.kind === 'note').map((e) => e.text);
+
+test('the request is only read at the very end of a reply and never shown', () => {
+  assert.deepEqual(takeMarks('Done.\n\n<!-- olympus-artifact: a b.md -->\n<!-- olympus-artifact: `c.pdf` -->\n'), { text: 'Done.', files: ['a b.md', 'c.pdf'] });
+  const code = 'Write:\n```\n<!-- olympus-artifact: a.md -->\n```\nat the end.';
+  assert.deepEqual(takeMarks(code), { text: code, files: [] });
+  assert.deepEqual(takeMarks('Plain'), { text: 'Plain', files: [] });
+});
+
+test('a file is added when the user asks for it, and not because the agent wants to', async (t) => {
+  const { tm, cwd } = setup(t);
+  fs.writeFileSync(path.join(cwd, 'report.md'), 'one');
+  const task = await done(tm, tm.create({ cwd, prompt: 'mark report.md after writing a report' }));
+  assert.deepEqual(tm.shelf.list(), []);
+  assert.match(notes(tm, task)[0], /^Not added to Artifacts: report\.md\. To keep it/);
+  assert.ok(tm.events(task.id).every((e) => !/olympus-artifact/.test(e.text || '') || e.kind === 'user'));
+
+  tm.send(task.id, 'mark report.md: put it in Artifacts');
+  await new Promise((r) => setTimeout(r, 20));
+  await done(tm, task);
+  const [a] = tm.shelf.list();
+  assert.deepEqual([a.rel, a.sessionId, a.versions, a.missing], ['report.md', task.id, [1], false]);
+  assert.equal(notes(tm, task).at(-1), 'Added to Artifacts: report.md');
+  assert.equal(notes(tm, task).length, 2);
+
+  tm.send(task.id, 'mark nothing.md for Artifacts');
+  await new Promise((r) => setTimeout(r, 20));
+  await done(tm, task);
+  assert.match(notes(tm, task).at(-1), /nothing\.md was not found/);
+});
+
+test('a memory proposal and a request for Artifacts can end the same reply, in either order', async (t) => {
+  const { tm, cwd } = setup(t);
+  fs.writeFileSync(path.join(cwd, 'a.md'), 'a');
+  fs.writeFileSync(path.join(cwd, 'b.md'), 'b');
+  const task = await done(tm, tm.create({ cwd, prompt: 'Put both in Artifacts' }));
+  const entry = tm.live.get(task.id);
+  entry.memoryInstructions = require('../src/main/memory-context').suggestionRules;
+  tm.turnInfo.set(task.id, { writes: new Map(), captured: new Set() });
+  const memory = '<olympus-memory>{"heading":"h","content":"c"}</olympus-memory>';
+  entry.session.emit('event', { kind: 'text', text: `One.\n<!-- olympus-artifact: a.md -->\n${memory}` });
+  entry.session.emit('event', { kind: 'text', text: `Two.\n${memory}\n<!-- olympus-artifact: b.md -->` });
+  tm.turnInfo.delete(task.id);
+  assert.deepEqual(tm.events(task.id).slice(-4).map((e) => e.text), ['One.', 'Added to Artifacts: a.md', 'Two.', 'Added to Artifacts: b.md']);
+});
+
+test('it keeps the versions from before it was added, and all of them when its session is deleted', async (t) => {
+  const { tm, cwd, load } = setup(t);
+  const task = await done(tm, tm.create({ cwd, prompt: 'make one' }));
+  tm.send(task.id, 'make two');
+  await new Promise((r) => setTimeout(r, 40));
+  await done(tm, task);
+  const { item } = tm.shelf.add(task.id, path.join(cwd, 'report.html'));
+  assert.equal(tm.shelf.add(task.id, path.join(cwd, 'report.html')).added, false);
+  assert.deepEqual([read(tm, item, 1), read(tm, item, 2)], ['<h1>make one</h1>', '<h1>make two</h1>']);
+  tm.remove(task.id);
+  const again = load();
+  const [a] = again.shelf.list();
+  assert.deepEqual([a.sessionId, a.versions], [null, [1, 2]]);
+  assert.equal(read(again, a, 1), '<h1>make one</h1>');
+  // The file can go too: the saved versions can still be read.
+  fs.rmSync(path.join(cwd, 'report.html'));
+  assert.equal(again.shelf.list()[0].missing, true);
+  assert.equal(previewRoot(again, a.id, a.rel).cwd, cwd);
+  again.shelf.remove(a.id);
+  assert.equal(fs.existsSync(path.dirname(again.artifacts.dir(a.id))), false);
+});
+
+test('a change from another session is pointed out and the version before it kept', async (t) => {
+  const { tm, cwd } = setup(t);
+  const own = await done(tm, tm.create({ cwd, prompt: 'make mine', title: 'Owner' }));
+  const { item } = tm.shelf.add(own.id, path.join(cwd, 'report.html'));
+  const other = await done(tm, tm.create({ cwd, prompt: 'make theirs', title: 'Other' }));
+  assert.deepEqual(tm.shelf.list()[0].notice, { by: 'Other' });
+  assert.deepEqual([read(tm, item, 1), read(tm, item, 2)], ['<h1>make mine</h1>', '<h1>make theirs</h1>']);
+  tm.shelf.opened(item.id);
+  assert.equal(tm.shelf.list()[0].notice, undefined);
+  fs.writeFileSync(path.join(cwd, 'report.html'), 'typed by hand');
+  assert.deepEqual(tm.shelf.list()[0].notice, { by: null });
+  tm.send(own.id, 'make mine again');
+  await new Promise((r) => setTimeout(r, 40));
+  await done(tm, own);
+  assert.equal(tm.shelf.list()[0].notice, undefined);
+
+  // Every agent knows the rule; only the others are told to leave the file alone.
+  const file = JSON.stringify(path.join(cwd, 'report.html'));
+  assert.ok(tm.shelf.context(other).includes(file) && !tm.shelf.context(own).includes(file));
+  for (const text of [claudeOptions({ ...other, shelfContext: tm.shelf.context(other) }).append, codexPolicy({ ...other, shelfContext: tm.shelf.context(other) }).developerInstructions]) {
+    assert.ok(text.includes('olympus-artifact') && text.includes(file));
+  }
+  tm.shelf.move(item.id, other.id);
+  assert.ok(tm.shelf.context(own).includes(file) && !tm.shelf.context(other).includes(file));
+});
+
+test('files Olympus cannot preview are kept too, and nothing outside the session’s folders', async (t) => {
+  const { tm, cwd, dir } = setup(t);
+  fs.writeFileSync(path.join(cwd, 'talk.pptx'), 'slides');
+  fs.writeFileSync(path.join(dir, 'private.md'), 'no');
+  const task = await done(tm, tm.create({ cwd, prompt: 'hello' }));
+  tm.shelf.add(task.id, path.join(cwd, 'talk.pptx'));
+  assert.deepEqual(tm.shelf.list().map((a) => [a.rel, a.kind, a.versions]), [['talk.pptx', null, [1]]]);
+  assert.throws(() => tm.shelf.add(task.id, path.join(dir, 'private.md')), /not found in this session/);
+});
+
+test('after a worktree is merged and removed, the document is found in the original folder', async (t) => {
+  const { tm, cwd, dir } = setup(t);
+  const root = path.join(dir, 'tree');
+  fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+  fs.mkdirSync(path.join(cwd, 'docs'));
+  for (const base of [root, cwd]) fs.writeFileSync(path.join(base, 'docs', 'plan.md'), 'plan');
+  const task = await done(tm, tm.create({ cwd: root, prompt: 'hello' }));
+  tm.shelf.add(task.id, path.join(root, 'docs', 'plan.md'));
+  task.worktree = { root, source: cwd, removed: true };
+  fs.rmSync(root, { recursive: true });
+  const [a] = tm.shelf.list();
+  assert.deepEqual([a.cwd, a.missing], [cwd, false]);
+});

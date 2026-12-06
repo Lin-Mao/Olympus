@@ -113,6 +113,7 @@ app.whenReady().then(async () => {
   tasks.on('task', (t) => { send('task:update', t); updateBadge(); });
   tasks.on('event', (id, ev) => send('task:event', id, ev));
   tasks.on('removed', (id) => { send('task:removed', id); updateBadge(); });
+  tasks.shelf.on('update', (rows) => send('artifacts:update', rows));
   tasks.on('attention', (t, kind) => notify(t, kind));
   usage.on('update', (u) => send('usage:update', u));
   terms.on('data', (id, data) => send('term:data', id, data));
@@ -184,6 +185,18 @@ app.whenReady().then(async () => {
 
   handle('workspace:browse', (id, options) => browse(tasks, id, options));
   handle('workspace:stamp', (id, rel) => fileStamp(tasks, id, rel));
+
+  // Artifacts. A file is named by the folder it was found in: a session's or a project's.
+  handle('artifacts:list', () => tasks.shelf.list());
+  handle('artifacts:add', (scope, rel, sessionId) => {
+    const root = workspaceRoot(tasks, scope);
+    const file = root && resolveInside(root.cwd, rel);
+    if (!file) throw Error('This file is no longer available.');
+    return tasks.shelf.add(sessionId, file, root.cwd).item.id;
+  });
+  handle('artifacts:move', (id, sessionId) => tasks.shelf.move(id, sessionId));
+  handle('artifacts:remove', (id) => tasks.shelf.remove(id));
+  handle('artifacts:opened', (id) => tasks.shelf.opened(id));
 
   // Preview pane
   handle('preview:versions', (id, rel) => tasks.artifactVersions(id, rel));

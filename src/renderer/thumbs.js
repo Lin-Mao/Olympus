@@ -15,9 +15,10 @@ const seen = typeof IntersectionObserver === 'undefined' ? null : new Intersecti
 });
 
 // kind, title: what it is. file(): { id, rel, v }, or a promise of it. get(id, rel, v): its picture.
-function thumb({ kind, title, file, get, open }) {
+function thumb({ kind, title, rel, file, get, open }) {
   const card = document.createElement('button');
   card.className = 'file-thumb';
+  if (rel) card.dataset.rel = rel;
   card.title = 'Open in the preview';
   card.innerHTML = `<span class="thumb-pic">${kindIcon(kind)}</span><span class="art-text"><span class="art-name">${esc(title)}</span><span class="art-meta">${kindLabel(kind)}</span></span>`;
   card.onclick = open;

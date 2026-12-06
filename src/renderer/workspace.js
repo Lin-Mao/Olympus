@@ -32,14 +32,107 @@ function menu(e, entries) {
   box.firstElementChild?.focus();
 }
 
-export function createWorkspace({ api, state, library, toast, attempt, createChatPane, setView, loadEvents, draft }) {
+export function createWorkspace({ api, state, library, toast, attempt, createChatPane, setView, loadEvents, draft, modal, ago }) {
   const spaces = new Map();
   const detached = new Map();
   let w, pid, dragTab, dragFile, saveTimer, zoom = null;
   const container = $('#workspace');
-  const source = id => id?.startsWith('project-') ? library.project(id.slice(8)) : state.tasks.get(id) || detached.get(id);
+  const source = id => id?.startsWith('artifact-') ? state.shelf.get(id) : id?.startsWith('project-') ? library.project(id.slice(8)) : state.tasks.get(id) || detached.get(id);
   const context = () => ({ w, project: library.project(pid), task: state.tasks.get(w.chat) });
+  // ---------- Artifacts: documents the user asked to keep, each worked on in one session ----------
+
+  const ownerOf = a => state.tasks.get(a?.sessionId);
+  const projectOf = a => { const t = ownerOf(a); return library.project(t ? t.projectId : a.projectId)?.id || null; };
+  const keptAt = path => [...state.shelf.values()].find(a => a.path === path);
+  const pathOf = f => source(f.scope)?.cwd ? fileOnDisk(source(f.scope), f.rel) : f.path;
+  const shelf = {
+    here: () => [...state.shelf.values()].filter(a => projectOf(a) === pid),
+    load: async () => { state.shelf = new Map((await api.artifacts.list()).map(a => [a.id, a])); },
+    open: openArtifact,
+    menu: artifactMenu,
+    entry(f, owner) {
+      if (sessionOnly(f.rel) || f.upload) return [];
+      const a = keptAt(pathOf(f));
+      return [a ? ['Remove from Artifacts', () => unkeep(a)] : ['Add to Artifacts', () => addKept(f, owner)]];
+    },
+  };
+  async function addKept(f, owner) {
+    // It belongs to the session it was found in; from a project folder, to the chat that is open.
+    const session = [owner, f.owner, f.scope, w.chat].find(id => state.tasks.has(id));
+    if (await attempt(() => api.artifacts.add(f.scope, f.rel, session || null))) toast('Added to Artifacts');
+  }
+  async function unkeep(a) {
+    const drop = async () => { if (await attempt(() => api.artifacts.remove(a.id).then(() => true))) toast('Removed from Artifacts'); };
+    if (a.versions.length < 2) return drop();
+    modal('Remove from Artifacts?', `<p class="muted">“${esc(a.rel.split('/').pop())}” stays in its folder. The ${a.versions.length} versions kept with it are deleted.</p>`, { okLabel: 'Remove', danger: true, onOk: drop });
+  }
+  // The session it belongs to on the left, the document on the right. alone: only the document, as
+  // large as it gets.
+  function openArtifact(a, alone = false) {
+    const t = !alone && ownerOf(a);
+    const narrow = container.clientWidth < 710;
+    if (t) {
+      const chat = w.openChat(t.id, 0);
+      if (chat.group && !narrow) w.move(chat, 0);
+    }
+    if (a.kind) {
+      openFile({ scope: a.id, rel: a.rel, kind: a.kind }, { owner: t?.id || null, group: alone ? 0 : t && !narrow ? 1 : undefined });
+      const tab = w.tab(fileKey(a.cwd, a.rel, a.id));
+      if (tab) {
+        if (alone ? tab.group : t && !narrow && tab.group !== 1) w.move(tab, alone ? 0 : 1);
+        if (alone && w.current(1)) zoom = 0;
+        // Nothing on disk any more: show the last version that was saved.
+        if (a.missing) tab.v = a.versions.at(-1);
+      }
+    }
+    render();
+    if (!a.kind) { if (a.missing) toast('This file is no longer in its folder.'); else menuForExternal(a, a); }
+    if (a.notice) api.artifacts.opened(a.id);
+  }
+  function artifactMenu(a) {
+    const t = ownerOf(a);
+    const name = a.rel.split('/').pop();
+    return [
+      ...(t ? [['Open with its session', () => openArtifact(a)]] : []),
+      ...(a.kind ? [['Open in its own tab', () => openArtifact(a, true)]] : []),
+      ...(a.missing ? [] : [['Add to chat', () => attach({ ...a, scope: a.id, name })]]),
+      [t ? 'Move to another session…' : 'Choose a session…', () => moveArtifact(a)],
+      ...(a.missing ? [] : [['Open in default app', () => api.openPath(a.path)], ['Show in Finder', () => api.reveal(a.path)]]),
+      ['Copy path', () => navigator.clipboard.writeText(a.path)],
+      ['Remove from Artifacts', () => unkeep(a)],
+    ];
+  }
+  function moveArtifact(a) {
+    const others = [...state.tasks.values()].filter(t => t.id !== a.sessionId && !t.archived && (t.projectId || null) === projectOf(a))
+      .sort((x, y) => (y.updatedAt || 0) - (x.updatedAt || 0));
+    if (!others.length) return toast('There is no other session in this project yet.');
+    const back = modal('Move to another session', `<p class="muted">Work on “${esc(a.rel.split('/').pop())}” continues in the session you choose. The file does not move.</p>
+      <label class="field"><span>Session</span><select class="input" data-session-choice>${others.map(t => `<option value="${t.id}">${esc(t.title)}</option>`).join('')}</select></label>`, {
+      okLabel: 'Move',
+      onOk: async () => !!await attempt(() => api.artifacts.move(a.id, back.querySelector('[data-session-choice]').value).then(() => true)),
+    });
+  }
+  // The list changed: follow moved files, and give up tabs of entries that are gone.
+  function shelfChanged() {
+    for (const [projectId, space] of spaces) {
+      for (const t of [...space.tabs]) {
+        if (!t.scope?.startsWith('artifact-')) continue;
+        const a = state.shelf.get(t.scope);
+        if (a?.cwd === t.cwd) continue;
+        if (a) { space.close(t, false); continue; }
+        const project = library.project(projectId);
+        const other = [...state.tasks.values()].find(task => (task.projectId || null) === projectId && !task.worktree?.removed && task.cwd === t.cwd);
+        const scope = other?.id || (project?.cwd === t.cwd ? 'project-' + project.id : null);
+        if (scope) Object.assign(t, { scope, versions: [], v: null }); else space.close(t, false);
+      }
+    }
+    render();
+    panes.forEach(p => p.viewer.refreshBar());
+    if (w?.tree.kept) explorer.refresh();
+  }
+
   const explorer = createExplorer({
+    shelf, ago,
     api, state, context, save, toast, toggle: toggleFiles, menu, open: openFile, attach,
     editProject: library.editProject, loadEvents, drag: f => { dragFile = f; },
   });
@@ -72,6 +165,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     const viewer = createViewer({
       api, el: doc, getTask: source, toast, attempt, save, primary: !i,
       focus: () => focus(i), onAsk: (text, file) => quote(i, text, file),
+      kept: tab => keptAt(pathOf(tab)), keep: tab => { const a = keptAt(pathOf(tab)); if (a) unkeep(a); else addKept(tab); },
       open: file => openFile({ ...file, scope: w.current(i).scope }, { group: i, owner: w.current(i).owner }),
     });
     el.addEventListener('pointerdown', e => {
@@ -133,7 +227,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     if (tab.chat) return state.tasks.has(tab.chat) && (state.tasks.get(tab.chat).projectId || null) === projectId;
     const root = source(tab.scope);
     return !!root && !root.worktree?.removed && root.cwd === tab.cwd &&
-      (tab.scope.startsWith('project-') ? root.id : root.projectId || null) === projectId &&
+      (tab.scope.startsWith('project-') ? root.id : tab.scope.startsWith('artifact-') ? projectOf(root) : root.projectId || null) === projectId &&
       tab.key === fileKey(tab.cwd, tab.rel, tab.scope);
   }
   function start() {
@@ -369,6 +463,8 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
         if (other && (other.owner !== owner || other.pinned || !other.automatic || other.v)) return;
       }
     }
+    // From Artifacts: its own versions, also in a tab that is open already.
+    if (existing && scope.startsWith('artifact-') && existing.scope !== scope) Object.assign(existing, { scope, versions: [], v: null });
     zoom = null;
     const doc = { key, scope, cwd: root.cwd, title: file.title || rel.split('/').pop(),
       rel, kind, owner, automatic: auto };
@@ -405,6 +501,9 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     return tab.group;
   }
   async function quote(i, text, file) {
+    // Changes to an artifact are asked for in the session it belongs to.
+    const bound = ownerOf(state.shelf.get(file?.scope));
+    if (bound && w.chat !== bound.id) w.openChat(bound.id, 1 - i);
     const group = chatTarget(false, i);
     const t = w.current(group);
     if (t.chat !== 'new') await loadEvents(t.chat);
@@ -420,6 +519,12 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     if (w.current(group) !== t) return;
     if (!file.upload && !stamp) return toast('This file is no longer available.');
     panes[group].chat.attach({ ...file, size: file.size ?? Number(stamp?.split('/')[1]) });
+  }
+  function fileMenu(e, id, rel) {
+    const t = state.tasks.get(id);
+    const f = { scope: id, rel, kind: kindOf(rel), path: fileOnDisk(t, rel) };
+    menu(e, [['Open', () => fromChat(id, f)], ...shelf.entry(f, id), ['Open in default app', () => api.openPath(f.path)],
+      ['Copy path', () => navigator.clipboard.writeText(f.path)], ['Show in Finder', () => api.reveal(f.path)]]);
   }
   // Resolve a saved tab only against a currently authorized folder. Never silently
   // substitute another checkout with a file of the same name.
@@ -529,7 +634,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     };
   }
   resize('#rail-resize', 'rail', 224, 400, 256);
-  resize('#tree-resize', 'width', 206, 440, 246);
+  resize('#tree-resize', 'width', 232, 440, 246);
   resize('#split-resize', 'ratio', .28, .72, .5);
   window.addEventListener('resize', layout);
   // Poll metadata only for the two visible files. Reloading a historical version
@@ -547,7 +652,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   }, 2400);
 
   return {
-    start, select, project, started, render, taskUpdate, fromChat, forget, projectsChanged, shortcut, toggleFiles,
+    start, select, project, started, render, taskUpdate, fromChat, fileMenu, shelfChanged, forget, projectsChanged, shortcut, toggleFiles,
     keep, showRail() { w.left = true; layout(); save(); }, activeChat: () => w.current()?.chat,
     refreshFiles: explorer.refresh,
     // Escape closes it before it stops the agent. True when there was one to close.

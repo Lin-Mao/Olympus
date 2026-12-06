@@ -21,6 +21,7 @@ const { worktreeMode } = require('./settings');
 const { sourceInfo, status, addWorktree, worktreeState, reviewWorktree, changeWorktree } = require('./worktrees');
 const { normalizeLevel } = require('./sessions/policy');
 const { ArtifactStore, isDocument, relInside, changedSince, kindOf } = require('./artifacts');
+const { Shelf } = require('./shelf');
 const { saveUploads, withAttachmentNote, safeName, PREFIX: UPLOADS } = require('./attachments');
 const { folderKeywords, englishKeywords, slugify } = require('./folder-name');
 const { shortTitle, fromMessage, applyTitle } = require('./titles');
@@ -149,6 +150,7 @@ class TaskManager extends EventEmitter {
     this.pins = new SessionPins();
     this.live = new Map();      // id -> { session, idleTimer }
     this.queue = [];            // task ids waiting for a free slot
+    this.shelf = new Shelf(dataDir, this);
     this.worktreeOps = new Map(); // session -> paths reserved during merge or cleanup
     fs.mkdirSync(this.dir, { recursive: true });
     this.load();
@@ -683,6 +685,7 @@ class TaskManager extends EventEmitter {
     if (t.cwd === this.chatDir) return;
     let r = null;
     try { r = this.artifacts.snapshot(t.id, t.cwd, p); } catch { /* unreadable */ }
+    this.shelf.sync(t);
     if (!r) return;
     this.turnInfo.get(t.id)?.captured.add(r.rel);
     if (isDocument(r.kind)) this.appendEvent(t, { kind: 'artifact', rel: r.rel, fileKind: r.kind, version: r.version, size: r.size });
@@ -692,6 +695,7 @@ class TaskManager extends EventEmitter {
   captureChanged(t) {
     const info = this.turnInfo.get(t.id);
     this.turnInfo.delete(t.id);
+    this.shelf.sync(t);
     if (!info || t.cwd === this.chatDir) return;
     for (const f of changedSince(t.cwd, info.start)) {
       const rel = relInside(t.cwd, f);
@@ -699,7 +703,7 @@ class TaskManager extends EventEmitter {
     }
   }
 
-  artifactVersions(id, rel) { this.must(id); return this.artifacts.versions(id, rel); }
+  artifactVersions(id, rel) { if (!this.shelf.get(id)) this.must(id); return this.artifacts.versions(id, rel); }
 
   inlineArtifact(id, kind, content) { this.must(id); return this.artifacts.inline(id, kind, content); }
 
@@ -757,8 +761,9 @@ class TaskManager extends EventEmitter {
     const bins = await resolveAgents(s);
     if (this.turnInfo.get(task.id) !== turn) return;
     this.ensureFolder(task);
-    const entry = { context, managedMemory, memoryInstructions, projectId: task.projectId, seen: new Map(), idleTimer: null, closing: false };
-    const session = this.createSession({ ...task, projectContext: context, managedMemory, memoryInstructions }, {
+    const shelfContext = this.shelf.context(task);
+    const entry = { context, shelfContext, managedMemory, memoryInstructions, projectId: task.projectId, seen: new Map(), idleTimer: null, closing: false };
+    const session = this.createSession({ ...task, projectContext: context, shelfContext, managedMemory, memoryInstructions }, {
       env, bins, claudeExecutable: s.claudeUseInstalled ? bins.claude : null,
       readMemory: managedMemory ? args => this.readIndexedMemory(task, entry, args) : undefined,
     });
@@ -784,10 +789,14 @@ class TaskManager extends EventEmitter {
     session.on('event', (ev) => {
       const t = task(); if (!t) return;
       const current = this.turnInfo.get(id);
+      // A reply can end with a request for Artifacts and a memory proposal, in either order.
+      const spoken = ['text', 'result'].includes(ev.kind);
+      const take = () => (spoken && ev.text ? this.shelf.take(t, ev, (entry.marked ||= new Set())) : []);
+      const notes = take();
       if (entry.memoryInstructions === suggestionRules && current && (ev.kind === 'text' || ev.kind === 'result')) {
         const proposal = parseSuggestion(ev);
         if (proposal) current.suggestion = proposal;
-        if (ev.kind === 'text' && !ev.text) return;
+        notes.push(...take());
       }
       if (ev.kind === 'usage') {
         const options = this.turnInfo.get(id)?.activity;
@@ -799,7 +808,9 @@ class TaskManager extends EventEmitter {
         addTotal(t, 'costUsd', ev.costUsd);
         addTokens(t, ev);
       }
-      this.appendEvent(t, ev);
+      if (ev.kind !== 'text' || ev.text) this.appendEvent(t, ev);
+      for (const text of notes) this.appendEvent(t, { kind: 'note', text, keep: true });
+      if (ev.kind === 'result') entry.marked = null;
       this.trackArtifacts(t, ev);
     });
     session.on('request', (req) => {
@@ -927,7 +938,7 @@ class TaskManager extends EventEmitter {
     const entry = this.live.get(id);
     if (restart) this.closeSession(id);
     else if (entry) {
-      try { await entry.session.setAutonomy({ ...t, autonomy: level, projectContext: entry.context }); }
+      try { await entry.session.setAutonomy({ ...t, autonomy: level, projectContext: entry.context, shelfContext: entry.shelfContext }); }
       catch (err) { if (!BUSY.has(t.status)) this.closeSession(id); throw err; }
     }
     t.autonomy = level;
@@ -1008,6 +1019,7 @@ class TaskManager extends EventEmitter {
     if (BUSY.has(t.status) && t.status !== 'queued') throw new Error('Stop it before deleting.');
     this.memory.detach(id, removeMemory);
     this.closeSession(id);
+    this.shelf.release(id);
     this.queue = this.queue.filter((q) => q !== id);
     this.tasks.delete(id);
     this.turnInfo.delete(id);

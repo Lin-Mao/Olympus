@@ -1,14 +1,15 @@
 import { esc } from './md.js';
 import { uiIcon, kindIcon, fileOnDisk } from './preview.js';
 
-export function createExplorer({ api, state, context, save, toggle, toast, menu, open, attach, editProject, loadEvents, drag }) {
+const VIEWS = ['files', 'changes', 'artifacts'];
+
+export function createExplorer({ api, state, context, save, toggle, toast, menu, open, attach, editProject, loadEvents, drag, shelf, ago }) {
   const el = document.querySelector('#explorer');
   const $ = s => el.querySelector(s);
   el.innerHTML = `
     <header class="tree-head">
-      <button data-tab="files">Files</button><button data-tab="changes">Changes</button>
+      <button data-tab="files">Files</button><button data-tab="changes">Changes</button><button data-tab="artifacts" title="Documents you asked to keep, from every session in this project">Artifacts</button>
       <span class="spacer"></span>
-      <button class="icon-btn" data-refresh title="Refresh files">${uiIcon('reload')}</button>
       <button class="icon-btn" data-options title="File options">${uiIcon('more')}</button>
       <button class="icon-btn" data-hide title="Hide file browser">${uiIcon('close')}</button>
     </header>
@@ -44,9 +45,10 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
     const opts = sources(ctx);
     const fixed = opts.find(o => (o.fixed || o.id.startsWith('project-')) && tree.root === o.id);
     const source = fixed || opts[0];
-    const changes = tree.changes && !!task;
+    const view = viewOf(tree, task);
+    const changes = view === 'changes', kept = view === 'artifacts';
     el.hidden = !w.files;
-    const key = JSON.stringify([w.files, project?.id, task?.id, changes, tree.root, tree.hidden, opts]);
+    const key = JSON.stringify([w.files, project?.id, task?.id, view, tree.root, tree.hidden, opts]);
     if (key === signature && !force) return;
     signature = key;
     revision++;
@@ -54,14 +56,13 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
     if (!w.files) return;
     if (current !== w) { field.value = ''; box.scrollTop = 0; }
     current = w;
-    $('[data-tab=files]').classList.toggle('on', !changes);
-    $('[data-tab=changes]').classList.toggle('on', !!changes);
+    for (const name of VIEWS) $(`[data-tab=${name}]`).classList.toggle('on', name === view);
     $('[data-tab=changes]').disabled = !task;
-    picker.hidden = !source || !!changes;
+    picker.hidden = !source || changes || kept;
     picker.innerHTML = opts.map(o => `<option value="${o.fixed || o.id.startsWith('project-') ? o.id : ''}" ${o === source ? 'selected' : ''}>${esc(o.name)} · ${esc(o.cwd.split('/').pop())}</option>`).join('');
     picker.title = source?.cwd || '';
-    field.parentElement.hidden = !source && !changes;
-    if (!changes && !source) {
+    field.parentElement.hidden = !source && !changes && !kept;
+    if (!changes && !kept && !source) {
       last = '';
       box.innerHTML = note(project ? 'Choose a project folder to browse files before starting a chat.' : 'Select a project or open a session to browse its files.') +
         (project ? '<button class="btn small" data-pick-root>Choose folder…</button>' : '');
@@ -80,10 +81,11 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
     const ctx = context();
     const { task, w } = ctx;
     const tree = w.tree;
-    const changes = task && tree.changes;
+    const view = viewOf(tree, task);
+    const changes = view === 'changes', kept = view === 'artifacts';
     const opts = sources(ctx);
     const source = opts.find(o => (o.fixed || o.id.startsWith('project-')) && tree.root === o.id) || opts[0];
-    if (!source && !changes) return;
+    if (!source && !changes && !kept) return;
     const query = field.value.trim().toLowerCase();
     const files = [];
     const expanded = source && (tree.expanded[source.cwd] ||= []);
@@ -124,8 +126,22 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
       return progress + (group('Made or changed here', matches.filter(f => !f.upload)) +
         group('Attached · read-only', matches.filter(f => f.upload)) || note('No changed files or attachments yet.'));
     }
+    async function artifacts() {
+      await shelf.load();
+      const all = shelf.here();
+      const list = all.filter(a => a.rel.toLowerCase().includes(query));
+      return list.map(a => {
+        const index = files.push({ ...a, scope: a.id, name: a.rel.split('/').pop(), artifact: a }) - 1;
+        const from = state.tasks.get(a.sessionId);
+        const about = a.missing ? 'File missing · saved copy' : a.notice ? (a.notice.by ? `Changed in “${a.notice.by}”` : 'Changed outside its session')
+          : !from ? 'No session' : from.id === task?.id ? 'This session' : from.title;
+        return `<button class="tree-row file kept-row" data-row="${index}" data-rel="${esc(a.rel)}" draggable="true" title="${esc(a.path)}${from ? `\nFrom “${esc(from.title)}”` : ''}">
+          ${kindIcon(a.kind)}<span class="kept-text"><span class="name">${esc(a.rel.split('/').pop())}</span>
+          <span class="kept-about"><span class="${a.missing || a.notice ? 'warn' : ''}">${esc(about)}</span><span>${esc(ago(a.updatedAt))}</span></span></span></button>`;
+      }).join('') || note(all.length ? 'No matching files.' : 'Keep documents you will come back to here. Ask for it in a chat, or choose Add to Artifacts in a file’s menu.');
+    }
     let html;
-    try { html = changes ? await activity() : await branch(); }
+    try { html = kept ? await artifacts() : changes ? await activity() : await branch(); }
     catch (err) { html = note(err.message); }
     if (token !== revision) return;
     if (last !== html) { box.innerHTML = html; last = html; }
@@ -133,6 +149,7 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
     box.onclick = e => {
       const f = file(e);
       if (!f) return;
+      if (f.artifact) { shelf.open(f.artifact); return; }
       if (f.folder) {
         if (query) {
           field.value = '';
@@ -146,10 +163,11 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
         save(); refresh();
       } else open(f, { temporary: e.detail < 2, owner: changes ? task.id : null });
     };
-    box.ondblclick = e => { const f = file(e); if (f && !f.folder) open(f, { owner: changes ? task.id : null }); };
+    box.ondblclick = e => { const f = file(e); if (f && !f.folder && !f.artifact) open(f, { owner: changes ? task.id : null }); };
     box.oncontextmenu = e => {
       const f = file(e);
       if (!f) return;
+      if (f.artifact) return menu(e, shelf.menu(f.artifact));
       menu(e, [
         ...(!f.folder ? [['Open', () => open(f)], ['Open to the side', () => open(f, { beside: true })],
           ['Add to chat', () => attach(f)], ['New chat with file', () => attach(f, true)],
@@ -159,6 +177,7 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
               if (context().project === ctx.project) editProject(ctx.project, added);
             } catch (err) { toast(err.message, true); }
           }]] : []),
+          ...shelf.entry(f, changes ? task.id : null),
           ['Open in default app', () => api.openPath(f.path)]] : []),
         ['Copy path', () => navigator.clipboard.writeText(f.path)], ['Show in Finder', () => api.reveal(f.path)],
       ]);
@@ -184,13 +203,17 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
     }
     if (e.key === 'Escape') { e.stopPropagation(); field.value = ''; refresh(); }
   };
-  $('[data-tab=files]').onclick = () => { context().w.tree.changes = false; field.value = ''; save(); render(true); };
-  $('[data-tab=changes]').onclick = () => { context().w.tree.changes = true; field.value = ''; save(); render(true); };
+  function viewOf(tree, task) { return tree.kept ? 'artifacts' : tree.changes && task ? 'changes' : 'files'; }
+  for (const name of VIEWS) {
+    $(`[data-tab=${name}]`).onclick = () => {
+      Object.assign(context().w.tree, { changes: name === 'changes', kept: name === 'artifacts' });
+      field.value = ''; save(); render(true);
+    };
+  }
   $('[data-hide]').onclick = toggle;
-  $('[data-refresh]').onclick = refresh;
   $('[data-options]').onclick = e => {
     const { w, project } = context();
-    menu(e, [[w.tree.hidden ? 'Hide hidden and build files' : 'Show hidden and build files', () => {
+    menu(e, [['Refresh', refresh], [w.tree.hidden ? 'Hide hidden and build files' : 'Show hidden and build files', () => {
       w.tree.hidden = !w.tree.hidden; save(); render();
     }], ...(project ? [['Project settings…', () => editProject(project)]] : [])]);
   };
