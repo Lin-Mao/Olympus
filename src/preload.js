@@ -36,6 +36,12 @@ function on(channel, fn) {
 }
 
 contextBridge.exposeInMainWorld('olympus', {
+  drafts: {
+    list: () => call('drafts:list'),
+    read: id => call('drafts:read', id),
+    write: (id, value) => call('drafts:write', id, value),
+    flush: (id, value) => ipcRenderer.sendSync('drafts:flush', id, value),
+  },
   quickAsk: {
     ask: (agent, text) => call('quick:ask', agent, text),
     onWeb: fn => on('quick:web', fn),

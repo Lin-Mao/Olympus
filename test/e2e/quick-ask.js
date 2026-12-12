@@ -92,6 +92,7 @@ app.once('browser-window-created', (_e, win) => {
     assert.equal(await js("return (await api.tasks.list()).length"), 0);
     assert.equal(await js("return (await api.search.outside('')).length"), 0);
     assert.deepEqual(fs.readdirSync(path.join(dir, 'tasks')), []);
+    assert.deepEqual(await js('return api.drafts.list()'), []);
     await js("$('#quick-open').click()");
     await status('read');
     await js("$('#quick-ask [data-minimize]').click()");
@@ -113,6 +114,7 @@ app.once('browser-window-created', (_e, win) => {
     await status('empty');
     assert.equal(await js("return $('#composer [data-input]').value"), 'original draft');
     const [task] = await js('return api.tasks.list()');
+    assert.equal((await js(`return api.drafts.read('${task.id}')`)).tail, 'next draft');
     assert.equal(task.projectId, null);
     assert.equal(task.turns, 2);
     await js("$('.session-row .session-open').click()");

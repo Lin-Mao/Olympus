@@ -173,6 +173,7 @@ async function drive(win) {
   await waitFor("document.querySelector('#composer .pending-item')");
   await js("document.querySelector('[data-view=live]').click()");
   assert.ok(await js("document.querySelector('.session-row .state-waiting') && !document.querySelector('.session-draft')"), 'queued messages are not drafts');
+  assert.deepEqual(await js('window.olympus.drafts.list()'), []);
   await js("document.querySelector('.session-row .session-open').click()");
   await waitFor("document.querySelector('#composer .pending-item')");
   await write('unsent draft');
@@ -191,6 +192,8 @@ async function drive(win) {
   await js("document.querySelector('#composer .pending-item .ptext').click()");
   await waitFor("!document.querySelector('#composer .pending-item') && document.querySelector('#composer [data-input]').value.startsWith('leave')");
   assert.equal(await js("document.querySelector('#composer [data-input]').value"), 'leave this in the queue\n\nunsent draft');
+  const [id] = await js('window.olympus.drafts.list()');
+  assert.equal((await js(`window.olympus.drafts.read('${id}')`)).tail, 'leave this in the queue\n\nunsent draft');
   assert.deepEqual(errors, []);
   console.log('follow: passed');
   app.exit(0);

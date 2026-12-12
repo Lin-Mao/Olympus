@@ -54,7 +54,8 @@ Every project keeps its own tabs. The three icons on the tab bar show the left g
 - Each session remembers its own file tabs, selected preview, split ratio, maximized pane and whether **Files** is open. This includes files opened from the tree. The left navigation is shared by the project. Files opened before the first message follow the new session.
 - **Pin to workspace** makes a file available in other chats in the project without changing their active preview or opening a closed split. Select the pinned tab to read it there. **Unpin** keeps the original session's tab. Settings → General → Workspace controls automatic previews.
 - Use ⌘T for a new chat in the current project, ⌘W to close a tab, ⌘ShiftT to reopen it, ⌘P to find a file, ⌘F to find text in the conversation, ⌘B to toggle the sidebar and ⌘Option1–9 to select tabs. Use Ctrl instead of ⌘ on other platforms.
-- A gray pencil beside a conversation in the sidebar marks unsent text, quotes or attachments. It hides while you edit that conversation. Drafts never change the order of the list and stay in memory only until the window closes or reloads.
+- A gray pencil marks an unsent draft in the sidebar. It hides while you edit that conversation. Drafts never change the order of the list.
+- Existing conversations restore unsent text, quotes and attachments after restarting Olympus on this device. Nothing is sent automatically. Clear the text, quotes and attachments to delete the draft. Sending, queuing or steering successfully also clears it. Temporary Quick Ask and new chats awaiting a first message stay in memory until the window closes or reloads.
 - Tabs, layout, expanded folders and supported reading positions are saved locally. Native PDF pages and zoom can be kept while switching tabs in the same group, but are not restored on restart.
 
 ### Parallel work
@@ -97,7 +98,7 @@ Development requires Node 22.12 or newer. Claude conversations run on the Claude
 `npm run dev` opens **Olympus Dev** from this checkout. Look for **DEV** in the sidebar and **Dev** on the Mac Dock icon. A second launch focuses the existing Dev window. Use ⌘Q in Dev to quit it.
 
 - On macOS, Dev stores settings, projects, conversations and browser data in `~/Library/Application Support/Olympus Dev/`. New sessions default to `~/Olympus Dev/`. Automatic usage checks and session cards start off.
-- Renderer CSS updates in place. HTML, JavaScript, preload, preview and asset edits reload the window and can clear drafts. Changes in `src/main/` restart Dev, stopping any tasks and terminals running in Dev.
+- Renderer CSS updates in place. HTML, JavaScript, preload, preview and asset edits reload the window and can clear temporary input. Changes in `src/main/` restart Dev, stopping any tasks and terminals running in Dev.
 - Both apps can access the same CLI accounts, native history and manually selected folders. Avoid resuming the same CLI session or editing the same files in both apps.
 
 `npm start` still runs the checkout with the regular Olympus profile. Quit the installed app before using that command.
@@ -180,12 +181,14 @@ After "too many requests" Olympus waits as long as the service asks (5 minutes a
 - New automatic folders use a UTC date, two to five English keywords and four characters from the session ID, for example `2026-12-14-paper-analysis-a3f2`. The session title is separate and stays in the language of your message. Short English topics are processed locally. When needed, Macs with Swift and an available on-device Apple language model can translate or summarize the title or first line. Naming makes no extra Claude or Codex request. If no suitable label is available, Olympus uses `session`. Renaming or resuming a session keeps its original path.
 - File versions for the preview: `tasks/<id>/versions/`, and attached files: `tasks/<id>/uploads/` (read-only), both inside Electron `userData`
 - Conversation records and event logs: Electron `userData` (`~/Library/Application Support/Olympus` on macOS)
+- Each existing conversation with unsent input keeps one local `userData/drafts/<id>.json`. Pasted images are stored separately until removed or sent. Files on disk are referenced by path and checked for changes before sending. Deleting the draft leaves the original files intact.
 
 ## Test
 
 ```sh
 npm test                 # unit tests: parsers, history, sessions, queue, approvals, usage
 OLYMPUS_BACKGROUND=1 npx electron test/e2e/profile.js  # local activity, settings, single instance
+node test/e2e/drafts.js  # quit and relaunch in the background with a temporary profile
 npx electron test/e2e/dev.js  # Dev data isolation and live updates in a temporary profile
 npm run test:sdk         # real Agent SDK + bundled Claude Code against a fake Messages API
 npx electron test/e2e/thumbs.js --out=/tmp/t   # small pictures of files in replies, drawn in isolation
