@@ -107,7 +107,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await click('#session-pin');
   await ok();
   await waitFor(`${sel('#chat-main h1')}.textContent === 'Decode performance' && !${sel('.modal')}`);
-  await click('.project-block .project-row [data-action=page]');
+  await choose('.project-block [data-action=menu]', 'Project page');
   assert.equal(await js(`${sel('#composer [data-level]')}.value`), 'ask');
   assert.equal(await js(`${sel('#composer [data-pick]')}.title`), projCwd);
   await choose('.project-page [data-do=more]', 'Session options…');
@@ -149,7 +149,7 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await shot('projects-review');
   await ok();
   await waitFor(`!${sel('.modal')}`);
-  await click('.project-block .project-row [data-action=page]');
+  await choose('.project-block [data-action=menu]', 'Project page');
   await click('.ws-group.focused [data-ws=new]');
   await click('.add-menu [data-add=terminal]');
   await waitFor(`document.querySelectorAll('.project-block .session-row').length === 3`);
@@ -172,11 +172,11 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   await waitFor(`document.querySelectorAll('.found-row').length === 1`);
   await fill('#session-search', '');
   await waitFor(`!document.querySelector('.found-row')`);
-  await click('.project-block .project-row [data-action=page]');
+  await choose('.project-block [data-action=menu]', 'Project page');
   await fill('#composer [data-input]', 'Unsent research draft');
   await click('#new-session');
   assert.equal(await js(`${sel('#composer [data-input]')}.value`), '');
-  await click('.project-block .project-row [data-action=page]');
+  await choose('.project-block [data-action=menu]', 'Project page');
   assert.equal(await js(`${sel('#composer [data-input]')}.value`), 'Unsent research draft');
   await click('.project-block .session-open');
   await waitFor(`${sel('#view-chat.active h1')}?.textContent === 'Decode performance'`);

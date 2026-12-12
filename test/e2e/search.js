@@ -72,7 +72,7 @@ async function drive(win) {
   };
   const theme = () => js(`${$('#app')}.dataset.projectColor || null`);
   const background = sel => js(`getComputedStyle(${$(sel)}).backgroundColor`);
-  const page = async () => { await click('.project-block [data-action=page]'); await waitFor(`document.querySelector('.project-page')`); };
+  const page = async () => { await click('.project-block [data-action=menu]'); await pick('Project page'); await waitFor(`document.querySelector('.project-page')`); };
   const ok = async () => { await js(`document.querySelector('.modal [data-ok]').click()`); await waitFor(`!document.querySelector('.modal')`); };
 
   // The heading opens the overview. Its grid takes no space from New project.
