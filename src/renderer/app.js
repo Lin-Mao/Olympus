@@ -790,7 +790,7 @@ function createChatPane(main, pane) {
         <button data-view-memory>${pending ? 'Review' : 'View'}</button>
         ${pending ? '' : '<button data-undo-memory>Undo</button>'}
         <button data-hide-memory aria-label="Dismiss">×</button>`;
-      $('[data-view-memory]', box).onclick = () => { hide(); openMemory(notice.scope); };
+      $('[data-view-memory]', box).onclick = () => { hide(); openMemory(notice.scope, pending); };
       $('[data-hide-memory]', box).onclick = hide;
       if (!pending) $('[data-undo-memory]', box).onclick = async () => {
         const changed = await attempt(() => api.memory.change(notice.scope, notice.stamp, { op: 'undo' }));
@@ -1706,9 +1706,27 @@ const settingsIcons = {
   Sessions: '<path d="M6 16 3 19V6q0-3 3-3h10q3 0 3 3v7q0 3-3 3zm4 4h8l3 2V9"/>',
 };
 
-let manager, requestedScope;
-function openMemory(scope) {
+let manager, requestedScope, requestedReview, countsRevision = 0;
+async function refreshMemoryCounts() {
+  const revision = ++countsRevision;
+  const counts = await api.memory.pendingCounts().catch(() => ({}));
+  if (revision !== countsRevision) return;
+  state.memoryCounts = counts;
+  paintMemoryCount();
+  if (settingsTab === 'Memory') manager?.refreshCounts();
+}
+function paintMemoryCount() {
+  const total = Object.values(state.memoryCounts || {}).reduce((n, count) => n + count, 0);
+  const badge = $('#mm-count');
+  if (badge) {
+    badge.hidden = !total;
+    badge.textContent = total || '';
+    badge.setAttribute('aria-label', total + ' suggestions to review');
+  }
+}
+function openMemory(scope, review = false) {
   requestedScope = scope || 'user';
+  requestedReview = review;
   settingsTab = 'Memory';
   setView('settings');
 }
@@ -1728,17 +1746,22 @@ function openMemorySource(id, seq) {
   };
   requestAnimationFrame(findSource);
 }
-function renderProjectMemory() {
+function renderProjectMemory(findPending = false) {
   const area = $('#mm-browser');
   if (!area) return;
+  const current = state.projectId || manager?.scope || state.projects[0]?.id || 'user';
+  // Explicit links from a chat or project must never lead to another scope.
+  const pending = findPending && [current, ...state.projects.map(p => p.id), 'user'].find(id => state.memoryCounts?.[id]);
   manager = mountMemory(area, {
     state, toast, ago, editProject:p => newSession(p.id), openSession:openMemorySource,
-    initial:requestedScope || state.projectId || manager?.scope || state.projects[0]?.id || 'user',
+    initial:requestedScope || pending || current, review:requestedReview,
   });
   requestedScope = null;
+  requestedReview = false;
 }
 
 api.memory.onChange(scope => {
+  if (state.view === 'settings') refreshMemoryCounts();
   if (state.view === 'settings' && settingsTab === 'Memory') manager?.changed(scope);
   for (const [key, notice] of state.memoryNotices) if (notice.scope === scope) {
     state.memoryNotices.delete(key);
@@ -1758,7 +1781,8 @@ api.memory.onSaved((id, change) => {
 });
 
 async function renderSettings() {
-  const s = state.settings = await api.settings.get();
+  const [s] = await Promise.all([api.settings.get(), refreshMemoryCounts()]);
+  state.settings = s;
   const info = state.info = { ...(state.info || {}), ...(await attempt(() => api.info()) || {}) };
   const main = $('#settings-main');
   const status = (name, p) => `<div class="agent-status"><span class="dot ${p ? 'done' : 'failed'}"></span><strong>${name}</strong> ${p ? `<code>${esc(p)}</code>` : '<span class="muted">not found on PATH</span>'}</div>`;
@@ -1766,7 +1790,7 @@ async function renderSettings() {
     <h1>Settings</h1>
     <nav class="settings-tabs" aria-label="Settings">
       ${Object.entries(settingsIcons).map(([tab, icon]) => `<button data-tab="${tab}" aria-controls="settings-${tab}">
-        <svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span data-label="${tab}">${tab}</span></button>`).join('')}
+        <svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span data-label="${tab}">${tab}</span>${tab === 'Memory' ? '<small class="mm-count" id="mm-count" hidden></small>' : ''}</button>`).join('')}
     </nav>
     <section id="settings-Profile" class="profile" hidden></section>
     <section id="settings-Memory" hidden><div id="mm-browser"><div id="mm-main"></div></div></section>
@@ -1813,7 +1837,8 @@ async function renderSettings() {
     </section>
   </div>`;
   profile = mountProfile($('#settings-Profile', main));
-  function select(tab) {
+  paintMemoryCount();
+  function select(tab, findPending = false) {
     settingsTab = tab;
     for (const b of $$('.settings-tabs button', main)) {
       const selected = b.dataset.tab === tab;
@@ -1822,10 +1847,10 @@ async function renderSettings() {
     }
     main.scrollTop = 0;
     if (tab === 'Profile') profile.refresh();
-    if (tab === 'Memory') renderProjectMemory();
+    if (tab === 'Memory') renderProjectMemory(findPending);
   }
-  for (const b of $$('.settings-tabs button', main)) b.onclick = () => select(b.dataset.tab);
-  select(settingsTab);
+  for (const b of $$('.settings-tabs button', main)) b.onclick = () => select(b.dataset.tab, true);
+  select(settingsTab, !requestedScope);
   const save = async () => {
     const patch = {};
     $$('[data-k]', main).forEach((el) => { patch[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value; });

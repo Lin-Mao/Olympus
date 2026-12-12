@@ -11,6 +11,8 @@ const paths = {
   check: 'm5 12 4 4L19 6',
   close: 'm6 6 12 12M18 6 6 18',
   find: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6',
+  inbox: 'M2 13 5 4h14l3 9v7H2ZM2 13h6l2 3h4l2-3h6',
+  proposal: 'M5 3h9l5 5v13H5ZM14 3v6h5M9 14h6m-3-3v6',
   edit: 'm14.5 5.5 4 4M4 20l4.5-1L21 6.5l-4-4L4.5 15Z',
   organize: 'm11 2 2.1 7.1L20 11l-6.9 2L11 20l-2.1-7L2 11l6.9-1.9ZM19 2v5m-2.5-2.5h5M19 16v5m-2.5-2.5h5',
   design: 'M12 3a9 9 0 0 0 0 18h1a2 2 0 0 0 1.5-3.5A2.6 2.6 0 0 1 16.6 13H18a3 3 0 0 0 3-3c0-3-4-7-9-7ZM7 12h.5M10 8h.5M15 8h.5',
@@ -58,7 +60,48 @@ function annotate(t) {
 const api = window.olympus;
 const nameFor = agent => (agent === 'claude' ? 'Claude' : agent === 'codex' ? 'Codex' : 'You');
 
-export function mountMemory(area, { state, toast, ago, editProject, openSession, initial }) {
+// Store a preferred split, not a pixel width forced by a small window.
+const widthKey = 'olympus.memory.listPercent';
+function resizeList(split) {
+  const grip = split.querySelector('.mm-divider');
+  const measure = () => {
+    if (!grip.offsetWidth) return;
+    const width = split.querySelector('.list').offsetWidth;
+    const percent = Math.round(100 * width / split.clientWidth);
+    grip.setAttribute('aria-valuemin', Math.max(24, Math.round(22800 / split.clientWidth)));
+    grip.setAttribute('aria-valuenow', percent);
+    grip.setAttribute('aria-valuetext', width + ' px · ' + percent + '%');
+  };
+  const set = (value, persist = true) => {
+    const share = Math.min(42, Math.max(24, Math.round(value)));
+    split.style.setProperty('--mm-share', share + '%');
+    measure();
+    if (persist) localStorage.setItem(widthKey, share);
+  };
+  set(Number(localStorage.getItem(widthKey)) || 30, false);
+  grip.onfocus = grip.onpointerenter = measure;
+  grip.onpointerdown = e => {
+    if (e.button !== 0) return;
+    const start = split.getBoundingClientRect().left + split.clientLeft;
+    grip.setPointerCapture(e.pointerId);
+    grip.onpointermove = move => set(100 * Math.max(228, move.clientX - start) / split.clientWidth, false);
+    grip.onlostpointercapture = () => {
+      grip.onpointermove = null;
+      const share = parseFloat(split.style.getPropertyValue('--mm-share'));
+      set(share);
+    };
+  };
+  grip.ondblclick = () => set(30);
+  grip.onkeydown = e => {
+    const now = Number(grip.getAttribute('aria-valuenow'));
+    const next = { ArrowLeft: now - 1, ArrowRight: now + 1, Home: 24, End: 42, Enter: 30 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    set(next);
+  };
+}
+
+export function mountMemory(area, { state, toast, ago, editProject, openSession, initial, review: jumpToReview }) {
   const main = area.querySelector('#mm-main');
   const q = s => area.querySelector(s);
   const reviewIds = new Set();
@@ -82,6 +125,7 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
   const data = () => doc.items;
   const active = () => doc.items.find(m => m.id === selected);
   const pending = () => doc.pending;
+  const suggestion = () => pending().find(c => c.id === selected);
   const targets = c => c.ids.map(id => data().find(m => m.id === id)).filter(Boolean);
   const native = () => state.settings.memoryMode === 'native';
   const checked = on => (on ? 'checked' : '');
@@ -108,15 +152,21 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
     }
   }
 
-  function bar() {
+  const badge = n => n ? `<span class="mm-count">${n}</span>` : '';
+  function scopes() {
+    const counts = state.memoryCounts || {};
+    const count = id => id === scope ? pending().length : counts[id] || 0;
+    const projectCount = scope === 'user' ? state.projects.reduce((n, p) => n + count(p.id), 0) : count(scope);
     const select = !state.projects.length
       ? ''
       : `<label class="scopepick ${scope !== 'user' ? 'on' : ''}">
-      ${icon('folder')}<span class="scope-name">${scope === 'user' ? 'Projects' : esc(name())}</span>${icon('down')}
+      ${icon('folder')}<span class="scope-name">${scope === 'user' ? 'Projects' : esc(name())}</span>${badge(projectCount)}${icon('down')}
       <select aria-label="Project memory" id="mm-project">${scope === 'user' ? '<option disabled selected>Projects</option>' : ''}
-      ${state.projects.map(p => `<option value="${esc(p.id)}" ${p.id === scope ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>`;
-    return `<div class="mm-line"><div class="seg" aria-label="Memory scope">
-      ${btn('personal', icon('person') + 'Personal', '', pressed(scope === 'user'))}${select}</div>
+      ${state.projects.map(p => `<option value="${esc(p.id)}" ${p.id === scope ? 'selected' : ''}>${esc(p.name)}${count(p.id) ? ' · ' + count(p.id) + ' to review' : ''}</option>`).join('')}</select></label>`;
+    return btn('personal', icon('person') + 'Personal' + badge(count('user')), '', pressed(scope === 'user')) + select;
+  }
+  function bar() {
+    return `<div class="mm-line"><div class="seg" id="mm-scopes" aria-label="Memory scope">${scopes()}</div>
       <div class="f tools">${btn('organize', icon('organize') + 'Organize', 'box', native() || !doc.prefs.enabled ? 'disabled' : '')}
       ${btn('add', icon('add') + 'Add memory', 'action')}${square('settings', 'tune', 'Memory settings')}</div></div>`;
   }
@@ -125,17 +175,15 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
       <p>${scope === 'user' ? 'Add a preference for the projects and agents you choose.' : 'Save decisions for other sessions in this project.'}</p>
       ${btn('add', icon('add') + 'Add memory', 'action')}${btn('import', 'Import Markdown', 'link')}</div>`;
   }
+  function sourceBlocks(m) {
+    if (!m.sources.length) return '<div class="block">' + (m.ids ? esc(m.source) : 'Saved locally · ' + ago(m.created)) + '</div>';
+    return m.sources.map((s, i) => `<div class="block">
+      ${s.task && state.tasks.has(s.task) ? btn('source', icon('chat') + esc(sourceName(s)) + icon('right'), 'source', 'data-id="' + i + '"') : esc(sourceName(s))}
+      <small>${nameFor(s.agent)} · ${ago(s.at)}${s.seq ? ' · Message ' + Number(s.seq) : ''}</small></div>`).join('');
+  }
   function sources(m) {
     return (
-      (m.sources.length
-        ? m.sources
-            .map(
-              (s, i) => `<div class="block">
-      ${s.task && state.tasks.has(s.task) ? btn('source', icon('chat') + esc(sourceName(s)) + icon('right'), 'source', 'data-id="' + i + '"') : esc(sourceName(s))}
-      <small>${nameFor(s.agent)} · ${ago(s.at)}${s.seq ? ' · Message ' + Number(s.seq) : ''}</small></div>`
-            )
-            .join('')
-        : '<div class="block">Saved locally · ' + ago(m.created) + '</div>') +
+      sourceBlocks(m) +
       '<div class="stamp">' +
       icon('clock') +
       'Updated ' +
@@ -184,32 +232,11 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
     );
   }
   function intro() {
-    const n = pending().length;
     if (!prefs().enabled)
       return (
         '<div class="recover mm-line"><span>Memory is off for ' + esc(name()) + '.</span>' + btn('enable', 'Enable', 'link') + '</div>'
       );
-    if (!n) return '';
-    const counts = ['New memory', 'Update', 'Merge', 'Make core', 'Archive']
-      .map((kind, i) => {
-        const qty = pending().filter(v => v.kind === kind).length;
-        return qty ? qty + ' ' + ['new', 'update', 'merge', 'promotion', 'archive'][i] + (qty > 1 && i !== 0 ? 's' : '') : '';
-      })
-      .filter(Boolean);
-    return btn(
-      'review',
-      art +
-        '<span><strong>' +
-        n +
-        ' suggestion' +
-        (n === 1 ? '' : 's') +
-        ' to review</strong><small>' +
-        counts.join(' · ') +
-        ' · Pending approval</small></span><span class="f next">Review ' +
-        icon('arrow') +
-        '</span>',
-      'reviewbar'
-    );
+    return '';
   }
   function matches(m, f) {
     if (f === 'Archived') return m.arch;
@@ -237,21 +264,23 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
     );
   }
   function row(m) {
-    const grade = m.arch ? 'Archived' : m.core ? '<span class="pin">' + icon('pin') + 'Core</span>' : 'On demand';
+    const grade = m.ids ? (m.stale ? 'Outdated' : m.ids.length ? m.kind : 'New')
+      : m.arch ? 'Archived' : m.core ? '<span class="pin">' + icon('pin') + 'Core</span>' : 'On demand';
+    const when = m.when.replace('just now', 'now').replace(' ago', '');
     return btn(
       'pick',
       '<span class="mark">' +
-        icon(m.type) +
+        icon(m.ids ? (m.ids.length ? 'edit' : 'proposal') : m.type) +
         '</span><span class="txt"><b>' +
         esc(m.heading) +
         '</b><small>' +
         grade +
         '<i></i>' +
-        m.provider +
-        ('<i></i>' + m.when) +
+        (m.ids && !m.sources.length ? esc(m.source) : m.provider) +
+        ('<i></i>' + esc(when)) +
         '</small></span>' +
         (selected === m.id ? icon('right') : ''),
-      'row',
+      m.ids ? 'row suggestion' : 'row',
       'data-id="' + m.id + '" aria-current="' + (selected === m.id) + '"'
     );
   }
@@ -356,26 +385,70 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
       '</div>'
     );
   }
-  function draw() {
-    const rows = data().filter(
-      m =>
-        matches(m, filter) &&
-        [m.heading, m.content, m.source, m.provider, types[m.type]].join(' ').toLowerCase().includes(term.trim().toLowerCase())
-    );
-    if (!data().length) {
-      q('#mm-results').innerHTML = empty();
+  function changes(c) {
+    const before = targets(c).map(m => `<div class="diff old"><strong>−</strong><span>${esc(m.content)}</span></div>`).join('');
+    const after = c.action === 'promote' ? 'Include at session start as a Core memory.'
+      : c.action === 'archive' ? 'Move to Archived and stop including in future chats.' : esc(c.content);
+    return `<div>${before}<div class="diff new"><strong>+</strong><span>${after}</span></div></div>` +
+      (c.stale ? '<div class="recover">The source changed. This suggestion cannot replace the new version.</div>' : '');
+  }
+  function suggestionDetail(c) {
+    const attrs = 'data-key="' + c.id + '"';
+    const accept = scope === 'user' ? 'Save to Personal' : c.ids.length ? 'Accept change' : 'Accept';
+    return `<div class="detail review-item inline-review">
+      ${btn('backList', icon('back') + 'All memories', 'only-narrow close-row')}
+      <div class="mm-line"><div class="f meta"><span class="flag">${c.ids.length ? c.kind : 'New'}</span>
+        ${icon(scope === 'user' ? 'person' : 'folder')}<span>${esc(name())}</span></div>
+        <small>${c.sources.length ? c.provider + ' · ' : ''}${esc(c.when)}</small></div>
+      <h2>${esc(c.heading)}</h2>
+      ${c.ids.length ? changes(c) : '<div class="bodycopy new"><span>' + annotate(c.content) + '</span></div>'}
+      ${!c.ids.length && c.stale ? '<div class="recover">A memory with this title already exists. Review it first.</div>' : ''}
+      <p class="minor">${esc(c.why)}</p>
+      ${c.ids.length ? '<div class="stamp">' + icon('lock') + 'Current access · ' +
+        esc(c.allowed === 'Both' ? 'Claude & Codex' : c.allowed) + (c.core ? ' · Core' : ' · On demand') + '</div>' : segmented(c, c.stale)}
+      ${sourceBlocks(c)}
+      <div class="f review-actions">
+        ${!c.stale && c.action === 'edit' ? btn('revise', icon('edit') + 'Edit', 'ghost', attrs) : ''}
+        ${btn('dismiss', 'Ignore', 'box', attrs)}
+        ${c.stale ? '' : btn('accept', icon('check') + accept, 'action', attrs)}
+      </div></div>`;
+  }
+  function draw(previous = 0) {
+    const results = q('#mm-results');
+    const query = term.trim().toLowerCase();
+    const found = m => [m.heading, m.content, m.source, m.provider, types[m.type]].join(' ').toLowerCase().includes(query);
+    const rows = data().filter(m => matches(m, filter) && found(m));
+    const proposals = filter === 'All' ? pending().filter(found) : [];
+    if (!data().length && !pending().length) {
+      results.innerHTML = empty();
       return;
     }
-    if (!rows.some(m => m.id === selected)) selected = rows[0]?.id || 0;
-    q('#mm-results').innerHTML = !rows.length
-      ? '<div class="empty">' + (term ? 'No matching memories.' : 'No memories in this view.') + btn('all', 'View all', 'link') + '</div>'
-      : '<div class="split ' +
-        (reading ? 'reading' : '') +
-        '"><div class="list">' +
-        rows.map(row).join('') +
-        '</div>' +
-        detail(active()) +
-        '</div>';
+    const entries = [...proposals, ...rows];
+    if (!entries.some(m => m.id === selected)) selected = entries[0]?.id;
+    if (!entries.length) {
+      results.innerHTML = '<div class="empty">' + (term ? 'No matching memories.' : 'No memories in this view.') +
+        btn('all', 'View all', 'link') + '</div>';
+      return;
+    }
+    const group = proposals.length ? btn('review', icon('inbox') + 'Needs review' + badge(proposals.length) + icon('right'),
+      'group-label', 'title="Review all suggestions in this scope"') + proposals.map(row).join('') : '';
+    const c = suggestion();
+    results.innerHTML = `<div class="split ${reading ? 'reading' : ''}">
+      <div class="list">${group}${group && rows.length ? '<div class="group-label saved">Saved memories</div>' : ''}${rows.map(row).join('')}</div>
+      <button type="button" class="mm-divider" role="separator" aria-label="Memory list width" aria-orientation="vertical"
+        aria-valuemin="24" aria-valuemax="42" title="Drag to resize · Double-click to reset"></button>
+      ${c ? suggestionDetail(c) : detail(active())}</div>`;
+    resizeList(results.firstElementChild);
+    keepSelectionVisible(previous);
+  }
+  function keepSelectionVisible(previous) {
+    const list = q('#mm-results .list');
+    const current = list.querySelector('[aria-current=true]');
+    if (!current || !list.clientHeight) return;
+    list.scrollTop = previous;
+    const box = list.getBoundingClientRect(), item = current.getBoundingClientRect();
+    if (item.top < box.top) list.scrollTop += item.top - box.top - 6;
+    else if (item.bottom > box.bottom) list.scrollTop += item.bottom - box.bottom + 6;
   }
   function openPanel(title, inside) {
     return (
@@ -429,8 +502,7 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
     const a = pending();
     const lines = a
       .map(c => {
-        const old = targets(c),
-          stale = c.stale;
+        const stale = c.stale;
         const acts = 'data-key="' + c.id + '"';
         return (
           '<article class="review-item"><div class="mm-line"><div class="f"><label><input type="checkbox" data-review="' +
@@ -447,16 +519,8 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
           '</small></div>' +
           '<p class="minor">' +
           esc(c.why) +
-          '</p><div>' +
-          old.map(m => '<div class="diff old"><strong>−</strong><span>' + esc(m.content) + '</span></div>').join('') +
-          '<div class="diff new"><strong>+</strong><span>' +
-          (c.action === 'promote'
-            ? 'Include at session start as a Core memory.'
-            : c.action === 'archive'
-              ? 'Move to Archived and stop including in future chats.'
-              : esc(c.content)) +
-          '</span></div></div>' +
-          (stale ? '<div class="recover">The source changed. This suggestion cannot replace the new version.</div>' : '') +
+          '</p>' +
+          changes(c) +
           '<div class="mm-line" style="margin-top:5px"><small>' +
           esc((c.allowed === 'Both' ? 'Claude & Codex' : c.allowed + ' only') + (c.core ? ' · Core' : ' · On demand')) +
           '</small>' +
@@ -489,6 +553,7 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
     const el = area.closest('#settings-main');
     if (el && panel !== 'library') el.scrollTop = 0;
     if (panel === 'library') {
+      const previous = q('#mm-results .list')?.scrollTop || 0;
       main.innerHTML =
         bar() +
         (native() ? '<div class="recover">CLI defaults are active. Olympus memories are not attached.</div>' : '') +
@@ -496,7 +561,7 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
         toolbar() +
         '<div id="mm-results"></div>' +
         foot();
-      draw();
+      draw(previous);
     } else if (panel === 'editor') main.innerHTML = editor();
     else if (panel === 'settings') main.innerHTML = settingPanel();
     else if (panel === 'log') main.innerHTML = logPanel();
@@ -530,7 +595,7 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
     } else main.innerHTML = reviewPanel();
   }
 
-  async function load(target = scope) {
+  async function load(target = scope, reviewFirst = false) {
     scope = target === 'user' || state.projects.some(p => p.id === target) ? target : 'user';
     const run = ++serial;
     term = '';
@@ -545,6 +610,7 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
       const latest = await api.memory.list(scope);
       if (run !== serial || !area.isConnected) return;
       adopt(latest);
+      reading = reviewFirst && pending().length > 0;
       dirty = false;
       render();
     } catch (e) {
@@ -579,6 +645,12 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
   }
   const save = (cmd, done) => perform(() => api.memory.change(scope, doc.stamp, cmd), done);
   function goBack() {
+    if (panel === 'organize' || panel === 'review') {
+      filter = 'All';
+      selected = null;
+      term = '';
+      reading = false;
+    }
     panel = 'library';
     reviewIds.clear();
     if (dirty) return load();
@@ -588,7 +660,12 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
     if (scope === 'user' && accept && !confirm('Allow the selected preferences across projects for their listed providers?')) return;
     save({ op: 'review', ids, accept }, () => {
       reviewIds.clear();
-      if (!pending().length) panel = 'library';
+      if (panel === 'library' || !pending().length) {
+        panel = 'library';
+        selected = pending()[0]?.id;
+        reading = reading && !!selected;
+        tab = 'Source';
+      }
       toast(accept ? 'Memory updated' : 'Suggestion dismissed');
     });
   }
@@ -597,6 +674,8 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
       Object.assign(editing, patch);
       q('#mm-choices').innerHTML = segmented(editing);
       q('#mm-mode').textContent = modeNote(editing);
+    } else if (m.ids) {
+      return save({ op: 'rewrite', id: m.id, ...patch });
     } else {
       save({ op: 'update', id: m.id, ...copy(m), ...patch }, () => {
         if (!matches(active(), filter)) filter = 'All';
@@ -664,14 +743,18 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
         return save({ op: 'undo' }, () => {
           reading = false;
           filter = 'All';
+          selected = null;
+          term = '';
           toast('Change undone');
         });
       case 'personal':
         return load('user');
       case 'knowledge':
         return editProject(project());
-      case 'source':
-        return openSession(m.sources[Number(id)].task, m.sources[Number(id)].seq);
+      case 'source': {
+        const source = (m || suggestion()).sources[Number(id)];
+        return openSession(source.task, source.seq);
+      }
       case 'settings':
         panel = 'settings';
         break;
@@ -763,7 +846,7 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
       case 'core':
       case 'demand':
       case 'agent': {
-        const item = panel === 'editor' ? editing : m;
+        const item = panel === 'editor' ? editing : m || suggestion();
         if (action === 'agent') {
           if (item.allowed === value) {
             toast('Keep one provider or archive the memory.');
@@ -806,14 +889,18 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
         el.rows = 4;
         el.value = candidate.content;
         el.maxLength = 2400;
-        item.querySelector('.new span').replaceWith(el);
+        item.querySelector('.new > span').replaceWith(el);
         el.focus();
         b.dataset.do = 'save-revision';
         b.textContent = 'Save edit';
-        for (const other of area.querySelectorAll('.review-item button,.review-item input,[data-do=batch]'))
+        for (const other of area.querySelectorAll('.review-item button,.review-item input,[data-do=batch],.split .list button'))
           if (other !== b) other.disabled = true;
+        b.insertAdjacentHTML('beforebegin', btn('cancel-revision', 'Cancel', 'ghost'));
         return;
       }
+      case 'cancel-revision':
+        if (dirty) return load();
+        break;
       case 'save-revision':
         return save({ op: 'rewrite', id: key, content: b.closest('.review-item').querySelector('textarea').value });
     }
@@ -821,21 +908,26 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
   };
   area.onkeydown = e => {
     if (e.key !== 'Escape') return;
-    if (q('.pop:not([hidden])')) q('.pop').hidden = true;
+    if (q('[data-do=cancel-revision]')) q('[data-do=cancel-revision]').click();
+    else if (q('.pop:not([hidden])')) q('.pop').hidden = true;
     else if (panel !== 'library') goBack();
     else if (reading) {
       reading = false;
       render();
     }
   };
-  load(scope);
+  load(scope, jumpToReview);
   return {
     get scope() {
       return scope;
     },
+    refreshCounts() {
+      const picker = q('#mm-scopes');
+      if (picker && area.isConnected) picker.innerHTML = scopes();
+    },
     changed(id) {
       if (scope !== id || busy) return;
-      if (panel === 'library' && !term) load();
+      if (panel === 'library' && !term && !q('[data-do=save-revision]')) load();
       else dirty = true;
     },
   };
