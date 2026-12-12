@@ -48,6 +48,7 @@ class ClaudeSession extends EventEmitter {
     this.executable = executable || null; // null: the runtime bundled with the SDK
     this.input = new InputQueue();
     this.steers = new Set(); // UUIDs submitted to the SDK but not yet consumed
+    this.sent = new Set();   // the same for messages that start a turn
     this.parser = new ClaudeParser();
     this.pending = new Map();   // request id -> { resolve, kind, toolName, input, suggestions }
     this.alwaysAllow = new Set();
@@ -97,12 +98,16 @@ class ClaudeSession extends EventEmitter {
     try {
       for await (const msg of this.query) {
         if (msg.type === 'system' && msg.subtype === 'init') this.model = msg.model;
-        if (msg.type === 'user' && msg.isReplay) { this.steers.delete(msg.uuid); continue; }
-        if (msg.type === 'command_lifecycle' && msg.state === 'started') this.steers.delete(msg.command_uuid);
+        if (msg.type === 'user' && msg.isReplay) { this.taken(msg.uuid); continue; }
+        if (msg.type === 'command_lifecycle' && msg.state === 'started') this.taken(msg.command_uuid);
         if (msg && msg.fast_mode_state !== undefined && (msg.type === 'result' || (msg.type === 'system' && msg.subtype === 'init'))) {
           this.emit('fast', { state: msg.fast_mode_state, reason: msg.fast_mode_disabled_reason || null });
         }
-        if (msg.type === 'system' && msg.subtype === 'background_tasks_changed') this.background = (msg.tasks || []).some((t) => !t.ambient);
+        if (msg.type === 'system' && msg.subtype === 'background_tasks_changed') {
+          const names = (msg.tasks || []).filter((t) => !t.ambient).map((t) => t.description || 'Background work');
+          this.background = names.length > 0;
+          this.emit('background', names);
+        }
         // Claude goes on by itself when a background command or agent finishes.
         if (msg.type === 'assistant' && !msg.parent_tool_use_id && !this.turnActive && !this.input.closed) {
           this.turnActive = true;
@@ -122,7 +127,9 @@ class ClaudeSession extends EventEmitter {
           // A steer arriving just as Claude finishes can have a separate result.
           // Keep the folder and queue locked until Claude drains its own input.
           if (ev.kind === 'result' && !ev.isError && (this.steers.size || msg.queued_turn_count > 0)) continue;
-          if (ev.kind === 'result' && this.steers.size) this.close();
+          // The end of what it did by itself, about background work, just before it reads your message.
+          if (ev.kind === 'result' && !ev.isError && msg.origin?.kind === 'task-notification' && this.sent.size) continue;
+          if (ev.kind === 'result' && this.steers.size) { this.giveBack(); this.close(); }
           this.emit('event', ev);
           if (ev.kind === 'result') {
             this.turnActive = false;
@@ -148,9 +155,18 @@ class ClaudeSession extends EventEmitter {
     if (this.closed || this.input.closed) throw new Error('This conversation is closed.');
     this.turnActive = true;
     const uuid = crypto.randomUUID();
-    if (steer) this.steers.add(uuid);
+    (steer ? this.steers : this.sent).add(uuid);
     // "next" folds into the running loop after tool calls. "now" interrupts active work.
     this.input.push({ type: 'user', uuid, message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: this.task.sessionId || '', ...(steer ? { priority: 'next' } : {}) });
+  }
+
+  taken(uuid) { this.steers.delete(uuid); this.sent.delete(uuid); }
+
+  // Messages for the running turn that Claude never got to see.
+  giveBack() {
+    const n = this.steers.size;
+    this.steers.clear();
+    if (n) this.emit('unread', n);
   }
 
   steer(text) {
@@ -236,7 +252,7 @@ class ClaudeSession extends EventEmitter {
     this.cancelPending('Stopped by the user.');
     // An SDK interrupt can leave unread user messages running. Resume the saved
     // session next time instead of letting those start after Stop.
-    if (this.steers.size) { this.close(); return; }
+    if (this.steers.size) { this.giveBack(); this.close(); return; }
     if (this.query && !this.closed) { try { await this.query.interrupt(); } catch { /* already idle */ } }
   }
 
@@ -252,7 +268,12 @@ class ClaudeSession extends EventEmitter {
     // Keep ultracode on when only the effort moves (an effort change alone turns it off).
     if (flags.effortLevel !== undefined && flags.ultracode === undefined && task.ultracode) flags.ultracode = true;
     if (Object.keys(flags).length) {
-      try { await this.query.applyFlagSettings(flags); } catch (err) { this.task = prev; throw err; }
+      try { await this.query.applyFlagSettings(flags); } catch (err) {
+        // All of it or nothing: the model is changed already.
+        if (changed.includes('model')) await this.query.setModel(prev.model || undefined).catch(() => {});
+        this.task = prev;
+        throw err;
+      }
     }
   }
 

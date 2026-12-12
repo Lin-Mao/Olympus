@@ -111,7 +111,7 @@ class ClaudeParser {
           durationMs: ev.duration_ms,
         });
         const isError = !!ev.is_error || (ev.subtype && ev.subtype !== 'success');
-        out.push({ kind: 'result', text: ev.result || (isError ? `Stopped: ${ev.subtype}` : ''), isError });
+        out.push({ kind: 'result', text: ev.result || (isError ? (ev.errors || []).filter((e) => typeof e === 'string' && !e.startsWith('[ede_diagnostic]')).join('\n') || `Stopped: ${ev.subtype}` : ''), isError });
         if (ev.session_id) out.push({ kind: 'session', sessionId: ev.session_id });
         break;
       }

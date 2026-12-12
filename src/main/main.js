@@ -4,6 +4,7 @@ const fs = require('fs');
 const { Settings, notesFolder } = require('./settings');
 const { resolveInside } = require('./artifacts');
 const { readSources } = require('./projects');
+const { problems } = require('./files');
 const { TaskManager } = require('./tasks');
 const { DraftStore } = require('./drafts');
 const { ActivityStore } = require('./activity');
@@ -70,6 +71,7 @@ function createWindow({ front = app.isPackaged && !background } = {}) {
       additionalArguments: dev ? ['--olympus-dev'] : [],
       contextIsolation: true,
       nodeIntegration: false,
+      safeDialogs: true,   // a page in the preview that keeps showing alerts can be stopped
       sandbox: true,
       plugins: true, // Chromium's PDF viewer, for PDF previews
     },
@@ -127,6 +129,16 @@ function handle(channel, fn) {
   });
 }
 
+// Electron would stop everything, with every session in it, until you answer its message. Once there is a
+// window, say it there instead.
+let problemAt = 0;
+function unexpected(err) {
+  console.error('unexpected:', err?.stack || err);
+  if (Date.now() - problemAt < 60e3) return;
+  problemAt = Date.now();
+  send('app:problem', `Something went wrong: ${err?.message || err}`);
+}
+
 app.whenReady().then(async () => {
   if (!app.isPackaged && !background) app.dock?.setIcon(appIcon);
   const dataDir = app.getPath('userData');
@@ -176,7 +188,7 @@ app.whenReady().then(async () => {
   handle('app:info', async () => {
     const env = await getEnv();
     const bins = await resolveAgents(settings.get());
-    return { agents: bins, sources: history.sources(env), dataDir, platform: process.platform };
+    return { agents: bins, sources: history.sources(env), dataDir, platform: process.platform, problems };
   });
   handle('settings:get', () => settings.get());
   handle('settings:set', (patch) => {
@@ -304,7 +316,7 @@ app.whenReady().then(async () => {
   handle('tasks:stop', (id) => tasks.stop(id));
   handle('tasks:remove', async (id, keep = [], removeMemory = false) => {
     // The task log is the recovery source until its usage snapshot is durable.
-    await activity.flush();
+    try { await activity.flush(); } catch (err) { console.error('activity:', err.message); }   // a full disk must not keep you from deleting
     retainTabs(tasks, id, keep);
     try { tasks.remove(id, removeMemory); } catch (err) { releaseTabs(id); throw err; }
   });
@@ -339,10 +351,11 @@ app.whenReady().then(async () => {
   handle('search:outside', (query) => search.outside(query));
   handle('search:open', (file, agent, at) => history.open(file, agent, at));
 
-  // Make sure the default task folder exists.
-  fs.mkdirSync(settings.get().taskRoot, { recursive: true });
+  // Make sure the default task folder exists. It can be on a disk that is not connected now.
+  try { fs.mkdirSync(settings.get().taskRoot, { recursive: true }); } catch (err) { console.error('folder:', err.message); }
 
   createWindow();
+  process.on('uncaughtException', unexpected);
   if (dev) { updateBadge(); dev.watch(app, () => win); }
   app.on('second-instance', (_event, _argv, _cwd, data) => {
     if (background || data?.background) return;

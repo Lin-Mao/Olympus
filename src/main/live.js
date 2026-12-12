@@ -368,6 +368,8 @@ class LiveMonitor extends EventEmitter {
   ownEvent(id, ev) {
     if (ev.imported) return;
     const a = this.ownActivity(id);
+    // A command left running reports back between turns. That is not work of the agent.
+    if (!a.inTurn && ['tool', 'tool_result'].includes(ev.kind)) return;
     if (ev.kind === 'user' && !ev.steered) a.turn(ev.t);
     else if (ev.kind === 'tool') a.start(ev.id, { label: `${ev.name}: ${oneLine(ev.detail?.description || ev.summary)}`.replace(/: $/, '') }, ev.t);
     else if (ev.kind === 'tool_result') a.finish(ev.id, ev.t);

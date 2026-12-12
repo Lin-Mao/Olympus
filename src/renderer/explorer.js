@@ -196,6 +196,7 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
     last = ''; box.replaceChildren(); schedule();
   };
   field.onkeydown = e => {
+    if (e.isComposing) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       const query = field.value;

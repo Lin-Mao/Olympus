@@ -8,6 +8,14 @@ const { CodexRpc } = require('./codex-rpc');
 const { codexPolicy } = require('./policy');
 const { clip } = require('../parsers');
 
+// The command itself, without the shell it is run with.
+const shellCommand = (s) => {
+  const m = /^\S*\/?(?:zsh|bash|sh) -l?c (['"]?)([\s\S]*)\1$/.exec(s || '');
+  return (m ? m[2] : s || 'Command').trim();
+};
+
+const hash = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
+
 function joinText(parts) {
   return (Array.isArray(parts) ? parts : []).map((p) => (typeof p === 'string' ? p : p?.text || '')).filter(Boolean).join('\n');
 }
@@ -83,6 +91,19 @@ class CodexSession extends EventEmitter {
     this.turnId = null;
     this.usage = null;
     this.closed = false;
+    this.commands = new Map(); // item id -> { label, turn }: commands that have not finished. Codex can leave them running
+  }
+
+  get background() { return !this.closed && this.commands.size > 0; }
+
+  tellBackground() { this.emit('background', [...this.commands.values()].map((c) => c.label)); }
+
+  // A command that goes on after its turn. Codex says when it finishes, also between turns.
+  track(method, item = {}) {
+    if (item.type !== 'commandExecution') return;
+    if (method === 'item/started') this.commands.set(item.id, { label: shellCommand(item.command).split('\n')[0].slice(0, 120), turn: this.turnId });
+    else if (method !== 'item/completed' || !this.commands.delete(item.id) || this.turnActive) return;
+    if (!this.turnActive) this.tellBackground();
   }
 
   async start() {
@@ -96,7 +117,7 @@ class CodexSession extends EventEmitter {
       if (this.turnActive) { this.turnActive = false; this.emit('turnEnd', { isError: true, text: error }); }
       this.emit('exit', { error });
     });
-    await rpc.initialize(this.readMemory ? { experimentalApi: true } : undefined);
+    await rpc.initialize({ experimentalApi: true });   // memory lookups, and stopping commands
     const p = codexPolicy(this.task);
     const params = {
       cwd: this.task.cwd, approvalPolicy: p.approvalPolicy, sandbox: p.sandbox, approvalsReviewer: p.approvalsReviewer,
@@ -119,8 +140,23 @@ class CodexSession extends EventEmitter {
       }
     } else r = await rpc.call('thread/start', params, 30000);
     this.threadId = r?.thread?.id || this.task.sessionId;
+    // A conversation that goes on keeps the instructions it began with, whatever is passed here: see instruct().
+    this.told = this.resuming ? this.task.told : hash(p.developerInstructions);
     this.model = r?.model;
     if (this.threadId) this.emit('session', this.threadId);
+    if (!this.resuming) this.emit('told', this.told);
+  }
+
+  // Moved to another project, the project's instructions edited, no longer read only: say what holds now.
+  async instruct(text) {
+    const id = hash(text);
+    if (this.told === id) return;
+    try {
+      await this.rpc.call('thread/inject_items', { threadId: this.threadId, items: [{ type: 'message', role: 'developer', content: [{ type: 'input_text',
+        text: `These instructions replace all earlier ones from Olympus in this conversation, including those of another project and any limit on permissions.\n\n${text}` }] }] }, 10000);
+    } catch { return; }   // an older Codex goes on with what it was told
+    this.told = id;
+    this.emit('told', id);
   }
 
   async send(text) {
@@ -139,6 +175,7 @@ class CodexSession extends EventEmitter {
     // Set the tier even on resume so Standard clears a previously accelerated thread.
     params.serviceTier = this.task.fast ? this.task.fastTier || 'priority' : 'default';
     try {
+      await this.instruct(p.developerInstructions);
       const r = await this.rpc.call('turn/start', params, 30000);
       if (this.turnActive && r?.turn?.id) this.turnId = r.turn.id;
     } catch (err) {
@@ -215,9 +252,11 @@ class CodexSession extends EventEmitter {
       this.mapper.lastMessage = '';
       this.turnActive = false;
       this.turnId = null;
+      this.tellBackground();
       this.emit('turnEnd', { isError, text, interrupted: t.status === 'interrupted' });
       return;
     }
+    this.track(method, p.item);
     for (const ev of this.mapper.notification(method, p)) this.emit('event', ev);
   }
 
@@ -297,9 +336,17 @@ class CodexSession extends EventEmitter {
 
   async interrupt() {
     this.cancelPending();
-    if (this.turnId && !this.closed) {
-      try { await this.rpc.call('turn/interrupt', { threadId: this.threadId, turnId: this.turnId }, 10000); } catch { /* finished already */ }
-    }
+    const turn = this.turnId;
+    if (!turn || this.closed) return;
+    try { await this.rpc.call('turn/interrupt', { threadId: this.threadId, turnId: turn }, 10000); } catch { /* finished already */ }
+    // Codex stops thinking but lets the command run on. Stop means both. What an earlier turn left running stays.
+    if (![...this.commands.values()].some((c) => c.turn === turn)) return;
+    try {
+      const { data } = await this.rpc.call('thread/backgroundTerminals/list', { threadId: this.threadId }, 5000);
+      for (const { itemId, processId } of data) {
+        if (this.commands.get(itemId)?.turn === turn) await this.rpc.call('thread/backgroundTerminals/terminate', { threadId: this.threadId, processId }, 5000);
+      }
+    } catch { /* an older Codex: it is shown as still running */ }
   }
 
   async setAutonomy(task) { this.task = task; } // applies from the next turn

@@ -203,7 +203,8 @@ function guardFrames(wc, openExternal) {
     const url = e.url || '';
     if (/^(olympus-preview:|about:|chrome-extension:|blob:|data:)/.test(url)) return;
     e.preventDefault();
-    if (/^https?:\/\//i.test(url)) openExternal(url);
+    // Only a page you clicked in: one that goes elsewhere by itself would open your browser again and again.
+    if (/^https?:\/\//i.test(url) && wc.focusedFrame && wc.focusedFrame !== wc.mainFrame) openExternal(url);
   });
 }
 

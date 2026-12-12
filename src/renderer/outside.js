@@ -1,6 +1,7 @@
 // A session run outside Olympus, to read: what was said, without a message box. Work on it goes on in
 // a new session of its project, one click away.
 import { esc, renderMarkdown, renderMessage } from './md.js';
+import { showMath } from './math.js';
 import { agentMark } from './icons.js';
 import { uiIcon } from './preview.js';
 import { createFind } from './find.js';
@@ -34,6 +35,7 @@ export function createOutside({ api, el, attempt, toast, tilde, projectOf, openP
         m.role === 'user' ? `<div class="bubble">${renderMessage(m.text)}</div>` : `<div class="md">${renderMarkdown(m.text)}</div>`}</div>`).join('')}${more(data.total - data.start - data.messages.length, 'later')}</div>`;
     list = main.querySelector('.outside-talk');
     if (p) main.querySelector('[data-go]').onclick = () => openProject(p.id);
+    showMath(list);
     show();
     if (s.query) find.show(s.query, `m${s.at}`);
     if (!find.isOpen()) list.scrollTop = list.scrollHeight;

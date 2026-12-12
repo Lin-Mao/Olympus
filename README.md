@@ -16,6 +16,8 @@ A local desktop workspace for Claude Code and Codex, built around long-running c
 
 Each conversation keeps one agent process for as long as you talk to it. **Send**, **Stop** and **Queue** share one button. While a turn is running, an empty composer shows the stop square. Adding text or an attachment switches it to **Queue**. Enter queues the follow-up and ⌘Enter (Ctrl+Enter on Windows and Linux) steers the current turn. Esc stops work or cancels a queued start without clearing your draft or pending messages. Click a queued message to edit it in the message box. When the agent asks for permission or needs an answer, respond in the conversation. An idle agent is put to sleep after an hour and wakes with the full conversation on your next message.
 
+A command the agent leaves running after its reply is shown as **Running in the background** in the chat header. You can go on talking meanwhile. Stop ends the current turn with its own command and leaves earlier ones running. Archiving the session, switching it to or from read only, or continuing it in a terminal would end them, so Olympus asks first. If Claude Code or Codex has deleted its own record of a conversation, Olympus goes on from the messages it kept and says so.
+
 Sending a message moves it to the top of the conversation and leaves room below for the work. When that no longer fits, the view follows the current step. A reply taller than the screen stops at its start. Scroll up to stop following; the round ↓ button goes back to the end and shows a dot when something new has arrived.
 
 Olympus uses the sign-ins you already have, so it runs on your existing subscriptions. It cannot read chats from the Claude or ChatGPT apps; those live on their servers.
@@ -40,7 +42,7 @@ The icons at the top right of a session archive it or delete it. **Archive** tak
 - **Session options** also lets you choose a model, title, additional folders or an isolated Git worktree. Returning to a draft with text or attachments keeps its folder selection. Starting a new session after leaving an empty separate-folder draft restores the project folder.
 - After the first message, **Add folder** gives the current session access to an additional folder on its next turn, subject to the selected permissions. The original working folder, attachments and preview files stay in place. Remove an additional folder with **×**. Earlier messages remain in the conversation.
 - On a project's page, edit its **Instructions**, or open **Knowledge** to add background text and import PDF and UTF-8 text files. **Options** beside the title renames or deletes the project, and also holds **Session options** for the next session. Review the extracted text under each filename and trim it to fit the 64 KB project limit. PDF import reads selectable text only, without OCR or images. Files are snapshots. Re-import a file to update its copy. Olympus sends instructions and knowledge to the selected model for each session in the project. Changes apply from the next message. Terminal processes only inherit the working folder.
-- Open **•••** beside a session to rename, pin or move it. Moving a session keeps its history and working directory, including any previous messages that mention project information. Start a fresh session to keep histories separate. Terminal entries last until closed. Claude Code and Codex can also record their own history.
+- Open **•••** beside a session to rename or pin it. A session stays in the project it was started in, so nothing said there reaches another project. One without a project can be put in a project once. A session knows your personal memories and those of its own project, never another project’s. Terminal entries last until closed. Claude Code and Codex can also record their own history.
 - Pinned sessions keep their order. Other conversations are sorted by your last message or the agent’s final reply. A queued message counts once when you send it. Tool calls, progress updates, approvals and status changes leave the order alone.
 - **Recents** holds sessions without a project. Sessions of projects that are not pinned also appear there, with the project's name, while they work or wait for you, when you pin them, and for 7 days after their last message. Older ones are on the project's page and in search. Earlier Chat sessions retain **Read only** access. Earlier Agent sessions retain their configured permissions. Deleting a project returns its sessions to Recents and keeps folders, files and Git branches on disk. Project settings and copies of imported text live in `projects.json` inside the app data directory.
 
@@ -186,6 +188,8 @@ After "too many requests" Olympus waits as long as the service asks (5 minutes a
 - New automatic folders use a UTC date, two to five English keywords and four characters from the session ID, for example `2026-12-14-paper-analysis-a3f2`. The session title is separate and stays in the language of your message. Short English topics are processed locally. When needed, Macs with Swift and an available on-device Apple language model can translate or summarize the title or first line. Naming makes no extra Claude or Codex request. If no suitable label is available, Olympus uses `session`. Renaming or resuming a session keeps its original path.
 - File versions for the preview: `tasks/<id>/versions/`, and attached files: `tasks/<id>/uploads/` (read-only), both inside Electron `userData`
 - Conversation records and event logs: Electron `userData` (`~/Library/Application Support/Olympus` on macOS)
+- Settings, projects, the list of notes and Artifacts keep their last good copy as `<file>.bak`. A damaged file is restored from it at the next start, and kept as `<file>.damaged-<time>`.
+- File versions take up to 500 MB per session. Beyond that the oldest go first, never the latest of a file.
 - Each existing conversation with unsent input keeps one local `userData/drafts/<id>.json`. Pasted images are stored separately until removed or sent. Files on disk are referenced by path and checked for changes before sending. Deleting the draft leaves the original files intact.
 
 ## Test
@@ -205,6 +209,7 @@ npx electron test/e2e/notes.js --out=/tmp/n  # notes on their page and as tabs, 
 npx electron test/e2e/workspace.js --out=/tmp/workspace  # tabs, file tree, pinning and session switching
 npx electron test/e2e/window.js  # closing, crashing and reopening the window while sessions and terminals go on, and quitting
 npx electron test/e2e/titles.js  # scripted topic changes, visible titles and alias search
+npx electron test/e2e/stable.js --out=/tmp/s   # your text, caret and selection while a turn ends, formulas, memory use, long text
 npx electron test/e2e/preview.js --out=/tmp/y  # conversations, preview pane, versions, attachments, isolation
 ```
 

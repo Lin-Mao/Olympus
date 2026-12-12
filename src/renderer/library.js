@@ -20,7 +20,7 @@ const icons = {
 };
 function icon(name) { return `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`; }
 
-export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, termsChanged, openProject, projects: pages, showProjects, activeChat, projectOf, outside }) {
+export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession, termsChanged, openProject, projects: pages, showProjects, activeChat, projectOf, outside, stopsWork }) {
   const list = $('#session-list');
   const folded = new Set();
   const updating = new Set();
@@ -199,18 +199,25 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
 
   function editSession(t) {
     const terminal = state.terms.get(t.id);
+    const fixed = !terminal && (t.projectId || t.hadProject);
     const dialog = modal('Edit session', `
       <label class="field"><span>Title</span><input id="session-title" class="input" maxlength="200" value="${esc(t.title)}"></label>
-      <label class="field"><span>Project</span><select id="session-project" ${isBusy(t) ? 'disabled' : ''}>${options(t.projectId)}</select>
-        <div class="hint">${terminal ? 'Changes apply to this terminal until it closes. Its working directory stays the same.' : isBusy(t) ? 'You can move this session when the turn finishes.' : 'Moving keeps the conversation and its original folder. The new project context applies from the next message.'}</div></label>
+      <label class="field"><span>Project</span><select id="session-project" ${fixed || isBusy(t) ? 'disabled' : ''}>${options(t.projectId)}</select>
+        <div class="hint">${terminal ? 'Changes apply to this terminal until it closes. Its working directory stays the same.'
+          : t.projectId ? 'A session stays in its project. For another project, start a new session there.'
+          : fixed ? 'Its project was deleted. What was said there stays out of other projects.'
+          : isBusy(t) ? 'You can put this session in a project when the turn finishes.'
+          : 'You can put it in a project once. Its folder stays the same, and the project’s context applies from the next message.'}</div></label>
       <label class="field check"><input type="checkbox" id="session-pin" ${t.pinned ? 'checked' : ''}><span>Pin to the top of this group</span></label>`, {
       okLabel: 'Save',
       onOk: async (m) => {
         // A card may rename the session while this dialog is open. Saving only
         // a pin or project change must not turn the old label into a manual title.
         const title = $('#session-title', m).value.trim();
+        const projectId = $('#session-project', m).value || null;
+        if (projectId !== (t.projectId || null) && !terminal && !stopsWork(state.tasks.get(t.id))) return false;
         const updated = await updateSession(t, {
-          ...(title !== t.title ? { title } : {}), pinned: $('#session-pin', m).checked, projectId: $('#session-project', m).value || null,
+          ...(title !== t.title ? { title } : {}), pinned: $('#session-pin', m).checked, projectId,
         });
         if (!updated) return false;
         reveal(updated.projectId);

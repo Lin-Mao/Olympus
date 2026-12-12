@@ -6,6 +6,10 @@
   const post = (m) => window.parent.postMessage(m, '*');
   let shown = false;
 
+  // Links open in your browser. Only for a click: a page that does so by itself could go on forever.
+  const open = window.open;
+  window.open = (...args) => (navigator.userActivation.isActive ? open.apply(window, args) : null);
+
   function report() {
     const sel = window.getSelection();
     const text = sel && sel.rangeCount ? sel.toString().trim() : '';
@@ -48,6 +52,7 @@
     if (!a || a.target === '_blank') return;
     let url;
     try { url = new URL(a.href, location.href); } catch { return; }
+    if (/^https?:$/.test(url.protocol)) { e.preventDefault(); window.open(url.href, '_blank'); return; }   // this frame may not leave the preview
     if (url.origin !== location.origin) return;
     const here = new URL(location.href);
     if (url.pathname === here.pathname || url.pathname.replace(/^\/__view/, '') === here.pathname.replace(/^\/__view/, '')) return;

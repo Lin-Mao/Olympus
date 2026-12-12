@@ -8,7 +8,6 @@ const MAX = 6;        // in one turn; the rest are in the cards at the end
 const KEEP = 300;
 const dark = globalThis.matchMedia?.('(prefers-color-scheme: dark)');
 const pictures = new Map();   // theme + file -> data: URL, so that drawing a conversation again does not flicker
-const live = new Set();       // cards that follow the theme
 const loads = new WeakMap();  // card -> load it now
 const seen = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((entries) => {
   for (const e of entries) if (e.isIntersecting) { seen.unobserve(e.target); loads.get(e.target)?.(); }
@@ -45,12 +44,11 @@ function thumb({ kind, title, rel, file, get, open }) {
   const now = file();
   const known = now && !now.then && pictures.get(JSON.stringify([!!dark?.matches, now.id, now.rel, now.v ?? null]));
   if (known) show(known); else seen.observe(card);
-  live.add(card);
   return card;
 }
 
 dark?.addEventListener('change', () => {
-  for (const card of [...live]) if (!card.isConnected) live.delete(card); else if (card.querySelector('img')) loads.get(card)();
+  for (const card of document.querySelectorAll('.file-thumb')) if (card.querySelector('img')) loads.get(card)?.();
 });
 
 // Which of `files` (paths in the session folder) each text mentions first:

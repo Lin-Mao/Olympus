@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 
 const MAX_BYTES = 200 * 1024 * 1024;
+const MAX_FILES = 50;
 const PREFIX = '__uploads/';
 
 function attachmentStamp(st) {
@@ -27,19 +28,29 @@ function uniquePath(dir, name) {
 
 // items: [{ name, path }] for files on disk, or [{ name, data }] (base64) for pasted images.
 // Returns references like "__uploads/paper.pdf".
+function checkUploads(items) {
+  if (!Array.isArray(items)) return;
+  if (items.length > MAX_FILES) throw new Error(`Attach up to ${MAX_FILES} files to one message.`);
+  for (const it of items) if (it.path) checkFile(it);
+}
+
+function checkFile(it) {
+  const st = fs.statSync(it.path, { throwIfNoEntry: false });
+  if (!st || (it.stamp !== undefined && it.stamp !== attachmentStamp(st))) {
+    throw new Error(`${path.basename(it.path)} changed or is missing. Remove it and attach the current file.`);
+  }
+  if (!st.isFile()) throw new Error(`${path.basename(it.path)} is a folder. Attach files, or add the folder to the session.`);
+  if (st.size > MAX_BYTES) throw new Error(`${path.basename(it.path)} is larger than 200 MB.`);
+}
+
 function saveUploads(dir, items) {
   if (!Array.isArray(items) || !items.length) return [];
+  checkUploads(items);
   fs.mkdirSync(dir, { recursive: true });
   const out = [];
-  for (const it of items.slice(0, 20)) {
+  for (const it of items) {
     let buf = null;
     if (it.path) {
-      const st = fs.statSync(it.path, { throwIfNoEntry: false });
-      if (!st || (it.stamp !== undefined && it.stamp !== attachmentStamp(st))) {
-        throw new Error(`${path.basename(it.path)} changed or is missing. Remove it and attach the current file.`);
-      }
-      if (!st.isFile()) throw new Error(`${path.basename(it.path)} is a folder. Attach files, or add the folder to the session.`);
-      if (st.size > MAX_BYTES) throw new Error(`${path.basename(it.path)} is larger than 200 MB.`);
       // Kept already: a queued message that was edited.
       if (path.dirname(path.resolve(it.path)) === path.resolve(dir)) { out.push(PREFIX + path.basename(it.path)); continue; }
     } else if (typeof it.data === 'string') {
@@ -70,4 +81,4 @@ function withAttachmentNote(text, files, where) {
   return `${text}\n\n[Attached files (read-only copies):\n${list}\nRead them with your tools. Save anything you make in the working folder.]`;
 }
 
-module.exports = { saveUploads, uploadPath, withAttachmentNote, safeName, PREFIX, attachmentStamp };
+module.exports = { saveUploads, checkUploads, uploadPath, withAttachmentNote, safeName, PREFIX, attachmentStamp };

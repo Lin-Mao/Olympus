@@ -11,7 +11,7 @@ const KEEP = 200;
 const dark = globalThis.matchMedia?.('(prefers-color-scheme: dark)');
 
 const drawn = new Map();      // theme + code -> picture, or null when it cannot be drawn
-const shown = new Set();      // figures that follow the theme
+const redraws = new WeakMap(); // figure -> draw it in the other colors. Weak: a conversation that is drawn again is gone
 let frame = null;             // resolves to the window that draws
 let line = Promise.resolve(); // one diagram at a time
 let count = 0;
@@ -145,7 +145,7 @@ export function showDiagrams(md, { open, resize }) {
     let size;
     const fill = (pic) => {
       figure.classList.remove('waiting');
-      if (!pic) { pre.hidden = false; shown.delete(redraw); figure.replaceWith(pre); return; }   // its code says more than a blank
+      if (!pic) { pre.hidden = false; figure.replaceWith(pre); return; }   // its code says more than a blank
       size = { width: pic.width, height: pic.height };
       img.src = pic.src;
       // The final size is known before the image has loaded, so nothing moves when it does.
@@ -166,12 +166,9 @@ export function showDiagrams(md, { open, resize }) {
         else if (p) fill(p);
       });
     };
-    const redraw = () => {
-      if (!figure.isConnected) shown.delete(redraw); else show(draw(kind, code));
-    };
-    if (kind === 'mermaid') shown.add(redraw);
+    if (kind === 'mermaid') redraws.set(figure, () => show(draw(kind, code)));
     show(first);
   }
 }
 
-dark?.addEventListener('change', () => { for (const redraw of [...shown]) redraw(); });
+dark?.addEventListener('change', () => { for (const figure of document.querySelectorAll('.figure.mermaid')) redraws.get(figure)?.(); });

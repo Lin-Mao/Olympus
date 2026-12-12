@@ -106,6 +106,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
   const $ = selector => el.querySelector(selector);
   const $$ = selector => [...el.querySelectorAll(selector)];
   let load = 0;
+  let shown = null;   // the version
 
   // Chromium owns PDF scroll and zoom. Keep a small number of mounted PDF
   // viewers while switching tabs; discard them on close or workspace change.
@@ -114,7 +115,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
     for (const [t, f] of pdfs) {
       if (!tabs.includes(t)) { f.remove(); pdfs.delete(t); }
     }
-    if (tab === item && tab?.scope === id && !tab?.detached) return;
+    if (tab === item && tab?.scope === id && !tab?.detached && (tab?.v || null) === shown) return;
     hideAsk();
     const previous = $('.pv-frame iframe[id]');
     if (previous && item?.kind === 'pdf' && tabs.includes(item) && !previous.classList.contains('loading')) {
@@ -148,6 +149,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
   }
 
   function render() {
+    shown = item.v || null;
     renderBar();
     showFrame();
     save();

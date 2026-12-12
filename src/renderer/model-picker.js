@@ -242,6 +242,7 @@ export function createModelPicker({ api, rememberedModel, getPlan }) {
     });
     input.oninput = () => { query = input.value; render(); };
     input.onkeydown = (e) => {
+      if (e.isComposing) return;
       if (e.key === 'Escape') { close(); trigger()?.focus({ preventScroll: true }); }
       if (e.key === 'Enter') { e.preventDefault(); pop.querySelector('.mp-row')?.click(); }
     };

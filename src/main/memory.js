@@ -42,7 +42,9 @@ function fields(input) {
 // Current bodies are readable Markdown. Comments keep the administrative
 // fields and old revisions out of exported Markdown and out of prompts.
 function encode(doc) {
-  const comment = obj => JSON.stringify(obj).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e');
+  // JSON leaves the line separators of Word and PDF text as they are, which would end the line here.
+  const comment = obj => JSON.stringify(obj).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')
+    .replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
   const { items, ...rest } = doc;
   return (
     [
@@ -55,7 +57,7 @@ function encode(doc) {
 function decode(raw) {
   if (!raw) throw Error('Memory file is empty.');
   const [header, ...blocks] = raw.split('\n\n<!-- olympus-entry ');
-  const metadata = header.match(/^# Olympus memory\n\n<!-- olympus-meta (.+) -->\s*$/);
+  const metadata = header.match(/^# Olympus memory\n\n<!-- olympus-meta ([^\n]+) -->\s*$/);
   if (!metadata) throw Error('Unrecognized memory file.');
   const doc = JSON.parse(metadata[1]);
   if (!doc.prefs || !Array.isArray(doc.log) || !Array.isArray(doc.pending) || !Array.isArray(doc.dismissed))
@@ -76,7 +78,7 @@ function decode(raw) {
     if (!Array.isArray(p.ids) || !Array.isArray(p.versions)) throw Error('Invalid proposal.');
   }
   doc.items = blocks.map(block => {
-    const match = block.match(/^(.+) -->\n## ([^\n]+)\n\n([\s\S]+)$/);
+    const match = block.match(/^([^\n]+) -->\n## ([^\n]+)\n\n([\s\S]+)$/);
     if (!match) throw Error('Invalid entry.');
     const m = { ...JSON.parse(match[1]), heading: match[2], content: match[3].trim() };
     fields(m);
@@ -224,7 +226,8 @@ class MemoryStore extends EventEmitter {
   affectedBy(taskId) {
     const scopes = ['user', ...this.projects.items.map(p => p.id)];
     return scopes.flatMap(scope => {
-      const doc = this.read(scope);
+      const doc = this.readable(scope);
+      if (!doc) return [];
       return doc.items
         .filter(m => m.sources.some(s => s.task === taskId))
         .map(m => ({
@@ -233,6 +236,11 @@ class MemoryStore extends EventEmitter {
           heading: m.heading,
         }));
     });
+  }
+
+  // A damaged file of one project must not stand in the way of the others.
+  readable(scope) {
+    try { return this.read(scope); } catch { return null; }
   }
 
   read(scope) {
@@ -270,7 +278,7 @@ class MemoryStore extends EventEmitter {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const tmp = file + '.' + randomUUID() + '.tmp';
     try {
-      fs.writeFileSync(tmp, content, { mode: 0o600, flag: 'wx' });
+      fs.writeFileSync(tmp, content, { mode: 0o600, flag: 'wx', flush: true });
       if (this.read(scope).stamp !== stamp) throw Error('Memory changed during save. Reload and try again.');
       fs.renameSync(tmp, file);
     } finally {
@@ -368,7 +376,8 @@ class MemoryStore extends EventEmitter {
 
   detach(taskId, remove = false) {
     for (const scope of ['user', ...this.projects.items.map(p => p.id)]) {
-      const doc = this.read(scope);
+      const doc = this.readable(scope);
+      if (!doc) continue;
       const from = m => m.sources.some(s => s.task === taskId);
       const backup = this.backups.get(scope)?.before;
       if (backup && (backup.pending.some(from) || backup.items.some(from))) this.backups.delete(scope);

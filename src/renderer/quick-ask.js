@@ -1,6 +1,7 @@
 import { agentIcon } from './icons.js';
 import { uiIcon } from './preview.js';
 import { renderMarkdown } from './md.js';
+import { showMath } from './math.js';
 
 const bolt = '<svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.3 20.3 3 21l.9-4.7A9.3 9.3 0 1 1 8.5 21"/><path d="m13.5 5.8-5.1 6.8h4.1l-1.8 5.3 5.5-7.1H12z" fill="currentColor" stroke-width=".7"/></svg>';
 const bookmark = '<svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-7-4.6L5 21zM9 9h6m-3-3v6"/></svg>';
@@ -185,6 +186,7 @@ export function mountQuickAsk({ api, state, toast, draftChanged }) {
         unread = !dialog.open;
         reply.className = 'md';
         reply.innerHTML = renderMarkdown(answer);
+        showMath(reply);
       } catch (err) {
         if (panel !== dialog) return;
         user.remove();

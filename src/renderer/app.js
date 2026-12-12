@@ -4,7 +4,7 @@ import { createProjects } from './projects.js';
 import { createNotes } from './notes.js';
 import { createOutside } from './outside.js';
 import { isBusy } from '../session-pins.mjs';
-import { mountMemory, memoryDialog, saveSelection } from './memory-ui.js';
+import { mountMemory, memoryDialog, saveSelection, unfinishedMemory } from './memory-ui.js';
 import { mountProfile } from './profile.js';
 import { createLive, lasted } from './live.js';
 import { turnMarks } from './turn-marks.js';
@@ -16,6 +16,7 @@ import { quoteSelection } from './quote.js';
 import { createSteps } from './steps.js';
 import { createFind } from './find.js';
 import { showDiagrams } from './diagrams.js';
+import { showMath } from './math.js';
 import { placeThumbs, fillSlots, showPages, isPage, previewPath } from './thumbs.js';
 import { createFollow } from './follow.js';
 import { treeButton, fileList } from './worktree.js';
@@ -105,7 +106,10 @@ function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false } = {}) {
     <div class="foot"><button class="btn ghost" data-x>Cancel</button><button class="btn ${danger ? 'danger' : 'primary'}" data-ok>${esc(okLabel)}</button></div></div>`;
   document.body.appendChild(back);
   const close = () => back.remove();
-  back.addEventListener('click', (e) => { if (e.target === back) close(); });
+  // Pressed and let go beside the dialog. Selecting text can end there too.
+  let beside = false;
+  back.addEventListener('mousedown', (e) => { beside = e.target === back; });
+  back.addEventListener('click', (e) => { if (e.target === back && beside) close(); });
   $('[data-x]', back).onclick = close;
   const ok = $('[data-ok]', back);
   ok.onclick = async () => {
@@ -116,6 +120,7 @@ function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false } = {}) {
   const first = $('textarea, input', back);
   if (first) setTimeout(() => first.focus(), 30);
   back.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;   // Escape drops half-typed Chinese, not the dialog
     if (e.key === 'Escape') close();
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) $('[data-ok]', back).click();
   });
@@ -127,7 +132,7 @@ function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false } = {}) {
 const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openSession, newSession,
   openProject: id => workspace.project(id), projects: () => projects, showProjects: () => setView('projects'),
   termsChanged: () => workspace.othersChanged(), activeChat: () => workspace.activeChat(),
-  projectOf: (s) => projectOf(s), outside: () => outside,
+  projectOf: (s) => projectOf(s), outside: () => outside, stopsWork: (t) => stopsWork(t),
 });
 const projects = createProjects({
   api, state, el: $('#projects-main'), modal, attempt, toast, ago, tilde, openSession, openMemory, openPage: newSession,
@@ -262,7 +267,7 @@ function chooseProject(pid) {
   const stored = state.newSessions.get(pid);
   if (sending.has(key)) {
     state.newConv = stored || makeDraft(pid);
-  } else if (stored && (hasSessionDraft(stored) || stored.worktreeMode || stored.folderMode === 'custom' || stored.model !== rememberedModel(stored.agent).model)) {
+  } else if (stored && (hasSessionDraft(stored) || stored.worktreeMode || stored.folderMode === 'custom')) {
     state.newConv = stored;
     toast('Restored the draft for this project.');
   } else {
@@ -384,8 +389,9 @@ document.addEventListener('keydown', (e) => {
     }
     return;
   }
-  if (!(e.metaKey || e.ctrlKey) || $('.modal-back')) return;
-  if (state.view === 'chat' && (state.info.platform !== 'darwin' || e.metaKey) && workspace.shortcut(e)) return;
+  // On a Mac, Ctrl with a letter moves the cursor and deletes in text.
+  if (!(state.info?.platform === 'darwin' ? e.metaKey : e.metaKey || e.ctrlKey) || $('.modal-back')) return;
+  if (state.view === 'chat' && workspace.shortcut(e)) return;
   if (e.key === '2') { e.preventDefault(); setView(state.view === 'notes' ? 'chat' : 'notes'); return; }
   if (state.view === 'notes' && !e.shiftKey && ['n', 'f'].includes(e.key.toLowerCase())) { e.preventDefault(); if (e.key.toLowerCase() === 'n') notes.add(); else notes.find(); return; }
   const view = { 5: 'live', ',': 'settings' }[e.key];
@@ -487,6 +493,9 @@ function permissionOptions(selected) {
     `<option value="${key}" title="${esc(hint)}" ${selected === key ? 'selected' : ''}>${label}</option>`).join('');
 }
 
+// Some changes start the agent's process anew, which ends the commands it left running.
+const stopsWork = (t) => !t?.background || confirm(`This stops what the session is still running in the background:\n\n${t.background.map((n) => `• ${n}`).join('\n')}\n\nContinue?`);
+
 const sending = new Set();
 const justSent = new Set();    // conversations whose next message should be scrolled to (follow.js)
 function draftKey(pid) { return 'new:' + (pid || ''); }
@@ -531,15 +540,15 @@ async function readEvents(id) {
 // Each group owns its own timeline, composer and request controls, including during async sends.
 function createChatPane(main, pane) {
   let selected = null, thread = null, tab = null, takeFocus = false;
-  let editor, lastField;
+  let editor, lastField, updateComposer, updateTokens;
   const $ = (selector, root) => {
     if (!root && selector.startsWith('#') && selector !== '#session-search') {
       return main.querySelector(pane ? selector.replace('#', '#right-') : selector);
     }
     return (root || document).querySelector(selector);
   };
-  function scopeIds() {
-    if (pane) for (const el of main.querySelectorAll('[id]')) el.id = 'right-' + el.id;
+  function scopeIds(root = main) {
+    if (pane) for (const el of root.querySelectorAll('[id]:not([id^=right-])')) el.id = 'right-' + el.id;
   }
 
   const find = createFind({
@@ -635,10 +644,21 @@ function createChatPane(main, pane) {
       return;
     }
 
+    main.innerHTML = `${headHtml(t)}${WRAP}${t.worktree?.removed ? '<p class="muted worktree-archived">The worktree was moved to Trash. This conversation is available for reference.</p>' : composerHtml()}`;
+    scopeIds();
+    wireHead(t.id);
+    drawTimeline(t);
+    updateComposer = mountComposer(t);
+  }
+
+  const WRAP = `<div class="timeline-wrap"><div class="timeline chat-timeline" id="chat-timeline"></div><nav class="turn-marks" id="turn-marks" aria-label="Your messages" hidden></nav><button class="to-end" id="to-end" hidden>${uiIcon('down')}</button></div>`;
+
+  // Title, buttons and the line of facts below them.
+  function headHtml(t) {
     const busy = isBusy(t);
     const folderName = t.cwd.split('/').filter(Boolean).pop() || t.cwd;
     const action = (id, icon, label, on) => `<button class="icon-btn" id="${id}" title="${label}" aria-label="${label}" ${on ? '' : 'disabled'}>${uiIcon(icon)}</button>`;
-    main.innerHTML = `
+    return `
       <div class="chat-head">
         <h1 title="${esc(t.title)}">${esc(t.title)}</h1>
         ${t.status === 'waiting' ? '<span class="status-pill waiting">needs you</span>' : ''}
@@ -649,28 +669,33 @@ function createChatPane(main, pane) {
       </div>
       <div class="chat-facts">
         ${agentMark(t.agent, agentLabel(t.agent) + (t.model ? ' · ' + esc(t.model) : ''))}
-        <button class="btn small ghost session-project" title="Edit session or move to a project">${esc(library.project(t.projectId)?.name || 'No project')}</button>
+        <button class="btn small ghost session-project" title="${t.projectId || t.hadProject ? 'Edit session' : 'Edit session or put it in a project'}">${esc(library.project(t.projectId)?.name || 'No project')}</button>
         ${t.worktree && !t.worktree.removed ? treeButton(t, state.trees.get(t.id))
           : t.worktreeBranch ? `<span class="branch">⑂ ${esc(t.worktreeBranch)}</span>` : ''}
         ${t.worktree?.removed ? '<span>Worktree removed</span>' : `<span class="link" id="c-cwd" title="${esc(t.cwd)}">📁 ${t.ownFolder ? (t.projectId ? 'Separate folder' : 'Session files') : esc(folderName)}</span>`}
         <div class="session-tokens" id="session-tokens" hidden></div>
-        ${t.live || busy || t.worktree?.removed ? '' : '<span title="The agent process stopped to save memory. Your next message continues the conversation.">○ Asleep</span>'}
-      </div>
-      <div class="timeline-wrap"><div class="timeline chat-timeline" id="chat-timeline"></div><nav class="turn-marks" id="turn-marks" aria-label="Your messages" hidden></nav><button class="to-end" id="to-end" hidden>${uiIcon('down')}</button></div>
-      ${t.worktree?.removed ? '<p class="muted worktree-archived">The worktree was moved to Trash. This conversation is available for reference.</p>' : composerHtml()}`;
-    scopeIds();
+        ${t.background && !busy ? `<span class="left-running" title="${esc(t.background.join('\n'))}"><span class="dot running"></span>Running in the background</span>`
+          : t.live || busy || t.worktree?.removed ? '' : '<span title="The agent process stopped to save memory. Your next message continues the conversation.">○ Asleep</span>'}
+      </div>`;
+  }
 
-    $('.session-project', main).onclick = () => library.editSession(t);
-    if ($('#c-cwd')) $('#c-cwd').onclick = () => attempt(() => api.openPath(t.cwd));
-    if ($('#review-worktree')) $('#review-worktree').onclick = () => reviewChanges(t);
+  function wireHead(id) {
+    const now = () => state.tasks.get(id);
+    main.headDrawn = headHtml(now());
+    $('.session-project', main).onclick = () => library.editSession(now());
+    if ($('#c-cwd')) $('#c-cwd').onclick = () => attempt(() => api.openPath(now().cwd));
+    if ($('#review-worktree')) $('#review-worktree').onclick = () => reviewChanges(now());
     $('#c-archive').onclick = async () => {
+      const t = now();
+      if (!t.archived && !stopsWork(t)) return;
       const saved = await attempt(() => api.tasks.update(t.id, { archived: !t.archived }));
       if (saved) toast(!saved.archived ? 'Back in the session list.' : library.project(t.projectId) ? 'Archived. Find it on the project’s page.' : 'Archived. Search the sidebar to find it.');
     };
     $('#c-del').onclick = () => {
+      const t = now();
       const kept = [...state.shelf.values()].filter((a) => a.sessionId === t.id).length;
       const confirmation = modal('Delete conversation?', `
-      <p>“${esc(t.title)}” and its saved file versions will be deleted from Olympus. This cannot be undone.</p>
+      <p>“${esc(t.title)}” and its saved file versions will be deleted from Olympus. ${t.background ? ' What it left running is stopped.' : ''} This cannot be undone.</p>
       <p class="muted">Attachments go to the Trash.${t.worktree?.removed ? '' : ` Files in <code>${esc(tilde(t.cwd))}</code> are kept.`} ${agentLabel(t.agent)}’s own transcript stays on this computer, where search can find it outside Olympus.${t.archived ? '' : ' To only clear it from the sidebar, archive it instead.'}${kept ? ` ${kept === 1 ? 'Its document' : `Its ${kept} documents`} in Artifacts will stay, with every version.` : ''}</p>
       <div data-affected></div>`, {
         okLabel: 'Delete', danger: true,
@@ -686,11 +711,14 @@ function createChatPane(main, pane) {
           <ul class="memory-affected">${rows.map(r => '<li>' + esc(r.heading) + '</li>').join('')}</ul>`;
       });
     };
+    updateTokens = mountSessionTokens($('#session-tokens'));
+    updateTokens(now());
+  }
 
+  function drawTimeline(t) {
     thread = makeThread($('#chat-timeline'), t.id);
     thread.el.dataset.memoryTask = t.id;
-    thread.updateTokens = mountSessionTokens($('#session-tokens'));
-    thread.updateTokens(t);
+    thread.files = filesKey(t);
     thread.el.oncontextmenu = (e) => {
       const card = e.target.closest('[data-rel]');
       if (card) workspace.fileMenu(e, t.id, card.dataset.rel, card.dataset.outputSeq);
@@ -699,7 +727,35 @@ function createChatPane(main, pane) {
     };
     thread.refreshMarks = turnMarks(thread.el, $('#turn-marks'));
     renderTimeline(thread);
-    mountComposer(t);
+  }
+  const filesKey = (t) => (t.chatFiles || []).join();
+
+  // The session's state changed. What you are writing, selecting or reading stays as it is: only the
+  // head is drawn again, and the timeline when other files are shown in it.
+  function patch(t) {
+    if (main.headDrawn !== headHtml(t)) {
+      const box = document.createElement('div');
+      box.innerHTML = headHtml(t);
+      scopeIds(box);
+      for (const part of ['.chat-head', '.chat-facts']) main.querySelector(part).replaceWith(box.querySelector(part));
+      wireHead(t.id);
+    }
+    if (thread.files !== filesKey(t) || (thread.held && !isBusy(t))) {
+      thread.follow.remember();
+      clearTimeout(thread.tick);
+      const box = document.createElement('div');
+      box.innerHTML = WRAP;
+      scopeIds(box);
+      main.querySelector('.timeline-wrap').replaceWith(box.firstElementChild);
+      drawTimeline(t);
+      thread.follow.restore();
+      thread.refreshMarks();
+      find.refresh();
+    }
+    updateComposer?.(t);
+    updateTokens(t);
+    updateWorking(thread);
+    refreshRequestCards(thread);
   }
 
   async function reviewChanges(t) {
@@ -819,9 +875,10 @@ function createChatPane(main, pane) {
     }
   }
 
+  // Returns a function that takes over the session's new state.
   function mountComposer(t) {
     const root = $('#composer');
-    if (!root) return;
+    if (!root) return null;
     const key = composerKey();
     const nc = state.newConv;
     const input = $('[data-input]', root);
@@ -837,9 +894,10 @@ function createChatPane(main, pane) {
       paintActions(key);
     });
 
-    const session = t || nc;
-    const notice = state.memoryNotices.get(key);
-    if (notice) {
+    let session = t || nc;
+    const paintNotice = () => {
+      const notice = state.memoryNotices.get(key);
+      if (!notice) return;
       const box = $('.mem-notice', root);
       const pending = notice.result === 'pending';
       const hide = () => { box.hidden = true; state.memoryNotices.delete(key); };
@@ -854,7 +912,8 @@ function createChatPane(main, pane) {
         const changed = await attempt(() => api.memory.change(notice.scope, notice.stamp, { op: 'undo' }));
         if (changed) { hide(); toast('Memory save undone'); }
       };
-    }
+    };
+    paintNotice();
     const mem = $('[data-memory]', root);
     mem.dataset.scope = session.projectId || 'user';
     mem.classList.toggle('has-choice', state.memoryPicks.has(key));
@@ -871,13 +930,15 @@ function createChatPane(main, pane) {
       });
     };
     const level = $('[data-level]', root);
-    const busy = isBusy(t);
-    level.value = session.autonomy;
-    level.title = AUTONOMY[session.autonomy].hint;
-    if (busy && t.status !== 'queued') {
-      level.disabled = session.autonomy === 'read';
-      $('option[value=read]', level).disabled = true;
-    }
+    let busy = isBusy(t);
+    const paintLevel = () => {
+      const locked = busy && t.status !== 'queued';
+      level.value = session.autonomy;
+      level.title = AUTONOMY[session.autonomy].hint;
+      level.disabled = locked && session.autonomy === 'read';
+      $('option[value=read]', level).disabled = locked;
+    };
+    paintLevel();
 
     $('[data-context]', root).onclick = (e) => { e.stopPropagation(); if (t) showContext(e.currentTarget, t.id); };
 
@@ -917,7 +978,7 @@ function createChatPane(main, pane) {
     if (!picker.models(modelValue().agent).length) picker.load(modelValue().agent).then(() => { if (modelBtn.isConnected) paintModel(); });
 
     const updateFolders = async (addDirs) => {
-      if (t) await attempt(() => api.tasks.update(t.id, { addDirs }));
+      if (t) { if (stopsWork(t)) await attempt(() => api.tasks.update(t.id, { addDirs })); }
       else { nc.addDirs = addDirs; paintFolders(); }
     };
     const paintFolders = () => {
@@ -957,6 +1018,7 @@ function createChatPane(main, pane) {
       const lv = level.value;
       if (lv === 'full' && t && !confirm('Full access turns off permission checks and the sandbox. Continue?')) { level.value = t.autonomy; return; }
       if (!t) { nc.autonomy = lv; level.title = AUTONOMY[lv].hint; return; }
+      if ((lv === 'read' || t.autonomy === 'read') && !stopsWork(t)) { level.value = t.autonomy; return; }
       level.disabled = true;
       const result = await attempt(() => api.tasks.setAutonomy(t.id, lv));
       if (!result) { level.value = t.autonomy; level.disabled = false; }
@@ -1052,6 +1114,15 @@ function createChatPane(main, pane) {
     paintFolders();
     paintModel();
     if (takeFocus && state.view === 'chat' && !$('.modal-back') && document.activeElement !== $('#session-search')) input.focus({ preventScroll: true });
+    return (next) => {
+      t = session = next;
+      busy = isBusy(t);
+      mem.dataset.scope = t.projectId || 'user';
+      paintNotice();
+      paintLevel();
+      paintFolders();
+      paintModel();
+    };
   }
 
   // Update placeholder, hint and the queued messages without touching what is being typed.
@@ -1246,6 +1317,8 @@ function createChatPane(main, pane) {
     }
     // The last turn of a continued CLI session has no end of its own.
     if (th.imported) { th.imported = false; th.steps.finish(); }
+    // While it works the cards of its last turn wait, also when that turn was over already (patch).
+    th.held = isBusy(state.tasks.get(th.id)) && [...th.turn.files.values()].some((f) => th.deliveryOrder.has(f.seq));
     if (!isBusy(state.tasks.get(th.id))) showFiles(th);
     updateWorking(th);
   }
@@ -1266,6 +1339,7 @@ function createChatPane(main, pane) {
     const localFile = p => previewPath(state.tasks.get(th.id)?.cwd, p);
     const node = div('ev text', `<div class="md">${renderMarkdown(ev.text, localFile)}</div>`);
     th.turn.answer = ev.text.trim();
+    showMath(node.firstElementChild, (draw) => { th.follow.resize(node, draw, live ? node : null); find.refresh(); });
     showDiagrams(node.firstElementChild, {
       open: (block) => openBlock(th.id, block),
       resize: (figure, change) => { th.follow.resize(figure, change, live ? node : null); find.refresh(); },
@@ -1577,12 +1651,10 @@ function createChatPane(main, pane) {
     update(t, changed, completed) {
       if (thread?.id !== t.id) return;
       if (changed) {
-        const active = main.contains(document.activeElement);
-        thread.follow.remember();
-        paint(active);
-        const preview = thread?.turn.preview;
+        patch(t);
+        const preview = thread.turn.preview;
         if (completed && preview) workspace.fromChat(t.id, { rel: preview.rel, kind: preview.fileKind }, { auto: true });
-      } else { thread.updateTokens(t); updateWorking(thread); refreshComposer(t.id); refreshRequestCards(thread); }
+      } else { updateTokens(t); updateWorking(thread); refreshComposer(t.id); refreshRequestCards(thread); }
     },
   };
 }
@@ -1619,7 +1691,7 @@ api.tasks.onUpdate((t) => {
   // Re-render the header only when something it shows changes; otherwise patch the live parts.
   const changed = !prev || prev.status !== t.status || prev.sessionId !== t.sessionId || prev.title !== t.title || prev.projectId !== t.projectId
     || prev.worktree?.removed !== t.worktree?.removed || prev.archived !== t.archived
-    || prev.chatFiles?.join() !== t.chatFiles?.join()
+    || prev.chatFiles?.join() !== t.chatFiles?.join() || prev.background?.join() !== t.background?.join()
     || prev.autonomy !== t.autonomy || prev.effort !== t.effort || prev.fast !== t.fast || prev.fastTier !== t.fastTier || prev.ultracode !== t.ultracode
     || JSON.stringify(prev.fastState || null) !== JSON.stringify(t.fastState || null) || prev.live !== t.live || prev.model !== t.model || prev.addDirs.join('\n') !== t.addDirs.join('\n');
   workspace.taskUpdate(t, prev, changed);
@@ -1685,6 +1757,7 @@ async function openTerminal({ kind, cwd, resumeId, title, projectId = null }, gr
 function canContinue(id) { const t = state.tasks.get(id); return !!t?.sessionId && !isBusy(t) && !t.worktree?.removed; }
 async function continueInTerminal(id, group) {
   const t = state.tasks.get(id);
+  if (!stopsWork(t)) return;
   const cwd = await attempt(() => api.tasks.release(id));
   if (cwd) openTerminal({ kind: t.agent, cwd, projectId: t.projectId, resumeId: t.sessionId, title: `${agentLabel(t.agent)} · ${t.title}` }, group);
 }
@@ -1824,7 +1897,7 @@ function renderProjectMemory(findPending = false) {
   const pending = findPending && [current, ...state.projects.map(p => p.id), 'user'].find(id => state.memoryCounts?.[id]);
   manager = mountMemory(area, {
     state, toast, ago, editProject:p => newSession(p.id), openSession:openMemorySource,
-    initial:requestedScope || pending || current, review:requestedReview,
+    initial:requestedScope || pending || unfinishedMemory() || current, review:requestedReview,
   });
   requestedScope = null;
   requestedReview = false;
@@ -2075,6 +2148,7 @@ function openFromOutside(id) {
   openSession(id);
   library.reveal(state.tasks.get(id)?.projectId);
 }
+api.onProblem((text) => toast(text, true));
 api.onOpen(({ id }) => { if (booted) openFromOutside(id); else openLater = id; });
 
 // =====================================================================
@@ -2105,6 +2179,7 @@ function setShelf(rows) { state.shelf = new Map(rows.map((a) => [a.id, a])); }
   await Promise.all([restoreTerminals(), notes.refresh()]);
   workspace.start();
   booted = true;
+  if (state.info.problems?.length) toast(state.info.problems.join(' '), true);
   if (openLater) openFromOutside(openLater);
   api.artifacts.onUpdate((rows) => { setShelf(rows); workspace.shelfChanged(); });
   if (!state.info.agents?.claude && !state.info.agents?.codex) {

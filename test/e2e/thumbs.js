@@ -21,6 +21,7 @@ process.env.CODEX_HOME = path.join(tmp, 'codex-home');
 app.setPath('userData', userData);
 nativeTheme.themeSource = 'light';
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('force-color-profile', 'srgb');   // the same colours on every screen
 
 const { created } = require('../fixtures/fake-session');
 const errors = [];

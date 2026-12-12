@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const fs = require('fs');
 const path = require('path');
+const { isUtf8 } = require('buffer');
 const { writeFileAtomic, readJson } = require('./files');
 
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -30,7 +31,7 @@ function brief(text) {
   }
   return '';
 }
-const todosLeft = (text) => (text.match(/^\s*(?:[-*+]|\d+[.)])\s+\[ \]\s/gm) || []).length;
+const todosLeft = (text) => (text.match(/^[ \t]*(?:[-*+]|\d+[.)])\s+\[ \]\s/gm) || []).length;
 
 class Notes extends EventEmitter {
   // folder(): where the notes are. trashItem(path): Electron's shell.trashItem.
@@ -39,9 +40,9 @@ class Notes extends EventEmitter {
     Object.assign(this, { folder, trashItem, hasProject, watching: watch });
     this.file = path.join(dataDir, 'notes.json');
     this.groupFile = path.join(dataDir, 'note-groups.json');
-    this.groups = readJson(this.groupFile, []);
+    this.groups = readJson(this.groupFile, [], { optional: true });
     // [{ id, name, ino, projectId, groupId?, pinned, created, fresh }]; fresh: made here and still empty
-    this.items = readJson(this.file, []);
+    this.items = readJson(this.file, [], { optional: true });
     const known = new Set(this.groups.map(g => g.id));
     for (const note of this.items) if (!known.has(note.groupId)) delete note.groupId;
     this.cache = new Map();   // id -> { key, text, hash } as last read
@@ -70,7 +71,7 @@ class Notes extends EventEmitter {
 
   close() { clearTimeout(this.timer); this.watcher?.close(); this.watcher = null; }
 
-  save() { writeFileAtomic(this.file, JSON.stringify(this.items, null, 2)); }
+  save() { writeFileAtomic(this.file, JSON.stringify(this.items, null, 2), { backup: true }); }
   path(n) { return path.join(this.dir, `${n.name}.md`); }
   must(id) {
     const n = this.items.find((x) => x.id === id);
@@ -114,7 +115,10 @@ class Notes extends EventEmitter {
     const hit = this.cache.get(n.id);
     if (hit?.key === key) return hit;
     if (st.size > MAX_BYTES) throw new Error('This note is too large to open here.');
-    const text = fs.readFileSync(this.path(n), 'utf8').replace(/^﻿/, '');
+    const bytes = fs.readFileSync(this.path(n));
+    // Saving it as UTF-8 would turn every other character into a question mark.
+    if (!isUtf8(bytes)) throw new Error('This note is not saved as UTF-8 text, so it cannot be edited here. Open it in its own app, or convert it first.');
+    const text = bytes.toString('utf8').replace(/^﻿/, '');
     const entry = { key, text, hash: hash(text) };
     this.cache.set(n.id, entry);
     return entry;
@@ -220,7 +224,7 @@ class Notes extends EventEmitter {
   }
 
   saveGroups(groups) {
-    writeFileAtomic(this.groupFile, JSON.stringify(groups, null, 2));
+    writeFileAtomic(this.groupFile, JSON.stringify(groups, null, 2), { flush: true, backup: true });
     this.groups = groups;
   }
 

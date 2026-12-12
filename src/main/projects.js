@@ -84,7 +84,7 @@ class Projects {
   }
 
   write(items) {
-    writeFileAtomic(this.file, JSON.stringify(items, null, 2));
+    writeFileAtomic(this.file, JSON.stringify(items, null, 2), { flush: true, backup: true });
     this.items = items;
   }
 

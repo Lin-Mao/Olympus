@@ -107,6 +107,7 @@ test('project settings, membership, title and pins persist. Removing a project l
   assert.equal(task.cwd, cwd);
   assert.throws(() => tm.update(task.id, { projectId: null }), /finish/);
   await done(task);
+  assert.throws(() => tm.update(task.id, { projectId: null }), /stays in its project/);
   tm.update(task.id, { title: 'Code review', pinned: true });
   tm.stopAll();
   const file = path.join(cwd, 'notes.txt');
@@ -211,11 +212,13 @@ test('old pins keep their visible order and moving a pin appends it to the desti
   restored.update(c.id, { pinned: true });
   const groups = (manager, id) => manager.list().filter(task => task.projectId === id).sort(compareSessions).map(task => task.id);
   assert.deepEqual(groups(load(), projectId), [b.id, a.id, c.id]);
-  restored.update(c.id, { projectId: null });
-  restored.update(b.id, { projectId: null });
-  assert.deepEqual(groups(restored, null), [c.id, b.id]);
+  const loose = restored.create({ prompt: 'D' });
+  await done(loose);
+  restored.update(loose.id, { pinned: true });
+  restored.update(loose.id, { projectId });
+  assert.deepEqual(groups(restored, projectId), [b.id, a.id, c.id, loose.id]);
   restored.removeProject(projectId);
-  assert.deepEqual(groups(load(), null), [c.id, b.id, a.id]);
+  assert.deepEqual(groups(load(), null), [b.id, a.id, c.id, loose.id]);
 });
 
 test('a blank draft inherits the project folder for both providers, including a legacy cleared picker', async (t) => {
@@ -322,14 +325,18 @@ test('project knowledge works with or without the default folder. Edits and move
   await done(task);
   assert.equal(task.sessionId, sid);
   assert.match(liveTask(task).projectContext, /After editing/);
-  tm.update(task.id, { projectId: b.id });
-  tm.send(task.id, 'other');
-  await done(task);
-  assert.equal(task.cwd, cwd);
-  assert.equal(task.sessionId, sid);
-  assert.match(liveTask(task).projectContext, /Other guidelines/);
-  assert.doesNotMatch(liveTask(task).projectContext, /Uploaded text/);
-  tm.update(task.id, { projectId: null });
+  // What was said in a project never reaches another one, not even after it is deleted.
+  assert.throws(() => tm.update(task.id, { projectId: b.id }), /stays in its project/);
+  assert.equal(task.projectId, a.id);
+  const loose = tm.create({ prompt: 'loose' });
+  await done(loose);
+  tm.update(loose.id, { projectId: b.id });
+  tm.send(loose.id, 'other');
+  await done(loose);
+  assert.match(liveTask(loose).projectContext, /Other guidelines/);
+  assert.throws(() => tm.update(loose.id, { projectId: null }), /stays in its project/);
+  tm.removeProject(a.id);
+  assert.throws(() => tm.update(task.id, { projectId: b.id }), /stays in its project/);
   tm.send(task.id, 'standalone');
   await done(task);
   assert.equal(liveTask(task).projectContext, '');

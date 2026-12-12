@@ -2,7 +2,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { normalizeLevel } = require('./sessions/policy');
-const { writeFileAtomic } = require('./files');
+const { writeFileAtomic, readJson } = require('./files');
 
 const worktreeMode = (value) => ['auto', 'always', 'queue'].includes(value) ? value : 'auto';
 
@@ -31,9 +31,7 @@ class Settings {
   constructor(dir, defaults = {}) {
     this.file = path.join(dir, 'settings.json');
     this.data = { ...DEFAULTS, ...defaults };
-    try {
-      Object.assign(this.data, JSON.parse(fs.readFileSync(this.file, 'utf8')));
-    } catch { /* first run */ }
+    Object.assign(this.data, readJson(this.file, {}, { optional: true }));
     this.data.worktreeMode = worktreeMode(this.data.worktreeMode);
     this.data.defaultAutonomy = normalizeLevel(this.data.defaultAutonomy);
   }
@@ -47,7 +45,7 @@ class Settings {
     const um = parseInt(this.data.usageCheckMinutes, 10);
     this.data.usageCheckMinutes = um === 0 ? 0 : Math.max(5, Math.min(1440, um || 10));
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    writeFileAtomic(this.file, JSON.stringify(this.data, null, 2));
+    writeFileAtomic(this.file, JSON.stringify(this.data, null, 2), { flush: true, backup: true });
     return this.get();
   }
 }

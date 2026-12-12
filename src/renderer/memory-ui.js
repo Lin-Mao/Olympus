@@ -101,11 +101,15 @@ function resizeList(split) {
   };
 }
 
+// What you were writing when you went to another page: { scope, editing }.
+let unfinished = null;
+export const unfinishedMemory = () => unfinished?.scope;
+
 export function mountMemory(area, { state, toast, ago, editProject, openSession, initial, review: jumpToReview }) {
   const main = area.querySelector('#mm-main');
   const q = s => area.querySelector(s);
   const reviewIds = new Set();
-  let scope = initial || state.projectId || 'user';
+  let scope = initial || unfinished?.scope || state.projectId || 'user';
   let doc,
     selected,
     editing,
@@ -612,6 +616,13 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
       adopt(latest);
       reading = reviewFirst && pending().length > 0;
       dirty = false;
+      // Still the version you were changing: go on where you left it.
+      const kept = unfinished?.scope === scope && unfinished.editing;
+      if (kept && !reviewFirst && (!kept.id || doc.items.find(m => m.id === kept.id)?.rev === kept.rev)) {
+        editing = kept;
+        panel = 'editor';
+      }
+      unfinished = null;
       render();
     } catch (e) {
       if (run === serial) {
@@ -636,15 +647,24 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
     } catch (err) {
       if (run !== serial) return;
       toast(err.message, true);
-      if (panel !== 'editor') await load();
+      if (panel !== 'editor' && !q('[data-do=save-revision]')) await load();
       else if (!q('[data-do=reload]')) main.insertAdjacentHTML('beforeend', btn('reload', 'Discard draft and reload', 'ghost'));
     } finally {
       main.inert = false;
       busy = false;
     }
   }
-  const save = (cmd, done) => perform(() => api.memory.change(scope, doc.stamp, cmd), done);
+  // Another session may have saved something while you were writing. Unless it changed this very entry,
+  // that is no reason to refuse yours.
+  async function stampFor({ op, id }) {
+    if (!dirty || !['add', 'update', 'rewrite'].includes(op)) return doc.stamp;
+    const latest = await api.memory.list(scope);
+    const entry = from => JSON.stringify([...from.items, ...from.pending].filter(m => m.id === id).map(m => [m.rev, m.heading, m.content, m.stale]));
+    return op === 'add' || entry(latest) === entry(doc) ? latest.stamp : doc.stamp;
+  }
+  const save = (cmd, done) => perform(async () => api.memory.change(scope, await stampFor(cmd), cmd), done);
   function goBack() {
+    unfinished = null;
     if (panel === 'organize' || panel === 'review') {
       filter = 'All';
       selected = null;
@@ -690,6 +710,7 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
     const form = e.target.elements;
     const patch = { ...copy(editing), heading: form.heading.value, content: form.content.value, type: form.type.value };
     save({ op: editing.id ? 'update' : 'add', id: editing.id, ...patch }, () => {
+      unfinished = null;
       selected = editing.id || doc.items[0].id;
       panel = 'library';
       reading = true;
@@ -700,6 +721,11 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
     });
   };
   area.oninput = e => {
+    const form = e.target.closest('#mm-form');
+    if (form) {
+      for (const field of ['heading', 'content', 'type']) editing[field] = form.elements[field].value;
+      unfinished = { scope, editing };
+    }
     if (e.target.id === 'mm-search') {
       term = e.target.value;
       reading = false;
@@ -738,6 +764,7 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
     if (menu && !e.target.closest('.pop-host')) menu.hidden = true;
     switch (action) {
       case 'reload':
+        unfinished = null;
         return load();
       case 'undo':
         return save({ op: 'undo' }, () => {
@@ -907,7 +934,7 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
     render();
   };
   area.onkeydown = e => {
-    if (e.key !== 'Escape') return;
+    if (e.key !== 'Escape' || e.isComposing) return;
     if (q('[data-do=cancel-revision]')) q('[data-do=cancel-revision]').click();
     else if (q('.pop:not([hidden])')) q('.pop').hidden = true;
     else if (panel !== 'library') goBack();

@@ -18,20 +18,33 @@ export function renderMessage(text) {
     const part = lines.slice(start, i);
     if (q) out.push(`<blockquote>${esc(part.map((l) => l.replace(/^> ?/, '')).join('\n'))}</blockquote>`);
     // The quote's own margins stand in for the blank lines around it.
-    else if (part.some((l) => l.trim())) out.push(`<div>${esc(part.join('\n').replace(/^(\s*\n)+|(\n\s*)+$/g, ''))}</div>`);
+    else if (part.some((l) => l.trim())) out.push(`<div>${esc(part.join('\n').replace(/^(?:[^\S\n]*\n)+/, '').trimEnd())}</div>`);
   }
   return out.join('');
 }
 
+// $$…$$, \[…\], \(…\) and $…$ on one line. A dollar before a space or a digit after it is money.
+const MATH = /\$\$([^$\n]+?)\$\$|\\\[(.+?)\\\]|\\\((.+?)\\\)|(?<![\w$\\])\$(?![\s$\d])((?:[^$\n\\]|\\.)+?)(?<!\s)\$(?![\w$])/g;
+
 function inline(s) {
   // s is already escaped
   const codes = [];
-  s = s.replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  const keep = (html) => { codes.push(html); return `\u0000${codes.length - 1}\u0000`; };
+  s = s.replace(/(?<!`)(`{1,8})(?!`)([^\n]*?[^`\n])\1(?!`)/g, (_, ticks, c) => keep(`<code>${ticks.length > 1 ? c.replace(/^ (.*) $/, '$1') : c}</code>`));
+  // Formulas: shown as written until math.js has drawn them.
+  s = s.replace(MATH, (whole, a, b, c, d) => keep(`<span class="math" data-display="${a !== undefined || b !== undefined}" data-tex="${a ?? b ?? c ?? d}">${whole}</span>`));
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>');
-  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
-  s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noreferrer">$2</a>');
-  s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[+i]}</code>`);
+  const link = (url, text) => keep(`<a href="${url}" target="_blank" rel="noreferrer">${text}</a>`);
+  // An address can hold a pair of brackets, as many on Wikipedia do.
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))+)\)/g, (_, text, url) => link(url, text));
+  // A bare address ends before Chinese text and before the punctuation of the sentence it is in.
+  s = s.replace(/(^|&quot;|&#39;|[\s(>*\u3000-\u303f\uff00-\uffef\u3400-\u9fff])(https?:\/\/(?:[^\s<>()\u0000\u3000-\u303f\uff00-\uffef\u3400-\u9fff]|\([^\s<>()]*\))+)/g, (_, before, url) => {
+    const end = /(?:[.,;:!?'"*]|&quot;|&#39;|&gt;|&lt;)+$/.exec(url.replace(/&amp;/g, '\u0001\u0001\u0001\u0001\u0001'))?.[0].length || 0;
+    const clean = end ? url.slice(0, -end) : url;
+    return before + link(clean, clean) + url.slice(clean.length);
+  });
+  for (let i = 0; i < 3 && s.includes('\u0000'); i++) s = s.replace(/\u0000(\d+)\u0000/g, (_, n) => codes[+n]);   // code inside a link
   return s;
 }
 
@@ -50,9 +63,21 @@ function fileSlot(line, canPreview) {
   return `<div class="file-slot" data-path="${esc(file)}">${esc(file.split('/').pop())}</div>`;
 }
 
+// The code block that starts at line i: [html, the line after it]. It ends at as many signs as it
+// began with, so a block can show one that has fewer. The language says which blocks are diagrams
+// (diagrams.js).
+function readFence(lines, i) {
+  const [, indent, mark, lang] = FENCE.exec(lines[i]);
+  const end = new RegExp(`^\\s*${mark[0]}{${mark.length},}\\s*$`);
+  const buf = [];
+  for (i += 1; i < lines.length && !end.test(lines[i]); i++) buf.push(lines[i].startsWith(indent) ? lines[i].slice(indent.length) : lines[i].trimStart());
+  return [`<pre class="code" data-lang="${lang.toLowerCase()}"><code>${buf.join('\n')}</code></pre>`, i + 1];
+}
+
 // The list that starts at line i, with the lists indented under its items: [html, the line after it].
 // A blank line or a code block ends a list, so the next part goes on from its own number.
 const ITEM = /^(\s*)(?:[-*+]|(\d+)[.)])\s+(.*)$/;
+const FENCE = /^(\s*)(`{3,}|~{3,})([^\s`]*)[^`]*$/;
 function readList(lines, i) {
   const [, { length: indent }, first] = ITEM.exec(lines[i]);
   const items = [];
@@ -68,7 +93,14 @@ function readList(lines, i) {
     if (!m[2] !== !first) break;   // from numbers to bullets, or back
     const item = { text: m[3], under: '' };
     i += 1;
-    while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !ITEM.test(lines[i]) && !VISUAL.test(lines[i])) { item.text += ' ' + lines[i].trim(); i += 1; }
+    while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !ITEM.test(lines[i]) && !VISUAL.test(lines[i])) {
+      if (FENCE.test(lines[i])) {
+        const [html, next] = readFence(lines, i);
+        item.under += html;
+        i = next;
+      } else if (item.under) break;   // text after the code starts a paragraph
+      else { item.text += ' ' + lines[i].trim(); i += 1; }
+    }
     items.push(item);
   }
   const html = items.map(({ text, under }) => {
@@ -78,30 +110,46 @@ function readList(lines, i) {
   return [first ? `<ol${Number(first) === 1 ? '' : ` start="${Number(first)}"`}>${html}</ol>` : `<ul>${html}</ul>`, i];
 }
 
-export function renderMarkdown(src, canPreview) {
-  const raw = String(src || '').split('\n');
+// A formula on lines of its own: [html, the line after it], or null when it has no end.
+function displayMath(raw, i) {
+  const open = /^\s*(\$\$|\\\[)/.exec(raw[i])[1];
+  const close = open === '$$' ? '$$' : '\\]';
+  let text = raw[i].trim().slice(2);
+  for (let n = i; n < raw.length && n < i + 60; n++) {
+    if (n > i) { if (!raw[n].trim()) return null; text += `\n${raw[n]}`; }
+    const at = text.indexOf(close);
+    if (at < 0) continue;
+    if (text.slice(at + 2).trim()) return null;
+    const tex = text.slice(0, at).trim();
+    return tex ? [`<div class="math" data-display="true" data-tex="${esc(tex)}">${esc(raw.slice(i, n + 1).join('\n'))}</div>`, n + 1] : null;
+  }
+  return null;
+}
+
+export function renderMarkdown(src, canPreview, depth = 0) {
+  // A tab is as deep as four spaces, or nested lists would be flat.
+  const raw = String(src || '').split('\n').map((l) => l.replace(/^[ \t]+/, (w) => w.replaceAll('\t', '    ')));
   const lines = raw.map(esc);
   const out = [];
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
-    const fence = line.match(/^\s*```(\S*)/);
-    if (fence) {
-      const buf = [];
-      i += 1;
-      while (i < lines.length && !/^\s*```/.test(lines[i])) { buf.push(lines[i]); i += 1; }
-      i += 1;
-      // The language says which blocks are diagrams (diagrams.js).
-      out.push(`<pre class="code" data-lang="${fence[1].toLowerCase()}"><code>${buf.join('\n')}</code></pre>`);
+    if (FENCE.test(line)) {
+      const [html, next] = readFence(lines, i);
+      out.push(html);
+      i = next;
       continue;
     }
+    const formula = /^\s*(?:\$\$|\\\[)/.test(raw[i]) && displayMath(raw, i);
+    if (formula) { out.push(formula[0]); i = formula[1]; continue; }
     const slot = fileSlot(raw[i], canPreview);
     if (slot) { out.push(slot); i += 1; continue; }
-    const h = line.match(/^(#{1,4})\s+(.*)$/);
-    if (h) { out.push(`<h${h[1].length + 2}>${inline(h[2])}</h${h[1].length + 2}>`); i += 1; continue; }
+    const h = line.match(/^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/);
+    if (h) { const n = Math.min(6, h[1].length + 2); out.push(`<h${n}>${inline(h[2])}</h${n}>`); i += 1; continue; }
     if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(line)) { out.push('<hr>'); i += 1; continue; }
     if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
-      const row = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => inline(c.trim()));
+      // \| and a | inside code are part of a cell.
+      const row = (l) => l.trim().replace(/`[^`]*`/g, (c) => c.replace(/\\?\|/g, '\u0001')).replace(/\\\|/g, '\u0001').replace(/^\||\|$/g, '').split('|').map((c) => inline(c.trim().replaceAll('\u0001', '|')));
       const head = row(line);
       i += 2;
       const body = [];
@@ -115,16 +163,16 @@ export function renderMarkdown(src, canPreview) {
       i = next;
       continue;
     }
-    if (/^&gt;\s?/.test(line)) {
+    if (/^&gt;\s?/.test(line) && depth < 8) {
       const buf = [];
-      while (i < lines.length && /^&gt;\s?/.test(lines[i])) { buf.push(lines[i].replace(/^&gt;\s?/, '')); i += 1; }
-      out.push(`<blockquote>${inline(buf.join(' '))}</blockquote>`);
+      while (i < lines.length && /^&gt;\s?/.test(lines[i])) { buf.push(raw[i].replace(/^>\s?/, '')); i += 1; }
+      out.push(`<blockquote>${renderMarkdown(buf.join('\n'), canPreview, depth + 1)}</blockquote>`);
       continue;
     }
     if (!line.trim()) { i += 1; continue; }
     const buf = [line];
     i += 1;
-    while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,4}\s|[-*+]\s|\d+[.)]\s|&gt;|\|)/.test(lines[i]) && !VISUAL.test(lines[i])) { buf.push(lines[i]); i += 1; }
+    while (i < lines.length && lines[i].trim() && !/^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|&gt;|\||\$\$|\\\[)/.test(lines[i]) && !FENCE.test(lines[i]) && !VISUAL.test(lines[i])) { buf.push(lines[i]); i += 1; }
     out.push(`<p>${inline(buf.join('\n')).replace(/\n/g, '<br>')}</p>`);
   }
   return out.join('\n');

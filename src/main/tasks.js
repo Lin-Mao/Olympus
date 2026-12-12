@@ -23,7 +23,7 @@ const { sourceInfo, status, addWorktree, worktreeState, reviewWorktree, changeWo
 const { normalizeLevel } = require('./sessions/policy');
 const { ArtifactStore, relInside, resolveInside, documentStamp, documentState, changedSince, kindOf } = require('./artifacts');
 const { Shelf } = require('./shelf');
-const { saveUploads, uploadPath, withAttachmentNote, safeName, PREFIX: UPLOADS } = require('./attachments');
+const { saveUploads, checkUploads, uploadPath, withAttachmentNote, safeName, PREFIX: UPLOADS } = require('./attachments');
 const { folderKeywords, englishKeywords, slugify } = require('./folder-name');
 const { shortTitle, fromMessage, applyTitle } = require('./titles');
 const { writeFileAtomic } = require('./files');
@@ -74,10 +74,29 @@ const cleanModel = (m) => (typeof m === 'string' && /^[\w.:@/-]{0,100}$/.test(m.
 
 const BUSY = new Set(['queued', 'running', 'waiting', 'stopping']);
 
+const LOST = /no conversation found with session id|no rollout found for thread/i;
+const REPLAY_CHARS = 120000;   // of earlier messages, for an agent that lost its transcript
+
+// What was asked and answered, oldest first, as far back as `limit` characters reach.
+function exchanges(events, limit = Infinity) {
+  const turns = [];
+  for (const e of events) {
+    if (e.kind === 'user' && !e.steered) turns.push({ question: e.text, answer: '' });
+    else if (e.kind === 'user' && turns.length) turns.at(-1).question += `\n\n${e.text}`;
+    else if (e.kind === 'text' && turns.length) turns.at(-1).answer = e.text;   // the last words of a turn are its answer
+  }
+  const done = turns.filter((t) => t.answer);
+  let size = 0;
+  const from = done.findLastIndex((t) => (size += t.question.length + t.answer.length) > limit);
+  if (from + 1 < done.length || !done.length) return done.slice(from + 1);
+  const cut = (s) => (s.length > limit / 2 ? `…${s.slice(-limit / 2)}` : s);   // not even the last one fits
+  return [{ question: cut(done.at(-1).question), answer: cut(done.at(-1).answer) }];
+}
+
 const ACTIVE = new Set(['running', 'waiting', 'stopping']);
 
 function canonical(dir) {
-  try { return fs.realpathSync(dir); } catch { return path.resolve(dir); }
+  try { return fs.realpathSync.native(dir); } catch { return path.resolve(dir); }   // native: one spelling on disks that ignore case
 }
 function atOrBelow(dir, root) {
   return dir === root || dir.startsWith(root + path.sep);
@@ -216,11 +235,15 @@ class TaskManager extends EventEmitter {
         const t = JSON.parse(fs.readFileSync(path.join(this.dir, id, 'task.json'), 'utf8'));
         if (BUSY.has(t.status)) { t.status = 'stopped'; t.error = 'Olympus was closed while this conversation was working.'; }
         delete t.queuedFor;
+        delete t.background;
         t.openRequests = [];
         t.pending = t.pending || [];
         t.live = false;
         this.pins.restore(t);
-        if (!this.projects.items.some((p) => p.id === t.projectId)) t.projectId = null;
+        if (!this.projects.items.some((p) => p.id === t.projectId)) {
+          if (t.projectId) t.hadProject = true;
+          t.projectId = null;
+        }
         // A legacy Chat may have a dormant write permission saved for a mode switch.
         t.autonomy = t.mode === 'chat' || t.autonomy === 'chat' ? 'read' : normalizeLevel(t.autonomy);
         delete t.mode;
@@ -275,11 +298,13 @@ class TaskManager extends EventEmitter {
   }
 
   // Operational activity is separate from the sidebar's message time.
-  save(task, at = task.updatedAt || Date.now()) {
+  // flush: make sure it is on the disk. That takes a moment, so only where a session begins or a turn ends.
+  save(task, at = task.updatedAt || Date.now(), { flush = false } = {}) {
+    if (this.tasks.get(task.id) !== task) return;   // deleted while something was still being answered
     task.updatedAt = at;
     task.live = this.live.has(task.id);
     fs.mkdirSync(path.join(this.dir, task.id), { recursive: true });
-    writeFileAtomic(path.join(this.dir, task.id, 'task.json'), JSON.stringify(task, null, 2));
+    writeFileAtomic(path.join(this.dir, task.id, 'task.json'), JSON.stringify(task, null, 2), { flush });
     this.emit('task', task);
   }
 
@@ -346,6 +371,8 @@ class TaskManager extends EventEmitter {
     const moved = patch.projectId !== undefined && patch.projectId !== t.projectId;
     if (moved) {
       if (BUSY.has(t.status)) throw new Error('Wait for the current turn to finish before moving the session.');
+      // What was said in a project stays in it. Only a session that never was in one can be put in one.
+      if (t.projectId || t.hadProject) throw new Error('A session stays in its project. Start a new one in the other project.');
       t.projectId = this.projects.get(patch.projectId)?.id || null;
       delete t.lastMemory;
     }
@@ -385,6 +412,7 @@ class TaskManager extends EventEmitter {
     const members = [...this.tasks.values()].filter((t) => t.projectId === id);
     for (const t of members.sort(compareSessions)) {
       t.projectId = null;
+      t.hadProject = true;
       delete t.lastMemory;
       this.pins.update(t, t.pinned, true);
       this.save(t, t.updatedAt || t.createdAt);
@@ -400,6 +428,7 @@ class TaskManager extends EventEmitter {
       if (opts.worktree) throw new Error('Choose a worktree in a new session.');
       return this.create(opts);
     }
+    checkUploads(opts.attachments);   // before a folder or a worktree is made for it
     if (!root) {
       if (opts.worktree || opts.worktreeMode === 'always') throw new Error('Choose a local Git repository first.');
       const label = await folderKeywords(sessionTitle(opts), this.suggestTitle);
@@ -503,12 +532,21 @@ class TaskManager extends EventEmitter {
   create(opts, label, workspace = null, note = '') {
     const task = this.newRecord(opts, label, workspace);
     const { id } = task;
-    this.tasks.set(id, task);
-    this.save(task);
+    let msg;
+    try {
+      msg = this.message(task, opts.prompt, opts.attachments || [], opts.memory);
+      this.tasks.set(id, task);
+      this.save(task, undefined, { flush: true });
+    } catch (err) {
+      // An attachment that cannot be read, or a full disk. Leave no empty session behind.
+      this.tasks.delete(id);
+      fs.rmSync(path.join(this.dir, id), { recursive: true, force: true });
+      if (task.ownFolder) removeIfEmpty(task.cwd);
+      throw err;
+    }
     if (note) this.appendEvent(task, { kind: 'note', text: note });
     for (const ev of opts.importedEvents || []) this.appendEvent(task, { ...ev, imported: true });
-    this.send(id, opts.prompt, opts.attachments || [], opts.memory);
-    return task;
+    return this.enqueue(task, msg);
   }
 
   saveQuickAsk(agent, turns) {
@@ -544,11 +582,21 @@ class TaskManager extends EventEmitter {
   send(id, text, attachments = [], memory) {
     const task = this.must(id);
     if (task.worktree?.removed || this.worktreeOps.has(id)) throw new Error('This worktree is unavailable.');
-    const msg = { id: crypto.randomUUID(), ...this.message(task, text, attachments, memory), t: Date.now() };
+    return this.enqueue(task, this.message(task, text, attachments, memory));
+  }
+
+  enqueue(task, message) {
+    const msg = { id: crypto.randomUUID(), ...message, t: Date.now() };
+    const before = task.lastMessageAt;
     task.pending.push(msg);
     task.lastMessageAt = msg.t;
-    this.save(task, msg.t);
-    if (!BUSY.has(task.status)) this.kick(id);
+    try { this.save(task, msg.t); } catch (err) {
+      // Not kept, so it must not go out either: the message box still has it.
+      task.pending = task.pending.filter((p) => p !== msg);
+      task.lastMessageAt = before;
+      throw err;
+    }
+    if (!BUSY.has(task.status)) this.kick(task.id);
     return task;
   }
 
@@ -575,6 +623,7 @@ class TaskManager extends EventEmitter {
     try {
       turn.delivery = this.deliver(task, msg, session, true);
       await turn.delivery;
+      (turn.steered ||= []).push(msg);
       if (pendingId) task.pending = task.pending.filter((p) => p !== msg);
       this.appendEvent(task, { kind: 'user', text: msg.text, files: msg.files, steered: true, sentAt: msg.t });
       this.save(task);
@@ -596,6 +645,7 @@ class TaskManager extends EventEmitter {
       this.queue = this.queue.filter((taskId) => taskId !== id);
       delete task.queuedFor;
       task.status = 'stopped';
+      this.scheduleIdle(id);
     }
     this.save(task);
     const files = (msg.files || []).map((ref) => {
@@ -700,11 +750,12 @@ class TaskManager extends EventEmitter {
   }
 
   async runTurn(task) {
-    const msg = task.pending.shift();
+    const [msg] = task.pending;
     task.status = 'running';
     task.error = null;
     task.turns = (task.turns || 0) + 1;
     this.appendEvent(task, { kind: 'user', text: msg.text, sentAt: msg.t, ...(msg.files?.length ? { files: msg.files } : {}) });
+    task.pending.shift();   // only now: a full disk must not lose it
     this.save(task);
     const turn = this.newTurn(task, msg.text);
     turn.starting = true;
@@ -714,7 +765,8 @@ class TaskManager extends EventEmitter {
 
   newTurn(task, userText) {
     const turn = {
-      documents: task.cwd === this.chatDir ? null : documentState(task.cwd), writes: new Map(),
+      // A read-only session makes no files; what changes meanwhile is somebody else's.
+      documents: task.cwd === this.chatDir || task.autonomy === 'read' ? null : documentState(task.cwd), writes: new Map(),
       outputs: new Map(), deliveries: new Set(),
       projectId: task.projectId, userText, seq: task.seq,
       // Settings can change while this reply is still streaming.
@@ -728,7 +780,12 @@ class TaskManager extends EventEmitter {
   }
 
   async startTurn(task, turn, msg) {
-    const session = await this.ensureSession(task, turn);
+    turn.msg = msg;
+    let session;
+    try { session = await this.ensureSession(task, turn); } catch (err) {
+      if (this.turnInfo.get(task.id) !== turn || !this.lostTranscript(task, err.message)) throw err;
+      session = await this.ensureSession(task, turn);
+    }
     if (this.turnInfo.get(task.id) !== turn) return; // stopped while the agent was starting
     turn.starting = false;
     this.clearIdle(task.id);
@@ -739,7 +796,7 @@ class TaskManager extends EventEmitter {
     if (this.settings.get().memoryMode === 'native') return { eligible: [], refs: [], tokens: 0, native: true };
     const entry = this.live.get(task.id);
     const sameSession = entry?.managedMemory && entry.projectId === task.projectId;
-    const plan = memoryPlan(this.memory, task, text, choices, sameSession ? entry.seen : undefined);
+    const plan = memoryPlan(this.memory, task, text, choices, sameSession ? entry.seen : undefined, sameSession ? entry.prior : undefined);
     return { eligible: plan.eligible, refs: plan.refs, tokens: plan.tokens, last: task.lastMemory };
   }
 
@@ -755,7 +812,7 @@ class TaskManager extends EventEmitter {
     let plan;
     if (managed) {
       try {
-        plan = memoryPlan(this.memory, task, msg.text, choices, entry.seen);
+        plan = memoryPlan(this.memory, task, msg.text, choices, entry.seen, entry.prior);
       } catch (error) {
         if (msg.memory && Object.values(msg.memory).includes('include')) throw error;
         this.emit('remembered', task.id, { error: 'Memory not attached. ' + error.message });
@@ -764,22 +821,18 @@ class TaskManager extends EventEmitter {
     let text = prompt + (plan?.suffix || '');
     // Quick Ask deliberately has no resumable CLI session. Introduce the saved
     // transcript once, at the first real follow-up, without replaying the turns.
-    if (task.quickAskPending && !steer) {
-      const events = this.events(task.id).filter(e => e.imported);
-      const turns = [];
-      for (let i = 0; i < events.length; i += 2) {
-        if (events[i].kind === 'user' && events[i + 1]?.kind === 'text') {
-          turns.push({ question: events[i].text, answer: events[i + 1].text });
-        }
-      }
-      text = withHistory(turns, text);
+    if (task.quickAskPending && !steer) text = withHistory(exchanges(this.events(task.id).filter(e => e.imported)), text);
+    // The same when the CLI no longer has its transcript, from everything before this message.
+    if (task.replayPending && !steer) {
+      const events = this.events(task.id);
+      text = withHistory(exchanges(events.slice(0, events.findLastIndex(e => e.kind === 'user' && !e.steered)), REPLAY_CHARS), text);
     }
     const previous = turn.access;
     // A provider may call the tool before the turn/start acknowledgement.
     turn.access = plan && { index: plan.next, receipt: { refs: plan.refs, tokens: plan.tokens, turn: task.turns } };
     try {
       await (steer ? session.steer(text) : session.send(text));
-      if (!steer) delete task.quickAskPending;
+      if (!steer && this.live.get(task.id) === entry) { delete task.quickAskPending; delete task.replayPending; }
     } catch (error) {
       turn.access = previous;
       throw error;
@@ -787,7 +840,10 @@ class TaskManager extends EventEmitter {
     if (plan && this.live.get(task.id) === entry) {
       turn.excluded = Object.fromEntries(Object.entries(choices).filter(([, choice]) => choice === 'skip'));
       entry.seen = plan.next;
+      entry.prior = undefined;
       task.lastMemory = turn.access.receipt;
+      // What its transcript holds now, for telling it later, in another process, what no longer applies.
+      task.delivered = Object.fromEntries([...plan.next].map(([id, { rev, tag }]) => [id, { rev, tag }]));
     }
   }
 
@@ -825,7 +881,8 @@ class TaskManager extends EventEmitter {
     }
   }
 
-  capture(t, p) {
+  // byScript: found changed at the end of the turn, rather than written by one of the agent's tools.
+  capture(t, p, byScript = false) {
     if (t.cwd === this.chatDir) return;
     const turn = this.turnInfo.get(t.id);
     const before = turn?.documents;
@@ -836,7 +893,7 @@ class TaskManager extends EventEmitter {
       const file = path.join(t.cwd, rel);
       const stamp = documentStamp(file);
       if (before?.get(file) === stamp) return;
-      r = this.artifacts.snapshot(t.id, t.cwd, file);
+      r = this.artifacts.snapshot(t.id, t.cwd, file, { byScript });
       // A script may still rewrite a tool's output before the end of the turn.
       before?.set(file, stamp);
     } catch { /* unreadable */ }
@@ -858,7 +915,7 @@ class TaskManager extends EventEmitter {
           if (rel) requested.add(path.join(t.cwd, rel));
         }
       }
-      for (const file of changedSince(t.cwd, info.documents, requested)) this.capture(t, file);
+      for (const file of changedSince(t.cwd, info.documents, requested)) this.capture(t, file, !requested.has(file));
       // A marker can only select a version actually captured in this turn.
       for (const file of requested) {
         const rel = relInside(t.cwd, file);
@@ -866,7 +923,6 @@ class TaskManager extends EventEmitter {
         if (seq && !t.chatFiles.includes(seq)) t.chatFiles.push(seq);
       }
     }
-    this.turnInfo.delete(t.id);
   }
 
   artifactVersions(id, rel) { if (!this.shelf.get(id)) this.must(id); return this.artifacts.versions(id, rel); }
@@ -874,12 +930,20 @@ class TaskManager extends EventEmitter {
   inlineArtifact(id, kind, content) { this.must(id); return this.artifacts.inline(id, kind, content); }
 
   failTurn(task, message) {
+    if (this.tasks.get(task.id) !== task) return;
     this.turnInfo.delete(task.id);
-    this.appendEvent(task, { kind: 'error', text: message });
     task.status = 'failed';
     task.error = message;
-    this.save(task);
+    // Whatever went wrong can also keep this from being written. The session must not stay busy for it.
+    try {
+      this.appendEvent(task, { kind: 'error', text: message });
+      this.save(task);
+    } catch (err) {
+      console.error('task:', err.message);
+      this.emit('task', task);
+    }
     this.emit('attention', task, 'failed');
+    this.scheduleIdle(task.id);
     this.pumpQueue();
   }
 
@@ -919,8 +983,10 @@ class TaskManager extends EventEmitter {
     }
     turn.memoryEnabled = prefs?.enabled && task.autonomy !== 'read';
     const memoryInstructions = turn.memoryEnabled && prefs.suggest ? suggestionRules : managedMemory ? referenceRules : '';
-    if (cur && !cur.session.closed && cur.context === context && cur.managedMemory === managedMemory &&
-        cur.memoryInstructions === memoryInstructions && cur.projectId === task.projectId) return cur.session;
+    // Restarting would end the commands it left running, so new instructions wait until those are done.
+    // Another project's session always gets a process of its own.
+    if (cur && !cur.session.closed && cur.managedMemory === managedMemory && cur.projectId === task.projectId &&
+        (cur.session.background || (cur.context === context && cur.memoryInstructions === memoryInstructions))) return cur.session;
     if (cur) this.closeSession(task.id);
     const env = await getEnv();
     const s = this.settings.get();
@@ -929,6 +995,8 @@ class TaskManager extends EventEmitter {
     this.ensureFolder(task);
     const shelfContext = this.shelf.context(task);
     const entry = { context, shelfContext, managedMemory, memoryInstructions, projectId: task.projectId, seen: new Map(), idleTimer: null, closing: false };
+    // Told by an earlier process of this conversation. Entries that are gone since are withdrawn.
+    if (task.delivered && task.sessionId) entry.prior = new Map(Object.entries(task.delivered));
     const session = this.createSession({ ...task, projectContext: context, shelfContext, managedMemory, memoryInstructions }, {
       env, bins, claudeExecutable: s.claudeUseInstalled ? bins.claude : null,
       readMemory: managedMemory ? args => this.readIndexedMemory(task, entry, args) : undefined,
@@ -951,18 +1019,32 @@ class TaskManager extends EventEmitter {
 
   wire(id, session, entry) {
     const task = () => this.live.get(id) === entry ? this.tasks.get(id) : null;
-    session.on('session', (sid) => { const t = task(); if (t && t.sessionId !== sid) { t.sessionId = sid; this.save(t); } });
+    // A full disk must not end the app or the turn. The turn says at its end that something is missing.
+    const trouble = (err) => {
+      console.error('task:', err.message);
+      entry.trouble = err.message;
+      const t = task(); if (t) this.emit('task', t);
+    };
+    const on = (name, fn) => session.on(name, (...args) => {
+      try { fn(...args)?.catch?.(trouble); } catch (err) { trouble(err); }
+    });
+    on('session', (sid) => { const t = task(); if (t && t.sessionId !== sid) { t.sessionId = sid; this.save(t); } });
+    on('told', (told) => { const t = task(); if (t) { t.told = told; this.save(t); } });   // which instructions Codex has
     // The agent went on without a message, so there is work to show, to stop and to keep others out of.
-    session.on('turnStart', () => {
-      const t = task(); if (!t || BUSY.has(t.status)) return;
+    on('turnStart', () => {
+      const t = task(); if (!t || (BUSY.has(t.status) && t.status !== 'queued')) return;
+      // Its next message may be waiting for the folder. It is at work all the same, and Stop must reach it.
+      this.queue = this.queue.filter((q) => q !== id);
+      delete t.queuedFor;
       this.clearIdle(id);
       this.newTurn(t, '');
       t.status = 'running';
       t.error = null;
       this.save(t, Date.now());
     });
-    session.on('event', (ev) => {
+    on('event', (ev) => {
       const t = task(); if (!t) return;
+      if (ev.kind === 'result' && ev.isError && t.sessionId && LOST.test(ev.text || '')) return;   // turnEnd takes care of it
       const current = this.turnInfo.get(id);
       // A reply can end with a request for Artifacts and a memory proposal, in either order.
       const spoken = ['text', 'result'].includes(ev.kind);
@@ -995,7 +1077,7 @@ class TaskManager extends EventEmitter {
       if (ev.kind === 'result') entry.marked = null;
       this.trackArtifacts(t, ev);
     });
-    session.on('request', (req) => {
+    on('request', (req) => {
       const t = task(); if (!t) return;
       t.openRequests = [...(t.openRequests || []), req.id];
       this.appendEvent(t, { ...req, kind: 'request', requestKind: req.kind });
@@ -1003,18 +1085,33 @@ class TaskManager extends EventEmitter {
       this.save(t);
       this.emit('attention', t, 'request');
     });
-    session.on('requestCancelled', (rid) => this.resolveRequest(id, rid, { decision: 'cancelled' }));
-    session.on('rateLimit', (info) => this.emit('rateLimit', 'claude', info));
-    session.on('context', (ctx) => { const t = task(); if (t && ctx) { t.context = ctx; this.save(t); } });
+    // Sent into a running turn and stopped before the agent read it: back to the front of the queue.
+    on('unread', (n) => {
+      const t = task(); if (!t) return;
+      const msgs = (this.turnInfo.get(id)?.steered || []).slice(-n);
+      if (!msgs.length) return;
+      t.pending = [...msgs, ...t.pending];
+      this.appendEvent(t, { kind: 'note', text: msgs.length === 1 ? 'Stopped before the agent read your last message. It is back in the queue.' : `Stopped before the agent read your last ${msgs.length} messages. They are back in the queue.`, keep: true });
+      this.save(t);
+    });
+    // What it left running when a turn ended, as short descriptions.
+    on('background', (names) => {
+      const t = task(); if (!t) return;
+      if (names.length) t.background = names.slice(0, 5); else delete t.background;
+      this.save(t);
+    });
+    on('requestCancelled', (rid) => this.resolveRequest(id, rid, { decision: 'cancelled' }));
+    on('rateLimit', (info) => this.emit('rateLimit', 'claude', info));
+    on('context', (ctx) => { const t = task(); if (t && ctx) { t.context = ctx; this.save(t); } });
     // Whether Fast is really on: Claude reports it (and why not) at start and after each turn.
-    session.on('fast', (fs) => {
+    on('fast', (fs) => {
       const t = task(); if (!t) return;
       const prev = JSON.stringify(t.fastState || null);
       t.fastState = fs;
       if (JSON.stringify(fs) !== prev) this.save(t);
     });
-    session.on('rateLimits', (snap) => this.emit('rateLimit', 'codex', snap));
-    session.on('turnEnd', async ({ isError, text, interrupted }) => {
+    on('rateLimits', (snap) => this.emit('rateLimit', 'codex', snap));
+    on('turnEnd', async ({ isError, text, interrupted }) => {
       const t = task(); if (!t) return;
       // A completion notification can race the steer acknowledgement. Only drain
       // the next queued message once a successful promotion has removed it.
@@ -1023,6 +1120,11 @@ class TaskManager extends EventEmitter {
         try { await turn.delivery; } catch { /* the caller sees the error and the queue stays intact */ }
         if (this.turnInfo.get(id) !== turn) return;
       }
+      // The CLI deletes old transcripts. Go on from our own copy of the conversation.
+      if (isError && turn?.msg && t.status === 'running' && this.lostTranscript(t, text)) {
+        turn.ready = this.startTurn(t, turn, turn.msg).catch((err) => this.failTurn(t, err.message || String(err)));
+        return;
+      }
       t.openRequests = [];
       if (turn && !isError && !interrupted && t.status === 'running' && this.settings.get().memoryMode !== 'native') {
         try {
@@ -1030,22 +1132,36 @@ class TaskManager extends EventEmitter {
           if (change && change.result !== 'duplicate') this.emit('remembered', t.id, change);
         } catch (err) { this.emit('remembered', t.id, { error: err.message }); }
       }
-      this.captureChanged(t, !isError && !interrupted && t.status === 'running');
+      // A file that cannot be read or a full disk must not leave the session busy, and others waiting for it.
+      try { this.captureChanged(t, !isError && !interrupted && t.status === 'running'); } catch (err) { console.error('files:', err.message); }
+      this.turnInfo.delete(id);
+      const stoppedAt = turn?.stoppedAt || 0;
       if (t.status === 'stopping' || interrupted) t.status = 'stopped';
       else t.status = isError ? 'failed' : 'done';
       t.error = t.status === 'failed' ? (text || 'The agent reported an error.') : null;
-      this.save(t, Date.now());
+      if (entry.trouble && t.status === 'done') { t.status = 'failed'; t.error = `Part of this turn could not be saved. ${entry.trouble}`; }
+      entry.trouble = null;
+      try { this.save(t, Date.now(), { flush: true }); } catch (err) { console.error('task:', err.message); this.emit('task', t); }
       if (t.status === 'done' || t.status === 'failed') this.emit('attention', t, t.status);
-      if (t.status === 'done' && t.pending.length) setTimeout(() => this.kick(id), 50);
+      if (this.goesOn(t, stoppedAt)) setTimeout(() => this.kick(id), 50);
       else this.scheduleIdle(id);
       this.pumpQueue();
     });
-    session.on('exit', ({ error }) => {
+    on('exit', ({ error }) => {
       if (this.live.get(id) !== entry) return;
       this.live.delete(id);
       clearTimeout(entry.idleTimer);
       const t = this.tasks.get(id); if (!t) return;
-      if (error && !entry.closing && !BUSY.has(t.status)) this.appendEvent(t, { kind: 'note', text: `Session ended: ${error}` });
+      delete t.background;
+      // It was asking for something between turns, so no turn ends for it.
+      if (ACTIVE.has(t.status) && !this.turnInfo.get(id)?.starting) {
+        const stopped = t.status === 'stopping';
+        this.turnInfo.delete(id);
+        t.openRequests = [];
+        t.status = stopped ? 'stopped' : 'failed';
+        t.error = stopped ? null : error || 'The agent ended unexpectedly.';
+        this.pumpQueue();
+      } else if (error && !entry.closing) this.appendEvent(t, { kind: 'note', text: `Session ended: ${error}` });
       if (t.ownFolder && !BUSY.has(t.status)) removeIfEmpty(t.cwd);
       this.save(t);
     });
@@ -1087,11 +1203,20 @@ class TaskManager extends EventEmitter {
     if (patch.effort && !next.effort) throw new Error(`Unknown effort level "${patch.effort}".`);
     const changed = Object.keys(next).filter((k) => (t[k] ?? (k === 'fast' || k === 'ultracode' ? false : '')) !== next[k]);
     if (!changed.length) return t;
+    const before = Object.fromEntries(Object.keys(next).map((k) => [k, t[k]]));
     Object.assign(t, next);
     if (changed.includes('fast') && !t.fast) t.fastState = null;
     const entry = this.live.get(id);
     if (entry?.session.configure) {
-      try { await entry.session.configure(t, changed); } catch { this.closeSession(id, { keepFolder: true }); }
+      try { await entry.session.configure(t, changed); } catch (err) {
+        // Not while it works: that would end the turn with nobody to hear of it.
+        if (BUSY.has(t.status) || entry.session.background) {
+          Object.assign(t, before);
+          this.save(t);
+          throw new Error(`Not changed. ${err.message || err}`);
+        }
+        if (this.live.get(id) === entry) this.closeSession(id, { keepFolder: true });
+      }
     }
     this.save(t);
     return t;
@@ -1122,7 +1247,7 @@ class TaskManager extends EventEmitter {
     const entry = this.live.get(id);
     if (restart) this.closeSession(id);
     else if (entry) {
-      try { await entry.session.setAutonomy({ ...t, autonomy: level, projectContext: entry.context, shelfContext: entry.shelfContext }); }
+      try { await entry.session.setAutonomy({ ...t, autonomy: level, projectContext: entry.context, shelfContext: entry.shelfContext, managedMemory: entry.managedMemory, memoryInstructions: entry.memoryInstructions }); }
       catch (err) { if (!BUSY.has(t.status)) this.closeSession(id); throw err; }
     }
     t.autonomy = level;
@@ -1131,12 +1256,33 @@ class TaskManager extends EventEmitter {
     return t;
   }
 
+  // After a turn: the next message goes out by itself. Not after Stop or an error, unless you wrote it
+  // after pressing Stop.
+  goesOn(t, stoppedAt) {
+    return !!t.pending.length && (t.status === 'done' || (t.status === 'stopped' && !!stoppedAt && t.pending.at(-1).t > stoppedAt));
+  }
+
+  // The CLI no longer has this conversation (Claude Code deletes transcripts after some weeks). Olympus
+  // still has what was said, so the next process starts from that. Returns whether that was the problem.
+  lostTranscript(t, message) {
+    if (!t.sessionId || !LOST.test(message || '')) return false;
+    this.closeSession(t.id, { keepFolder: true });
+    t.sessionId = null;
+    t.replayPending = true;
+    delete t.delivered;
+    delete t.told;
+    this.appendEvent(t, { kind: 'note', text: `${t.agent === 'codex' ? 'Codex' : 'Claude Code'} no longer has its record of this conversation. Going on from what was said here.`, keep: true });
+    this.save(t);
+    return true;
+  }
+
   clearIdle(id) { const e = this.live.get(id); if (e) { clearTimeout(e.idleTimer); e.idleTimer = null; } }
 
   scheduleIdle(id) {
     const e = this.live.get(id);
     if (!e) return;
     clearTimeout(e.idleTimer);
+    e.idleTimer = null;
     const minutes = Math.max(1, Number(this.settings.get().idleMinutes) || 60);
     e.idleTimer = setTimeout(() => {
       const t = this.tasks.get(id);
@@ -1156,8 +1302,9 @@ class TaskManager extends EventEmitter {
     try { e.session.close(); } catch { /* gone */ }
     const t = this.tasks.get(id);
     if (t) {
+      delete t.background;
       if (!keepFolder && t.ownFolder && !BUSY.has(t.status)) removeIfEmpty(t.cwd);
-      this.save(t);
+      try { this.save(t); } catch (err) { console.error('task:', err.message); }   // the others must end too when you quit
     }
   }
 
@@ -1170,6 +1317,7 @@ class TaskManager extends EventEmitter {
       delete t.queuedFor;
       t.status = 'stopped';
       this.save(t);
+      this.scheduleIdle(id);
       return;
     }
     if (!BUSY.has(t.status)) return;
@@ -1185,6 +1333,7 @@ class TaskManager extends EventEmitter {
       return;
     }
     const turn = this.turnInfo.get(id);
+    if (turn) turn.stoppedAt = Date.now();
     setTimeout(() => {
       const cur = this.tasks.get(id);
       if (cur?.status !== 'stopping' || this.turnInfo.get(id) !== turn) return;
@@ -1193,6 +1342,7 @@ class TaskManager extends EventEmitter {
       cur.status = 'stopped';
       cur.openRequests = [];
       this.save(cur);
+      if (this.goesOn(cur, turn?.stoppedAt)) this.kick(id);
       this.pumpQueue();
     }, 15000).unref?.();
     // During turn/start Codex may not yet have a turn ID for the interrupt.

@@ -46,12 +46,12 @@ class Shelf extends EventEmitter {
     this.file = path.join(dataDir, 'artifacts.json');
     this.tasks = tasks;
     this.store = tasks.artifacts;
-    this.items = readJson(this.file, []);
+    this.items = readJson(this.file, [], { optional: true });
     this.seen = new Map();   // id -> size and time of the file when it was last compared
   }
 
   write(items = this.items) {
-    writeFileAtomic(this.file, JSON.stringify(items, null, 2));
+    writeFileAtomic(this.file, JSON.stringify(items, null, 2), { flush: true, backup: true });
     this.items = items;
     this.emit('update', this.rows());
   }
@@ -102,6 +102,7 @@ class Shelf extends EventEmitter {
 
   move(id, sessionId) {
     const t = this.tasks.must(sessionId);
+    if (this.project(this.must(id)) !== (t.projectId || null)) throw new Error('Choose a session in the same project.');
     Object.assign(this.must(id), { sessionId: t.id, projectId: t.projectId || null, notice: undefined });
     this.write();
   }
@@ -132,21 +133,26 @@ class Shelf extends EventEmitter {
   sync(turn = null) {
     let dirty = false;
     for (const a of this.items) {
-      dirty = this.relocate(a) || dirty;
-      const real = resolveInside(a.cwd, a.rel);
-      const st = real && fs.statSync(real, { throwIfNoEntry: false });
-      if (!st?.isFile()) continue;
-      const stamp = `${st.size}/${st.mtimeMs}`;
-      if (this.seen.get(a.id) === stamp) continue;
-      this.seen.set(a.id, stamp);
-      if (!this.store.snapshot(a.id, a.cwd, a.rel, { any: true })) continue;
-      const by = this.writer(a, real, turn);
-      a.updatedAt = Date.now();
-      if (by && by.id === a.sessionId) delete a.notice;
-      else if (a.sessionId) a.notice = { by: by?.title || null };   // say so; the version before it is kept
-      dirty = true;
+      try { dirty = this.syncOne(a, turn) || dirty; } catch (err) { console.error('artifact:', err.message); }   // cannot be read now
     }
     if (dirty) this.write();
+  }
+
+  syncOne(a, turn) {
+    const dirty = this.relocate(a);
+    const real = resolveInside(a.cwd, a.rel);
+    const st = real && fs.statSync(real, { throwIfNoEntry: false });
+    if (!st?.isFile()) return dirty;
+    const stamp = `${st.size}/${st.mtimeMs}`;
+    if (this.seen.get(a.id) === stamp) return dirty;
+    const saved = this.store.snapshot(a.id, a.cwd, a.rel, { any: true });
+    this.seen.set(a.id, stamp);
+    if (!saved) return dirty;
+    const by = this.writer(a, real, turn);
+    a.updatedAt = Date.now();
+    if (by && by.id === a.sessionId) delete a.notice;
+    else if (a.sessionId) a.notice = { by: by?.title || null };   // say so; the version before it is kept
+    return true;
   }
 
   // Whose work a change most likely is: its own session's when that is busy, else another one's here.
@@ -168,7 +174,8 @@ class Shelf extends EventEmitter {
   // ---------- what agents are told and what they ask for ----------
 
   context(t) {
-    const others = this.items.filter((a) => a.sessionId && a.sessionId !== t.id && this.roots(t).some((dir) => within(dir, path.join(a.cwd, a.rel)))).slice(0, 40);
+    // Only of its own project: folders can be shared, names of another project's documents must not be.
+    const others = this.items.filter((a) => a.sessionId && a.sessionId !== t.id && this.project(a) === (t.projectId || null) && this.roots(t).some((dir) => within(dir, path.join(a.cwd, a.rel)))).slice(0, 40);
     if (!others.length) return PROMPT;
     return `${PROMPT}\nThese Artifacts are worked on in other conversations. You may read them, but do not change them unless the user explicitly asks you to: ${JSON.stringify(others.map((a) => path.join(a.cwd, a.rel)))}`;
   }

@@ -158,6 +158,7 @@ contextBridge.exposeInMainWorld('olympus', {
     onUpdate: (fn) => on('live:update', fn),
   },
   onOpen: (fn) => on('app:open', fn),
+  onProblem: (fn) => on('app:problem', fn),
   // Path of a file dropped or picked in the window (empty for pasted images).
   models: { list: (agent, opts) => call('models:list', agent, opts) },
   pathForFile: (file) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },

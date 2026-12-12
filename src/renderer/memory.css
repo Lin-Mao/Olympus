@@ -95,6 +95,7 @@
   & .swatch i{width:11px;height:11px;border-radius:3px}
   & .prefs{padding-block:12px 7px;margin:13px 0 9px;border-top:1px solid var(--rule);display:grid;gap:8px}
   & .prefs .mm-line>span{color:var(--mut);font-size:12.5px}
+  & #mm-mode{display:block;padding-bottom:12px}
   & .prefs .seg{padding:2px}
   & .prefs .seg button{font-size:12px;padding:3px 8px}
   & .agents{gap:6px;flex-wrap:wrap}

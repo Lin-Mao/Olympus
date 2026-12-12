@@ -10,6 +10,7 @@ const fs = require('fs');
 const BEFORE = 14;       // characters of context in front of a match: the list is narrow
 const AFTER = 140;
 const OUTSIDE_LIMIT = 60;
+const KEEP = 3 * 60e3;   // what was read takes hundreds of megabytes: give them back when you are done searching
 
 // Markdown as it reads, so that a match here is also one in the drawn conversation.
 function plain(text) {
@@ -102,25 +103,28 @@ function startWorker() {
 // ---------- in the main process ----------
 
 class SessionSearch {
-  constructor({ tasks, getEnv }) { Object.assign(this, { tasks, getEnv, waiting: new Map(), next: 0 }); }
+  constructor({ tasks, getEnv, keep = KEEP }) { Object.assign(this, { tasks, getEnv, keep, waiting: new Map(), next: 0 }); }
 
   ask(job, args) {
     if (!this.worker) {
-      this.worker = new Worker(__filename);
-      this.worker.unref();   // never keeps the app open
+      const worker = this.worker = new Worker(__filename);
+      worker.unref();   // never keeps the app open
       const fail = (err) => {
+        if (this.worker !== worker) return;
         for (const { reject } of this.waiting.values()) reject(err instanceof Error ? err : new Error('The search stopped.'));
         this.waiting.clear();
         this.worker = null;
       };
-      this.worker.on('error', fail);
-      this.worker.on('exit', fail);
-      this.worker.on('message', ({ id, value, error }) => {
+      worker.on('error', fail);
+      worker.on('exit', fail);
+      worker.on('message', ({ id, value, error }) => {
         const { resolve, reject } = this.waiting.get(id);
         this.waiting.delete(id);
         if (error) reject(new Error(error)); else resolve(value);
+        if (!this.waiting.size) this.timer = setTimeout(() => this.close(), this.keep).unref();
       });
     }
+    clearTimeout(this.timer);
     return new Promise((resolve, reject) => {
       const id = ++this.next;
       this.waiting.set(id, { resolve, reject });
@@ -139,7 +143,12 @@ class SessionSearch {
     return this.ask('outside', { env: { CLAUDE_CONFIG_DIR, CODEX_HOME }, own, query: String(query) });
   }
 
-  close() { this.worker?.terminate(); }
+  close() {
+    clearTimeout(this.timer);
+    const { worker } = this;
+    this.worker = null;
+    worker?.terminate();
+  }
 }
 
 if (isMainThread) module.exports = { SessionSearch, find, plain };

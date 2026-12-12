@@ -29,6 +29,8 @@ const KINDS = {
 };
 const MAX_SNAPSHOT = 25 * 1024 * 1024;
 const MAX_VERSIONS = 50;
+const MAX_DATA = 1024 * 1024;          // logs, tables and code that a script wrote, rather than the agent
+const MAX_TOTAL = 500 * 1024 * 1024;   // all versions of one session; the latest of each file always stays
 const SKIP_DIRS = new Set(['node_modules', '__pycache__', 'attachments', 'venv', '.venv', 'dist', 'build', 'out', 'target']);
 
 function kindOf(p) {
@@ -85,7 +87,7 @@ class ArtifactStore {
   // Record the current contents of a file as a new version if it changed.
   // Returns { rel, kind, version, versions, size } for a new version, or null.
   // any: also files Olympus cannot preview, such as Word documents.
-  snapshot(id, cwd, p, { any = false } = {}) {
+  snapshot(id, cwd, p, { any = false, byScript = false } = {}) {
     const rel = relInside(cwd, p);
     if (!rel) return null;
     const kind = kindOf(rel);
@@ -94,6 +96,7 @@ class ArtifactStore {
     let st;
     try { st = fs.statSync(abs); } catch { return null; }
     if (!st.isFile() || st.size > MAX_SNAPSHOT) return null;
+    if (byScript && st.size > MAX_DATA && ['code', 'text', 'csv'].includes(kind)) return null;
     const buf = fs.readFileSync(abs);
     const hash = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 24);
     const idx = this.index(id);
@@ -106,11 +109,28 @@ class ArtifactStore {
     const n = (list.length ? list[list.length - 1].n : 0) + 1;
     list.push({ n, t: Date.now(), size: st.size, hash, blob });
     const dropped = list.length > MAX_VERSIONS ? list.splice(0, list.length - MAX_VERSIONS) : [];
+    dropped.push(...this.overBudget(idx));
     this.writeIndex(id, idx);
     // The same contents can be another version, or another file's.
     const used = dropped.length && new Set(Object.values(idx.files).flat().map((v) => v.blob));
     for (const v of dropped) if (!used.has(v.blob)) fs.rmSync(path.join(this.dir(id), v.blob), { force: true });
     return { rel, kind, version: n, versions: list.length, size: st.size };
+  }
+
+  // Takes the oldest versions out of an index that holds too much.
+  overBudget(idx) {
+    const sizes = new Map(Object.values(idx.files).flat().map((v) => [v.blob, v.size || 0]));
+    let total = [...sizes.values()].reduce((n, size) => n + size, 0);
+    if (total <= MAX_TOTAL) return [];
+    const old = Object.values(idx.files).flatMap((list) => list.slice(0, -1).map((v) => ({ list, v }))).sort((a, b) => a.v.t - b.v.t);
+    const dropped = [];
+    for (const { list, v } of old) {
+      if (total <= MAX_TOTAL) break;
+      list.splice(list.indexOf(v), 1);
+      dropped.push(v);
+      if (!Object.values(idx.files).some((l) => l.some((x) => x.blob === v.blob))) total -= v.size || 0;
+    }
+    return dropped;
   }
 
   // Copy the versions of one file to another owner.

@@ -1,0 +1,450 @@
+// What must hold when something goes wrong, or happens at an unlucky moment.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { EventEmitter } = require('events');
+const { TaskManager } = require('../src/main/tasks');
+const { CodexSession } = require('../src/main/sessions/codex-session');
+const { ClaudeSession } = require('../src/main/sessions/claude-session');
+const { Projects } = require('../src/main/projects');
+const { SessionSearch } = require('../src/main/search');
+const files = require('../src/main/files');
+const fake = require('./fixtures/fake-session');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 3000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(10)) if (fn()) return;
+  throw new Error('timed out waiting');
+}
+const temp = (t) => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-st-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+function manager(t, { setup, ...extra } = {}) {
+  const dir = temp(t);
+  const data = { taskRoot: path.join(dir, 'Olympus'), maxParallel: 3, defaultAutonomy: 'ask', idleMinutes: 30, ...extra };
+  const load = () => new TaskManager(dir, { get: () => ({ ...data }) }, { sessionFactory: (task) => {
+    const s = fake.createSession(task);
+    setup?.(s);
+    return s;
+  } });
+  const tm = load();
+  t.after(() => tm.stopAll());
+  return Object.assign(tm, { load });
+}
+const last = () => fake.created.at(-1);
+// The agent has the message.
+const working = (task, text) => until(() => last()?.task.id === task.id && last().turn?.text.includes(text || 'slow') && task.status === 'running');
+const texts = (tm, id, kind) => tm.events(id).filter((e) => e.kind === kind).map((e) => e.text);
+
+test('a setting the agent refuses is not shown as changed, and the turn goes on', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'slow one', model: 'first' });
+  await working(task);
+  last().configure = async () => { throw new Error('No such model.'); };
+  await assert.rejects(tm.configure(task.id, { model: 'second' }), /Not changed. No such model/);
+  assert.equal(task.model, 'first');
+  await until(() => task.status === 'done');
+  assert.equal(last().closed, false);
+});
+
+test('a full disk at the end of a turn does not leave the session busy or the others waiting', async (t) => {
+  const tm = manager(t, { maxParallel: 1 });
+  const a = tm.create({ prompt: 'slow one' });
+  const b = tm.create({ prompt: 'two' });
+  await working(a);
+  const save = tm.save.bind(tm);
+  t.mock.method(console, 'error', () => {});
+  tm.captureChanged = () => { throw new Error('EIO'); };
+  tm.save = (task, ...rest) => { if (task === a) throw new Error('ENOSPC'); return save(task, ...rest); };
+  last().emit('background', ['x']);
+  await until(() => a.status === 'failed' && b.status === 'done');
+  assert.match(a.error, /could not be saved. ENOSPC/);
+});
+
+test('a message or session that cannot be saved is refused as a whole', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'one' });
+  await until(() => task.status === 'done');
+  const save = tm.save;
+  tm.save = () => { throw new Error('ENOSPC'); };
+  assert.throws(() => tm.send(task.id, 'two'), /ENOSPC/);
+  assert.equal(task.pending.length, 0);
+  assert.throws(() => tm.create({ prompt: 'new' }), /ENOSPC/);
+  tm.save = save;
+  const many = Array.from({ length: 51 }, (_, i) => ({ name: `${i}.txt`, data: 'YQ==' }));
+  assert.throws(() => tm.create({ prompt: 'x', attachments: many }), /up to 50/);
+  assert.throws(() => tm.create({ prompt: 'x', attachments: [{ name: 'a', path: '/nowhere/a' }] }), /missing/);
+  assert.equal(tm.list().length, 1);
+  assert.equal(fs.readdirSync(tm.dir).filter((n) => fs.existsSync(path.join(tm.dir, n, 'task.json'))).length, 1);
+});
+
+test('when the CLI has deleted its transcript, the conversation goes on from our copy', async (t) => {
+  for (const how of ['start', 'turn']) {
+    const gone = 'No conversation found with session ID: x';
+    let lost = false;
+    const tm = manager(t, { setup: (s) => {
+      if (!lost || !s.task.sessionId) return;
+      if (how === 'start') s.start = async () => { throw new Error(gone); };
+      else s.send = async () => { s.emit('event', { kind: 'result', text: gone, isError: true }); s.emit('turnEnd', { isError: true, text: gone }); };
+    } });
+    const task = tm.create({ prompt: 'remember seven' });
+    await until(() => task.status === 'done');
+    const before = task.sessionId;
+    tm.closeSession(task.id);
+    lost = true;
+    tm.send(task.id, 'which number?');
+    await until(() => task.turns === 2 && task.status === 'done');
+    assert.match(last().sent[0], /remember seven[\s\S]*which number\?/);
+    assert.notEqual(task.sessionId, before);
+    assert.equal(texts(tm, task.id, 'error').length, 0);
+    assert.match(texts(tm, task.id, 'note').join(), /no longer has its record/);
+    assert.equal(texts(tm, task.id, 'user').length, 2);
+    tm.send(task.id, 'again');
+    await until(() => task.turns === 3 && task.status === 'done');
+    assert.equal(last().sent[1], 'again', 'told once');
+  }
+});
+
+test('a last answer too long to repeat in full is still told in part', async (t) => {
+  let lost = false;
+  const tm = manager(t, { setup: (s) => { if (lost && s.task.sessionId) s.start = async () => { throw new Error('no rollout found for thread id x'); }; } });
+  const task = tm.create({ prompt: 'one' });
+  await until(() => task.status === 'done');
+  tm.appendEvent(task, { kind: 'text', text: `${'a'.repeat(130000)} the end` });
+  tm.closeSession(task.id);
+  lost = true;
+  tm.send(task.id, 'two');
+  await until(() => task.turns === 2 && task.status === 'done');
+  assert.match(last().sent[0], /the end[\s\S]*two/);
+});
+
+test('stopping gives back what the agent did not read, and a message after Stop still goes out', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'slow one' });
+  await working(task);
+  await tm.steer(task.id, { turn: 1, text: 'also this' });
+  const s = last();
+  s.interrupt = async () => { s.turn.stopped = true; s.emit('unread', 1); setTimeout(() => s.emit('turnEnd', { isError: true, interrupted: true }), 60); };
+  const stopping = tm.stop(task.id);
+  await until(() => task.pending.length);
+  assert.deepEqual(task.pending.map((m) => m.text), ['also this']);
+  await stopping;
+  await until(() => task.status === 'stopped');
+  await sleep(80);
+  assert.equal(task.turns, 1, 'the queue waits after Stop');
+  tm.send(task.id, 'go on');
+  await until(() => task.turns === 3 && task.status === 'done');
+  assert.deepEqual(s.sent, ['slow one', 'also this', 'go on']);
+
+  tm.send(task.id, 'slow more');
+  await working(task, 'slow more');
+  s.interrupt = fake.FakeSession.prototype.interrupt;
+  const again = tm.stop(task.id);
+  await sleep(2);
+  tm.send(task.id, 'changed my mind');
+  await again;
+  await until(() => s.sent.at(-1) === 'changed my mind' && task.status === 'done');
+});
+
+test('an agent that ends while it waits for you is not shown as waiting for ever', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'one' });
+  await until(() => task.status === 'done');
+  const s = last();
+  s.emit('turnStart');
+  s.emit('request', { id: 'r', kind: 'approval', tool: 'Bash', summary: 'x' });
+  assert.equal(task.status, 'waiting');
+  s.emit('exit', { error: 'It crashed.' });
+  assert.equal(task.status, 'failed');
+  assert.equal(task.openRequests.length, 0);
+  assert.equal(task.error, 'It crashed.');
+});
+
+test('a deleted session does not come back with a late answer', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'slow one' });
+  await working(task);
+  const s = last();
+  await tm.stop(task.id);
+  await until(() => task.status === 'stopped');
+  await tm.remove(task.id);
+  s.emit('event', { kind: 'text', text: 'late' });
+  s.emit('context', { used: 1 });
+  s.emit('turnEnd', {});
+  await sleep(50);
+  assert.equal(tm.load().list().length, 0);
+});
+
+test('one folder spelled in two ways is still one place to write', async (t) => {
+  const tm = manager(t);
+  const dir = path.join(temp(t), 'Paper');
+  fs.mkdirSync(dir);
+  const other = dir.replace(/Paper$/, 'paper');
+  if (!fs.existsSync(other)) return t.skip('this disk tells upper and lower case apart');
+  const a = tm.create({ prompt: 'slow one', cwd: dir });
+  await until(() => a.status === 'running');
+  const b = tm.create({ prompt: 'two', cwd: other });
+  await sleep(30);
+  assert.equal(b.status, 'queued');
+  await until(() => b.status === 'done');
+});
+
+test('work left in the background keeps its process until the project is deleted', async (t) => {
+  const tm = manager(t);
+  const one = tm.projects.save({ name: 'One', instructions: 'One rules' });
+  const task = tm.create({ prompt: 'one', projectId: one.id });
+  await until(() => task.status === 'done');
+  const s = last();
+  s.background = true;
+  s.emit('background', ['npm run build']);
+  assert.deepEqual(task.background, ['npm run build']);
+  tm.projects.save({ id: one.id, name: 'One', instructions: 'New rules' });
+  tm.send(task.id, 'two');
+  await until(() => task.turns === 2 && task.status === 'done');
+  assert.equal(last(), s);
+  tm.removeProject(one.id);
+  tm.send(task.id, 'three');
+  await until(() => task.turns === 3 && task.status === 'done');
+  assert.notEqual(last(), s);
+  assert.equal(task.background, undefined);
+  assert.equal(last().task.projectContext, '');
+});
+
+test('memories of the project a conversation left are withdrawn, also after a restart', async (t) => {
+  const tm = manager(t, { memoryMode: 'olympus' });
+  const [one, two] = ['One', 'Two'].map((name) => tm.projects.save({ name }));
+  tm.memory.mutate(one.id, tm.memory.read(one.id).stamp, { op: 'add', heading: 'Secret color', content: 'It is teal.', core: true, type: 'design', allowed: 'Both' });
+  const { id } = tm.memory.read(one.id).items[0];
+  const task = tm.create({ prompt: 'one', projectId: one.id });
+  await until(() => task.status === 'done');
+  assert.match(last().sent[0], /It is teal/);
+  tm.closeSession(task.id);
+  task.projectId = two.id;
+  tm.save(task);
+  const later = tm.load();
+  t.after(() => later.stopAll());
+  later.send(task.id, 'two');
+  await until(() => later.get(task.id).turns === 2 && later.get(task.id).status === 'done');
+  assert.doesNotMatch(last().sent[0], /It is teal/);
+  assert.match(last().sent[0], new RegExp(id), 'told to set it aside');
+  later.send(task.id, 'three');
+  await until(() => later.get(task.id).turns === 3 && later.get(task.id).status === 'done');
+  assert.doesNotMatch(last().sent[1], new RegExp(id));
+});
+
+test('memory text with the line separators of Word and PDF files can be read again', (t) => {
+  const tm = manager(t);
+  const add = (heading, content) => tm.memory.mutate('user', tm.memory.read('user').stamp, { op: 'add', heading, content, core: false, type: 'person', allowed: 'Both' });
+  add('Lines', 'one\u2028two\u2029three');
+  add('More', 'plain');
+  tm.memory.cache.clear();
+  assert.equal(tm.memory.read('user').items.length, 2);
+});
+
+test('one damaged memory file does not stand in the way of the other projects', (t) => {
+  const tm = manager(t);
+  const project = tm.projects.save({ name: 'One' });
+  fs.mkdirSync(path.dirname(tm.memory.file(project.id)), { recursive: true });
+  fs.writeFileSync(tm.memory.file(project.id), 'not a memory file');
+  assert.throws(() => tm.memory.read(project.id), /could not be read/);
+  tm.memory.detach('some-session');
+});
+
+test('a damaged file is replaced by its last good copy, and kept', (t) => {
+  const dir = temp(t);
+  t.mock.method(console, 'error', () => {});
+  const projects = new Projects(dir);
+  projects.save({ name: 'One' });
+  projects.save({ name: 'Two' });
+  const file = path.join(dir, 'projects.json');
+  for (const bad of ['', '[{"name":', 'null', '{}']) {
+    fs.writeFileSync(file, bad);
+    assert.equal(new Projects(dir).items.length, 1);
+    fs.copyFileSync(file, `${file}.bak`);
+  }
+  assert.equal(fs.readdirSync(dir).filter((n) => n.includes('.damaged-')).length > 0, true);
+  assert.ok(files.problems.some((p) => /projects.json was damaged and was restored/.test(p)));
+  if (process.getuid?.()) {
+    fs.chmodSync(file, 0);
+    assert.throws(() => new Projects(dir), /Could not read projects.json/, 'not allowed to read it is not damaged');
+    fs.chmodSync(file, 0o600);
+    assert.equal(new Projects(dir).items.length, 1);
+  }
+  fs.writeFileSync(path.join(dir, 'x.json'), '{');
+  assert.throws(() => files.readJson(path.join(dir, 'x.json'), {}), /Could not read x.json/);
+  assert.deepEqual(files.readJson(path.join(dir, 'x.json'), {}, { optional: true }), {});
+});
+
+// ---------- the two agents ----------
+
+class Rpc extends EventEmitter {
+  constructor(terminals = []) { super(); Object.assign(this, { calls: [], terminals }); }
+  async initialize() {}
+  async call(method, params) {
+    this.calls.push([method, params]);
+    if (method.startsWith('thread/') && /start$|resume$/.test(method)) return { thread: { id: 'thr' } };
+    if (method === 'turn/start') return { turn: { id: `turn-${this.calls.filter(([m]) => m === method).length}` } };
+    if (method === 'thread/backgroundTerminals/list') return { data: this.terminals };
+    return {};
+  }
+  of(method) { return this.calls.filter(([m]) => m === method).map(([, p]) => p); }
+  close() {}
+}
+const codex = async (rpc, task = {}) => {
+  const s = new CodexSession({ agent: 'codex', cwd: '/w', autonomy: 'ask', addDirs: [], ...task }, { bin: 'codex', env: {}, rpcFactory: () => rpc });
+  await s.start();
+  return s;
+};
+const item = (rpc, what, id, command) => rpc.emit('notification', `item/${what}`, { threadId: 'thr', item: { type: 'commandExecution', id, command } });
+const ended = (rpc, id, status = 'completed') => rpc.emit('notification', 'turn/completed', { threadId: 'thr', turn: { id, status } });
+
+test('Codex: a command that outlives its turn is background work, and Stop ends only that of its own turn', async () => {
+  const rpc = new Rpc([{ itemId: 'a', processId: 'p1' }, { itemId: 'b', processId: 'p2' }]);
+  const s = await codex(rpc);
+  const told = [];
+  s.on('background', (names) => told.push(names));
+  await s.send('one');
+  item(rpc, 'started', 'a', `/bin/zsh -lc 'npm run build'`);
+  ended(rpc, 'turn-1');
+  assert.equal(s.background, true);
+  assert.deepEqual(told.at(-1), ['npm run build']);
+  await s.send('two');
+  item(rpc, 'started', 'b', 'sleep 60');
+  await s.interrupt();
+  assert.deepEqual(rpc.of('thread/backgroundTerminals/terminate'), [{ threadId: 'thr', processId: 'p2' }]);
+  item(rpc, 'completed', 'b', 'sleep 60');
+  ended(rpc, 'turn-2', 'interrupted');
+  item(rpc, 'completed', 'a', 'x');
+  assert.deepEqual(told.at(-1), []);
+  assert.equal(s.background, false);
+});
+
+test('Codex is told once when its instructions change, because a conversation keeps its first ones', async () => {
+  let rpc = new Rpc();
+  let s = await codex(rpc, { projectContext: 'Rules of One' });
+  const { told } = s;
+  await s.send('one');
+  assert.equal(rpc.of('thread/inject_items').length, 0);
+
+  rpc = new Rpc();
+  s = await codex(rpc, { projectContext: 'Rules of One', sessionId: 'thr', told });
+  await s.send('two');
+  assert.equal(rpc.of('thread/inject_items').length, 0, 'nothing new');
+
+  rpc = new Rpc();
+  s = await codex(rpc, { projectContext: 'Rules of Two', sessionId: 'thr', told });
+  const saved = [];
+  s.on('told', (x) => saved.push(x));
+  await s.send('three');
+  await s.send('four');
+  const [{ items }, ...more] = rpc.of('thread/inject_items');
+  assert.equal(more.length, 0);
+  assert.equal(items[0].role, 'developer');
+  assert.match(items[0].content[0].text, /replace all earlier ones[\s\S]*Rules of Two/);
+  assert.equal(saved.length, 1);
+  const order = rpc.calls.map(([m]) => m);
+  assert.ok(order.indexOf('thread/inject_items') < order.indexOf('turn/start'));
+});
+
+test('a permission change keeps the rest of what a session was told', async (t) => {
+  const tm = manager(t, { memoryMode: 'olympus' });
+  const task = tm.create({ prompt: 'one' });
+  await until(() => task.status === 'done');
+  let got;
+  const s = last();
+  s.setAutonomy = async (next) => { got = next; };
+  await tm.setAutonomy(task.id, 'edits');
+  assert.equal(got.memoryInstructions, s.task.memoryInstructions);
+  assert.equal(got.managedMemory, true);
+});
+
+test('Claude: the end of a background report is not the end of the turn your message starts', async () => {
+  const s = new ClaudeSession({ agent: 'claude', cwd: '/w', autonomy: 'ask', addDirs: [] }, { env: {} });
+  const ends = [];
+  s.on('turnEnd', (e) => ends.push(e.text));
+  await s.send('hello');
+  const [uuid] = s.sent;
+  const result = (text, extra) => ({ type: 'result', subtype: 'success', result: text, ...extra });
+  s.query = (async function* () {
+    yield result('', { origin: { kind: 'task-notification' } });
+    yield { type: 'user', isReplay: true, uuid, message: { content: 'hello' } };
+    yield { type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }] } };
+    yield result('hi');
+  })();
+  await s.read();
+  assert.deepEqual(ends, ['hi']);
+});
+
+test('Claude: a change of model and effort is made as a whole or not at all, and internal notes stay out', async () => {
+  const s = new ClaudeSession({ agent: 'claude', cwd: '/w', autonomy: 'ask', addDirs: [], model: 'first' }, { env: {} });
+  const models = [];
+  s.query = { setModel: async (m) => { models.push(m); }, applyFlagSettings: async () => { throw new Error('no'); } };
+  await assert.rejects(s.configure({ ...s.task, model: 'second', effort: 'high' }, ['model', 'effort']), /no/);
+  assert.deepEqual(models, ['second', 'first']);
+  assert.equal(s.task.model, 'first');
+
+  const { ClaudeParser } = require('../src/main/parsers');
+  const result = (errors) => new ClaudeParser().parseLine(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, errors })).find((e) => e.kind === 'result');
+  assert.equal(result(['[ede_diagnostic] result_type=user']).text, 'Stopped: error_during_execution');
+  assert.equal(result(['No conversation found with session ID: x']).text, 'No conversation found with session ID: x');
+});
+
+// ---------- the rest ----------
+
+test('a list of artifacts names only documents of the same project', async (t) => {
+  const tm = manager(t);
+  const dir = path.join(temp(t), 'shared');
+  fs.mkdirSync(dir);
+  const [one, two] = ['One', 'Two'].map((name) => tm.projects.save({ name }));
+  const mine = { id: 's1', cwd: dir, projectId: one.id, addDirs: [] };
+  tm.shelf.items = [one, two].map((p, i) => ({ id: `artifact-${i}`, sessionId: `other${i}`, projectId: p.id, cwd: dir, rel: `${p.name}.md`, title: p.name }));
+  for (const p of ['One', 'Two']) fs.writeFileSync(path.join(dir, `${p}.md`), 'x');
+  const context = tm.shelf.context(mine) || '';
+  assert.match(context, /One\.md/);
+  assert.doesNotMatch(context, /Two\.md/);
+});
+
+test('a note that is not UTF-8 is never rewritten', (t) => {
+  const { Notes } = require('../src/main/notes');
+  const folder = temp(t);
+  const notes = new Notes({ dataDir: temp(t), folder: () => folder, watch: false, hasProject: () => true });
+  const bytes = Buffer.from([0xc4, 0xe3, 0xba, 0xc3, 10]);   // "你好" in GBK
+  const file = path.join(folder, 'old.md');
+  fs.writeFileSync(file, bytes);
+  const [note] = notes.list();
+  assert.throws(() => notes.read(note.id), /UTF-8/);
+  assert.deepEqual(fs.readFileSync(file), bytes);
+});
+
+test('search gives its memory back when you are done, and starts again', async (t) => {
+  const dir = temp(t);
+  fs.mkdirSync(path.join(dir, 'a'));
+  fs.writeFileSync(path.join(dir, 'a', 'events.jsonl'), `${JSON.stringify({ seq: 1, kind: 'user', text: 'find the needle' })}\n`);
+  const search = new SessionSearch({ tasks: { dir, list: () => [{ id: 'a' }] }, getEnv: async () => ({}), keep: 30 });
+  t.after(() => search.close());
+  assert.equal((await search.own('needle')).length, 1);
+  await until(() => !search.worker);
+  assert.equal((await search.own('needle')).length, 1);
+});
+
+test('replies are drawn as they were written', async () => {
+  const { renderMarkdown: md } = await import('../src/renderer/md.js');
+  const link = (url) => `<a href="${url}" target="_blank" rel="noreferrer">${url}</a>`;
+  assert.equal(md('见 https://a.b/c。然后'), `<p>见 ${link('https://a.b/c')}。然后</p>`);
+  assert.match(md('[x](https://a.b/Foo_(bar))'), /href="https:\/\/a\.b\/Foo_\(bar\)"/);
+  assert.doesNotMatch(md('[j](javascript:alert(1)) <img src=x onerror=1>'), /<img|href/);
+  assert.equal(md('- a\n  ```py\n  x = 1\n    y\n  ```\n- b'), '<ul><li>a<pre class="code" data-lang="py"><code>x = 1\n  y</code></pre></li><li>b</li></ul>');
+  assert.equal(md('````md\n```js\na\n```\n````\nafter'), '<pre class="code" data-lang="md"><code>```js\na\n```</code></pre>\n<p>after</p>');
+  assert.equal(md('> - a\n> - b'), '<blockquote><ul><li>a</li><li>b</li></ul></blockquote>');
+  assert.match(md('|a|b|\n|---|---|\n|`x|y`|p \\| q|'), /<td><code>x\|y<\/code><\/td><td>p \| q<\/td>/);
+  assert.match(md('so $x^2$ is'), /<span class="math" data-display="false" data-tex="x\^2">/);
+  assert.match(md('\\[\nx < 1\n\\]'), /^<div class="math" data-display="true" data-tex="x &lt; 1">/);
+  assert.doesNotMatch(md('from $5 to $10, $HOME and $PATH, `$x$`'), /class="math"/);
+  const at = performance.now();
+  for (const s of ['> ', '[', '*', '$a ', '`', '| ', '1. ', '\\(', 'https://a(']) md(`${s.repeat(8000)}x`);
+  assert.ok(performance.now() - at < 3000);
+});
