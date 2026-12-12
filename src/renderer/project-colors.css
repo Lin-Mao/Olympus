@@ -51,7 +51,7 @@
   & .project-fold svg { color: white; fill: #ffffff30; stroke-width: 1.8; }
   & .project-fold path[fill] { fill: #ffffff30; }
   & :is(.project-fold,.library-action):is(:hover,:focus-visible) { background: #ffffff24; }
-  & .needs { background: var(--bg); border-radius: 8px; padding: 0 5px; }
+  & .needs { background: var(--bg); }
 }
 #app[data-project-color] :is(.library-head,.ws-head,.tree-head) {
   background: var(--project-bar); color: white; border-color: var(--project-bar);

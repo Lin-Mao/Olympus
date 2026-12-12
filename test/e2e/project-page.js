@@ -302,6 +302,9 @@ async function drive(win) {
   await page();
   await waitFor(`document.querySelector('.page-sessions .state-waiting')`);
   assert.deepEqual(await texts('.page-sessions button'), ['approve the benchmark Needs you', 'make a review just now']);
+  const count = $('.project-toggle[aria-current=true] .needs');
+  await waitFor(`${count}?.textContent === '1'`);
+  assert.deepEqual(await js(`[${count}.offsetWidth, ${count}.offsetHeight]`), [14, 14]);
   await shot('3-page');
   await js(`document.querySelector('.page-sessions [data-id="${first.id}"]').click()`);
   await waitFor(`document.querySelector('#chat-main h1')?.textContent === 'make a review'`);
