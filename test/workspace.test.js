@@ -59,6 +59,26 @@ test('tree previews share a temporary slot only within their session', () => {
   assert.equal(w.current(1), c);
 });
 
+test('a replaced preview opens again where it was, unless it belongs to another session', () => {
+  const w = new Workspace();
+  w.openChat('a');
+  const preview = key => w.openFile({ key, scope: 'a' }, { group: 1, temporary: true });
+  const paper = preview('paper.pdf');
+  Object.assign(paper, { scroll: { y: 900 }, v: 2 });
+  preview('chart.png');
+  assert.deepEqual(w.group(1).map(t => t.key), ['chart.png']);
+  assert.equal(preview('paper.pdf'), paper);
+  assert.deepEqual([paper.scroll, paper.v, paper.temporary], [{ y: 900 }, null, true]);
+  assert.deepEqual(w.group(1).map(t => t.key), ['paper.pdf']);
+  // Moving it, like a double click, keeps it.
+  w.move(paper, 1);
+  preview('chart.png');
+  assert.deepEqual(w.group(1).map(t => t.key), ['paper.pdf', 'chart.png']);
+  preview('notes.md');
+  w.openChat('b');
+  assert.equal(preview('chart.png').scroll, undefined);
+});
+
 test('switching from a tree PDF to a message HTML restores the right file, layout and collapsed state', () => {
   let w = new Workspace({ files: true });
   w.openChat('a');

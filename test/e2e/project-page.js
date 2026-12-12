@@ -146,7 +146,7 @@ async function drive(win) {
         track: getComputedStyle(layout).backgroundColor,
         icon: getComputedStyle(active.querySelector('svg')).fill,
         surface: getComputedStyle(active).backgroundColor,
-        idle: getComputedStyle(layout.querySelector('[aria-pressed=false]:enabled')).color,
+        idle: getComputedStyle(layout.querySelector('[aria-pressed=false]')).color,
       };
     })`);
     const dark = nativeTheme.shouldUseDarkColors;

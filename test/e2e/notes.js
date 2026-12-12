@@ -183,7 +183,9 @@ app.once('browser-window-created', (_e, win) => {
     assert.ok(await js("return $('.term-holder:not([hidden]) .xterm-rows').textContent.replace(/\\s/g, '').includes('MoEproject')"));
     await wait("$('.session-row.selected .session-title')?.textContent.includes('MoE project')");
     await click('#primary-group [data-ws=split]');
-    await wait("$('#side.open .term-holder:not([hidden]) .xterm-rows') && $('#primary-group .note-pane:not([hidden])')");
+    await wait("$('#side.open .term-holder:not([hidden]) .xterm-rows') && $('#primary-group .project-page')");
+    await js("all('#primary-group .ws-tab').find(t => t.textContent.trim() === 'Control group').querySelector('.ws-pick').click()");
+    await wait("$('#primary-group .note-pane:not([hidden])')");
     await js("const t = $('#primary-group .note-text .cm-content'); t.focus()");
     await shot('4-split');
 

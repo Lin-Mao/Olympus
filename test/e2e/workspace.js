@@ -278,10 +278,19 @@ app.once('browser-window-created', (_e, win) => {
     assert.equal(await hasPencil(a), false);
     await wait(el('.file[data-rel="Papers/paper.md"]'));
     await click('#side .pv-tab.active .pv-tab-x');
-    await click('#primary-group [data-ws=split]');
+    // With only chats open the button never puts two of them side by side.
+    assert.equal(await js(el('#primary-group [data-ws=split]') + '.disabled'), true);
+    await js(el('#primary-group [data-ws=split]') + '.click()');
+    assert.equal(await exists('#side.open'), false);
+    assert.equal(await selected(), a);
+    // Dragging the tab into the conversation does.
+    await js(`(() => {
+      const dataTransfer = new DataTransfer(), fire = (node, type) => node.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+      const tab = ${el('#primary-group .chat-tab.active')}, chat = ${el('#primary-group .chat-pane')};
+      fire(tab, 'dragstart'); fire(chat, 'dragover'); fire(chat, 'drop');
+    })()`);
     const right = '#right-composer [data-input]';
     await wait(el(right));
-    // Splitting a group with two open chats moves the current one to the right.
     await wait(el(left));
     assert.equal(await js(el(right) + '.value'), 'my private draft');
     assert.equal(await js(el(left) + '.value'), '');

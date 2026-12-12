@@ -183,7 +183,30 @@ async function drive(win) {
   await js(`document.querySelector('#side').style.width = '320px'`);
   await shot('7-narrow');
   r.narrowOverflow = await js(`(() => { const b = document.querySelector('#pv-bar'); return b.scrollWidth - b.clientWidth; })()`);
-  await js(`document.querySelector('.pv-tab[data-rel="report.html"] .pv-tab-main').click()`);
+  // Files opened from the conversation share one tab, and reopen where you were in them.
+  const card = async (name) => {
+    await js(`[...document.querySelectorAll('#chat-timeline .artifact-card')].find(c => c.querySelector('.art-name')?.textContent === '${name}').click()`);
+    await waitFor(`document.querySelector('.pv-tab.active')?.dataset.rel === '${name}'`);
+    await settled();
+  };
+  const previews = () => js(`[...document.querySelectorAll('.pv-tab.temporary')].map(t => t.dataset.rel)`);
+  await card('notes.md');
+  assert.deepEqual(await previews(), ['notes.md']);
+  await sleep(800);
+  await inFrame(`(() => { scrollTo(0, 240); return scrollY > 0; })()`);
+  await sleep(400);
+  const leftAt = await inFrame(`scrollY`);
+  await card('report.html');
+  assert.deepEqual(await previews(), ['report.html']);
+  assert.equal(await js(`document.querySelectorAll('.pv-tab[data-rel="notes.md"]').length`), 0);
+  await card('notes.md');
+  await sleep(800);
+  assert.ok(Math.abs(await inFrame(`scrollY`) - leftAt) < 3);
+  // A double click on the tab keeps it.
+  await js(`document.querySelector('.pv-tab.active').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+  await card('report.html');
+  assert.deepEqual(await previews(), ['report.html']);
+  assert.equal(await js(`document.querySelectorAll('.pv-tab[data-rel="notes.md"]').length`), 1);
   await waitFor(`document.querySelector('.pv-ver')`);
   await js(`document.querySelector('#side').style.width = '320px'`);
   await shot('7-narrow-versions');

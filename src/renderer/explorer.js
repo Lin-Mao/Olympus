@@ -148,7 +148,7 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
     box.onclick = e => {
       const f = file(e);
       if (!f) return;
-      if (f.artifact) { shelf.open(f.artifact); return; }
+      if (f.artifact) { shelf.open(f.artifact, { temporary: e.detail < 2 }); return; }
       if (f.folder) {
         if (query) {
           field.value = '';

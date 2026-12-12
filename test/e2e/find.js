@@ -140,7 +140,9 @@ async function drive(win) {
   await idle();
 
   // Side by side, each conversation is searched on its own.
-  await js(`document.querySelector('#primary-group [data-ws=split]').click()`);
+  await js(`document.querySelector('#primary-group [data-ws=new]').click(); document.querySelector('.add-menu [data-add=session]').click()`);
+  await js(`document.querySelector('#primary-group .ws-tab.active').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 30 }));
+    [...document.querySelectorAll('.ws-menu button')].find((b) => b.textContent === 'Move to other group').click()`);
   await waitFor(`document.querySelector('#side #right-composer [data-input]')`);
   await js(`(() => { const t = document.querySelector('#right-composer [data-input]'); t.focus(); t.value = 'long gamma'; t.dispatchEvent(new Event('input')); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
   await waitFor(`document.querySelector('#side .chat-timeline .ev.text') && !document.querySelector('#side .working')`);

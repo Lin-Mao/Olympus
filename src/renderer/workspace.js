@@ -89,7 +89,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   }
   // The session it belongs to on the left, the document on the right. alone: only the document, as
   // large as it gets.
-  function openArtifact(a, alone = false) {
+  function openArtifact(a, { alone = false, temporary = false } = {}) {
     const t = !alone && ownerOf(a);
     const narrow = container.clientWidth < 710;
     if (t) {
@@ -97,7 +97,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       if (chat.group && !narrow) w.move(chat, 0);
     }
     if (a.kind) {
-      openFile({ scope: a.id, rel: a.rel, kind: a.kind }, { owner: t?.id || null, group: alone ? 0 : t && !narrow ? 1 : undefined });
+      openFile({ scope: a.id, rel: a.rel, kind: a.kind }, { temporary, owner: t?.id || null, group: alone ? 0 : t && !narrow ? 1 : undefined });
       const tab = w.tab(fileKey(a.cwd, a.rel, a.id));
       if (tab) {
         if (alone ? tab.group : t && !narrow && tab.group !== 1) w.move(tab, alone ? 0 : 1);
@@ -115,7 +115,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     const name = a.rel.split('/').pop();
     return [
       ...(t ? [['Open with its session', () => openArtifact(a)]] : []),
-      ...(a.kind ? [['Open in its own tab', () => openArtifact(a, true)]] : []),
+      ...(a.kind ? [['Open in its own tab', () => openArtifact(a, { alone: true })]] : []),
       ...(a.missing ? [] : [['Add to chat', () => attach({ ...a, scope: a.id, name })]]),
       [t ? 'Move to another session…' : 'Choose a session…', () => moveArtifact(a)],
       ...(a.missing ? [] : [['Open in default app', () => api.openPath(a.path)], ['Show in Finder', () => api.reveal(a.path)]]),
@@ -255,7 +255,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     if (!w) return;
     try {
       localStorage.setItem(STORAGE, JSON.stringify({ pid, spaces: [...spaces] }, (key, val) =>
-        ['closed', 'versions', 'bust', 'stamp', 'autoTurn', 'suppressed', 'pin', 'news'].includes(key) ? undefined : val));
+        ['closed', 'replaced', 'versions', 'bust', 'stamp', 'autoTurn', 'suppressed', 'pin', 'news'].includes(key) ? undefined : val));
     } catch { /* Unavailable storage must not block a chat. */ }
   }
   function save() { clearTimeout(saveTimer); saveTimer = setTimeout(persist, 180); }
@@ -466,15 +466,21 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       for (const pane of panes) pane.revealTab();
       return;
     }
-    // Keep the existing split action when there is no second group yet.
-    const i = w.focused, tab = w.current(i);
-    if (w.group(i).length > 1) return move(tab, 1 - i);
-    if (tab.chat !== 'new') return select('new', pid, 1 - i);
-    const other = [...state.tasks.values()].find(t => !t.archived && (t.projectId || null) === pid);
-    if (other) return select(other.id, pid, 1 - i);
-    toggleFiles(true);
-    explorer.search();
-    toast('Choose a file to view beside this chat.');
+    // A file, note or terminal goes to the right of its chat, or of the tab next to it.
+    const doc = alone();
+    if (!doc) return;
+    const others = w.group(doc.group).filter(t => t !== doc);
+    const peer = others.find(t => t.chat === w.chat) || others.at(-1);
+    if (doc.group === 1) w.move(peer, 0); else w.move(doc, 1);
+    w.active[0] = peer.key;
+    w.activate(doc);
+    render();
+  }
+  // What the button can put on the right while only one group is open. Two chats are never put side by
+  // side by the button: drag a tab, or choose Move to other group in its menu.
+  function alone() {
+    const tab = w.current();
+    return tab && !tab.chat && w.group(tab.group).length > 1 ? tab : null;
   }
 
   function layoutControls(head, split, compact) {
@@ -488,7 +494,8 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     leftOnly.setAttribute('aria-pressed', String(w.zoom === 0 || !w.active[1]));
     rightOnly.setAttribute('aria-pressed', String(w.zoom === 1 || !w.active[0]));
     both.setAttribute('aria-pressed', String(split && w.zoom == null));
-    both.title = split ? 'Show both groups side by side' : 'Split into two groups';
+    both.disabled = !split && !alone();
+    both.title = split ? 'Show both groups side by side' : both.disabled ? 'A file you open is shown beside the chat' : 'Show this on the right';
     both.setAttribute('aria-label', both.title);
     filesButton.title = w.files ? 'Hide file browser' : 'Show file browser';
     filesButton.setAttribute('aria-label', filesButton.title);
@@ -545,7 +552,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       main.hidden = !tab?.chat;
       doc.hidden = !tab?.rel;
       chat.show(tab?.chat ? tab : null, force, focusChat && i === w.focused);
-      viewer.show(tab?.rel ? tab : null, w.tabs);
+      viewer.show(tab?.rel ? tab : null, [...w.tabs, ...w.replaced]);
       noteBox.hidden = !tab?.note;
       note.show(tab?.note || null);
       holder.hidden = !tab?.term;
@@ -625,8 +632,9 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     const path = fileOnDisk(root, file.rel);
     if (confirm('Open “' + file.rel.split('/').pop() + '” in its default app?')) api.openPath(path);
   }
+  // What a conversation shows takes the place of what it showed before, until you keep the tab.
   function fromChat(id, file, options) {
-    openFile(file, { ...options, owner: id });
+    openFile(file, { temporary: true, ...options, owner: id });
   }
   function chatTarget(fresh, from) {
     const t = !fresh && w.tab(chatKey(w.chat));
@@ -664,7 +672,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   function fileMenu(e, id, rel, seq) {
     const t = state.tasks.get(id);
     const f = { scope: id, rel, kind: kindOf(rel), path: fileOnDisk(t, rel) };
-    menu(e, [['Open', () => fromChat(id, f)], ...(f.kind === 'image' ? [['Copy image', () => copy({ id, rel })]] : []), ...shelf.entry(f, id),
+    menu(e, [['Open', () => fromChat(id, f, { temporary: false })], ...(f.kind === 'image' ? [['Copy image', () => copy({ id, rel })]] : []), ...shelf.entry(f, id),
       ...(seq ? [['Hide from chat', () => attempt(() => api.tasks.chatFile(id, rel, false, Number(seq)))]] : []),
       ['Open in default app', () => api.openPath(f.path)],
       ['Copy path', () => navigator.clipboard.writeText(f.path)], ['Show in Finder', () => api.reveal(f.path)]]);
@@ -787,7 +795,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
         t.versions = [];
         t.v = null;
       }
-      space.closed = space.closed.filter(t => t.chat !== id && t.scope !== id && t.owner !== id);
+      for (const list of ['closed', 'replaced']) space[list] = space[list].filter(t => t.chat !== id && t.scope !== id && t.owner !== id);
       delete space.views[id];
       if (space.tree.root === id) space.tree.root = '';
       const livePaths = new Set([library.project(projectId)?.cwd]);

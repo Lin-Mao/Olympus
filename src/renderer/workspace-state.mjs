@@ -16,6 +16,7 @@ export class Workspace {
     this.width = saved.width || 246;
     this.rail = saved.rail || 256;
     this.closed = [];
+    this.replaced = [];   // recent previews another file took the place of, for where you were in them
     this.defaultFiles = saved.defaultFiles ?? saved.files ?? true;
     this.views = Object.assign(Object.create(null), saved.views);
     if (!saved.views && this.tabs.length) this.migrate(saved);
@@ -121,7 +122,7 @@ export class Workspace {
     if (this.active[t.group] === t.key) this.active[t.group] = chatKey(id);
     t.chat = id;
     t.key = chatKey(id);
-    for (const doc of [...this.tabs, ...this.closed]) if (doc.owner === 'new') doc.owner = id;
+    for (const doc of [...this.tabs, ...this.closed, ...this.replaced]) if (doc.owner === 'new') doc.owner = id;
     if (this.views.new) this.views[id] = this.views.new;
     delete this.views.new;
     if (this.chat === 'new') this.chat = id;
@@ -140,9 +141,16 @@ export class Workspace {
     if (temporary) {
       // Do not activate an adjacent chat in between replacing two temporary tabs.
       const old = this.group(group).find(t => t.temporary && !this.pinFor(t));
-      if (old) this.tabs.splice(this.tabs.indexOf(old), 1);
+      if (old) {
+        this.tabs.splice(this.tabs.indexOf(old), 1);
+        this.replaced = [...this.replaced, old].slice(-8);
+      }
     }
-    const tab = { ...doc, group, temporary: !!temporary && !this.pinFor(doc) };
+    // Opened again: the same tab, so it is still where you were reading.
+    const before = this.replaced.find(t => t.key === doc.key && t.owner === this.chat);
+    this.replaced = this.replaced.filter(t => t !== before);
+    const tab = Object.assign(before || {}, doc, { group, temporary: !!temporary && !this.pinFor(doc) });
+    if (before) tab.v = null;
     if (documentTab(tab)) tab.owner = this.chat;
     this.tabs.push(tab);
     if (!background) this.activate(tab, !auto);

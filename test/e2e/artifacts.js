@@ -90,6 +90,10 @@ async function drive(win) {
   await click('.kept-row[data-rel="report.html"]');
   await waitFor(`document.querySelector('#side iframe')`); await sleep(500);
   assert.deepEqual(await shown(), [first.title, 'report.html']);
+  const kind = () => js(`${$('#side .pv-tab.active')}.classList.contains('temporary')`);
+  assert.equal(await kind(), true, 'the next one takes its place');
+  await js(`${$('.kept-row[data-rel="report.html"]')}.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }))`);
+  assert.equal(await kind(), false, 'a double click keeps it');
   await shot('4-with-session');
   await js(`document.querySelector('#explorer').style.width = '232px'`); await sleep(150);
   const fits = await js(`(() => { const h = document.querySelector('.tree-head'); const b = [...h.children].filter((x) => x.offsetWidth); return h.scrollWidth <= h.clientWidth && b.every((x, i) => !i || x.getBoundingClientRect().left >= b[i - 1].getBoundingClientRect().right - 1) && document.querySelector('#explorer').offsetWidth; })()`);
