@@ -14,7 +14,7 @@ A local desktop workspace for Claude Code and Codex, built around long-running c
 - **Search**: find what was said in any session from the sidebar, including sessions the CLIs saved on disk (`~/.claude/projects`, `~/.codex/sessions`).
 - **Usage** in the status bar shows your Claude and Codex plan limits and when they reset. The stacked icon in a chat header shows cumulative session tokens. Hover or click for uncached input, cached input and output. Sessions without a complete cache breakdown show combined input and output.
 
-Each conversation keeps one agent process for as long as you talk to it. **Send**, **Stop** and **Queue** share one button. While a turn is running, an empty composer shows the stop square. Adding text or an attachment switches it to **Queue**. Enter queues the follow-up and ⌘Enter (Ctrl+Enter on Windows and Linux) steers the current turn. Esc stops work or cancels a queued start without clearing your draft or pending messages. When the agent asks for permission or needs an answer, respond in the conversation. An idle agent is put to sleep after an hour and wakes with the full conversation on your next message.
+Each conversation keeps one agent process for as long as you talk to it. **Send**, **Stop** and **Queue** share one button. While a turn is running, an empty composer shows the stop square. Adding text or an attachment switches it to **Queue**. Enter queues the follow-up and ⌘Enter (Ctrl+Enter on Windows and Linux) steers the current turn. Esc stops work or cancels a queued start without clearing your draft or pending messages. Click a queued message to edit it in the message box. When the agent asks for permission or needs an answer, respond in the conversation. An idle agent is put to sleep after an hour and wakes with the full conversation on your next message.
 
 Sending a message moves it to the top of the conversation and leaves room below for the work. When that no longer fits, the view follows the current step. A reply taller than the screen stops at its start. Scroll up to stop following; the round ↓ button goes back to the end and shows a dot when something new has arrived.
 
@@ -121,7 +121,7 @@ The installer window (size, icon positions, background) comes from `assets/dmg/`
 
 ## Permission levels
 
-Change permissions in the message box. A session's permission applies only to that session. To change the default for future sessions, use **Settings → Sessions → Default permissions**. Switching to or from **Read only** resumes the same conversation on the next turn with an updated tool list and sandbox. Finish the current turn before changing read-only access.
+Change permissions in the message box. A session's permission applies only to that session. To change the default for future sessions, use **Settings → Sessions → Default permissions**. Switching to or from **Read only** resumes the same conversation on the next turn with an updated tool list and sandbox. Finish the current turn before changing read-only access. A session still queued behind another one can change to any level, and starts at once as **Read only**.
 
 **Read only** limits the model's actions. Olympus still saves conversation history and copies attachments you supply. Terminals run independently with their own permissions.
 

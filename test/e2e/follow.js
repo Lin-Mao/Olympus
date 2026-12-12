@@ -185,6 +185,12 @@ async function drive(win) {
   assert.equal(await js("document.querySelector('#composer .pending-item .ptext').textContent"), 'leave this in the queue');
   await js("document.querySelector('[data-view=live]').click()");
   assert.ok(await js("!!document.querySelector('.session-row .session-draft')"), 'stopping keeps the unsent draft');
+  // A queued message goes back into the box to be edited, before what was written since.
+  await js("document.querySelector('.session-row .session-open').click()");
+  await waitFor("document.querySelector('#composer .pending-item .ptext')");
+  await js("document.querySelector('#composer .pending-item .ptext').click()");
+  await waitFor("!document.querySelector('#composer .pending-item') && document.querySelector('#composer [data-input]').value.startsWith('leave')");
+  assert.equal(await js("document.querySelector('#composer [data-input]').value"), 'leave this in the queue\n\nunsent draft');
   assert.deepEqual(errors, []);
   console.log('follow: passed');
   app.exit(0);

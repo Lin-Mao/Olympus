@@ -33,6 +33,8 @@ function saveUploads(dir, items) {
       const st = fs.statSync(it.path);
       if (!st.isFile()) throw new Error(`${path.basename(it.path)} is a folder. Attach files, or add the folder to the session.`);
       if (st.size > MAX_BYTES) throw new Error(`${path.basename(it.path)} is larger than 200 MB.`);
+      // Kept already: a queued message that was edited.
+      if (path.dirname(path.resolve(it.path)) === path.resolve(dir)) { out.push(PREFIX + path.basename(it.path)); continue; }
     } else if (typeof it.data === 'string') {
       buf = Buffer.from(it.data, 'base64');
       if (buf.length > MAX_BYTES) throw new Error(`${it.name} is larger than 200 MB.`);

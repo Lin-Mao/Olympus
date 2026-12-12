@@ -62,6 +62,10 @@ app.once('browser-window-created', (_e, win) => {
     } finally { Date.now = now; }
     assert.equal(folder.queuedFor.id, writer.id);
     assert.equal(slots.queuedFor.kind, 'slots');
+    // It has not started, so every permission can still be chosen.
+    await js(`$('[data-session="${folder.id}"] .session-open').click()`);
+    await wait("$('#composer [data-level]') && $('#composer .pending-item')");
+    assert.ok(await js("return !$('#composer [data-level]').disabled && !$('#composer [data-level] option[value=read]').disabled"));
     await js("$('[data-view=live]').click()");
     const queued = '.live-row[data-state=queued]';
     await wait(`all('${queued}').length === 2 && all('.live-strip .queued').length > 120`);

@@ -815,7 +815,7 @@ function createChatPane(main, pane) {
     const busy = isBusy(t);
     level.value = session.autonomy;
     level.title = AUTONOMY[session.autonomy].hint;
-    if (busy) {
+    if (busy && t.status !== 'queued') {
       level.disabled = session.autonomy === 'read';
       $('option[value=read]', level).disabled = true;
     }
@@ -1006,17 +1006,40 @@ function createChatPane(main, pane) {
     const items = t?.pending || [];
     const queue = items.length ? `<div class="pending-head">Queued (${items.length})</div>` + items.map((p, i) => `
       <div class="pending-item" data-pid="${p.id}">
-        <span class="ptext">${esc(p.text || '')}${p.files?.length ? ` <span class="muted">+${p.files.length} file${p.files.length > 1 ? 's' : ''}</span>` : ''}</span>
+        <button class="ptext" title="Edit">${esc(p.text || '')}${p.files?.length ? ` <span class="muted">+${p.files.length} file${p.files.length > 1 ? 's' : ''}</span>` : ''}</button>
         ${!busy ? '<button class="btn small" data-now>Send now</button>' : i ? '' : steerButton('data-promote', 'Send this to the running task now')}
         <button class="x" title="Remove from queue">×</button>
       </div>`).join('') : '';
     if (pend.drawn !== queue) pend.drawn = pend.innerHTML = queue;   // leave it alone while you click
     $$('.pending-item', pend).forEach((el) => {
       $('.x', el).onclick = () => attempt(() => api.tasks.removePending(key, el.dataset.pid));
+      $('.ptext', el).onclick = () => editPending(key, el.dataset.pid);
       const now = $('[data-now]', el);
       if (now) now.onclick = () => attempt(() => api.tasks.sendPendingNow(key, el.dataset.pid));
     });
     paintActions(key);
+  }
+
+  // Out of the queue and back into the message box, with its files.
+  async function editPending(key, pid) {
+    if (sending.has(key)) return;
+    const msg = await attempt(() => api.tasks.removePending(key, pid));
+    if (!msg) return;
+    for (const f of msg.files) {
+      const bytes = kindOf(f.name) === 'image' && await api.preview.bytes(key, '__uploads/' + f.name).catch(() => null);
+      if (bytes) f.thumb = URL.createObjectURL(new Blob([bytes]));
+    }
+    if (msg.files.length) state.attach.set(key, [...msg.files, ...(state.attach.get(key) || [])]);
+    if (msg.memory) state.memoryPicks.set(key, { ...msg.memory, ...state.memoryPicks.get(key) });
+    if (composerKey() === key && $('#composer')) {
+      editor.restore(msg.text);
+      renderAttachChips(key);
+      $('#composer [data-memory]').classList.toggle('has-choice', state.memoryPicks.has(key));
+    } else {
+      const { parts = [], tail = '' } = state.drafts.get(key) || {};
+      state.drafts.set(key, { parts: [{ text: msg.text }, ...parts], tail });
+      library.draftChanged(key);
+    }
   }
 
   // ---------- attachments ----------

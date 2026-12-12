@@ -23,7 +23,7 @@ const { sourceInfo, status, addWorktree, worktreeState, reviewWorktree, changeWo
 const { normalizeLevel } = require('./sessions/policy');
 const { ArtifactStore, relInside, resolveInside, documentStamp, documentState, changedSince, kindOf } = require('./artifacts');
 const { Shelf } = require('./shelf');
-const { saveUploads, withAttachmentNote, safeName, PREFIX: UPLOADS } = require('./attachments');
+const { saveUploads, uploadPath, withAttachmentNote, safeName, PREFIX: UPLOADS } = require('./attachments');
 const { folderKeywords, englishKeywords, slugify } = require('./folder-name');
 const { shortTitle, fromMessage, applyTitle } = require('./titles');
 const { writeFileAtomic } = require('./files');
@@ -550,9 +550,12 @@ class TaskManager extends EventEmitter {
     }
   }
 
+  // Takes a message out of the queue. Returns what was in it, with its files, so it can be edited.
   removePending(id, pendingId) {
     const task = this.must(id);
     if (this.turnInfo.get(id)?.pendingId === pendingId) throw new Error('This message is being sent.');
+    const msg = task.pending.find((p) => p.id === pendingId);
+    if (!msg) throw new Error('This message was sent already.');
     task.pending = task.pending.filter((p) => p.id !== pendingId);
     if (!task.pending.length && task.status === 'queued') {
       this.queue = this.queue.filter((taskId) => taskId !== id);
@@ -560,6 +563,11 @@ class TaskManager extends EventEmitter {
       task.status = 'stopped';
     }
     this.save(task);
+    const files = (msg.files || []).map((ref) => {
+      const file = uploadPath(ref, task);
+      return { name: path.basename(file), path: file, size: fs.statSync(file, { throwIfNoEntry: false })?.size || 0 };
+    });
+    return { text: msg.text, files, memory: msg.memory };
   }
 
   // Send one queued message now (only when the agent is not busy, e.g. after Stop).
@@ -1073,7 +1081,9 @@ class TaskManager extends EventEmitter {
     // Tool lists and the sandbox are set at startup. Resume the same provider
     // session on the next message when crossing the read-only boundary.
     const restart = t.autonomy === 'read' || level === 'read';
-    if (restart && BUSY.has(t.status)) throw new Error('Wait for the current turn to finish before changing read-only access.');
+    // Queued behind another session: its turn has not started, so nothing holds on to the old level.
+    const queued = t.status === 'queued';
+    if (restart && BUSY.has(t.status) && !queued) throw new Error('Wait for the current turn to finish before changing read-only access.');
     const entry = this.live.get(id);
     if (restart) this.closeSession(id);
     else if (entry) {
@@ -1082,6 +1092,7 @@ class TaskManager extends EventEmitter {
     }
     t.autonomy = level;
     this.save(t);
+    if (queued) this.kick(id);   // read only waits for nobody
     return t;
   }
 

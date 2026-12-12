@@ -320,6 +320,38 @@ test('a queued session says what it waits for, and the reason follows the sessio
   await Promise.all([done(second), done(third), done(fourth)]);
 });
 
+test('a queued session can change to read only, and then starts without waiting', async (t) => {
+  const { tm, cwd } = setup(t);
+  const first = tm.create({ prompt: 'slow one', cwd });
+  const second = tm.create({ prompt: 'slow two', cwd });
+  await tm.setAutonomy(second.id, 'edits');
+  assert.equal(second.status, 'queued');
+  await tm.setAutonomy(second.id, 'read');
+  assert.deepEqual([first.status, second.status, second.queuedFor], ['running', 'running', undefined]);
+  await assert.rejects(() => tm.setAutonomy(second.id, 'edits'), /current turn/);
+  await Promise.all([done(first), done(second)]);
+  // The other way round, with a process that is still open from the turn before.
+  const third = tm.create({ prompt: 'slow three', cwd });
+  tm.send(second.id, 'slow four');
+  assert.equal(second.status, 'running', 'reading waits for nobody');
+  await Promise.all([done(third), done(second)]);
+});
+
+test('a queued message can be taken back for editing, with its files', async (t) => {
+  const { tm, cwd } = setup(t);
+  const first = tm.create({ prompt: 'slow one', cwd });
+  const second = tm.create({ prompt: 'two', cwd, attachments: [{ name: 'data.csv', data: Buffer.from('a,b').toString('base64') }] });
+  const [{ id }] = second.pending;
+  const msg = tm.removePending(second.id, id);
+  assert.equal(second.status, 'stopped');
+  assert.deepEqual([msg.text, msg.files.map((f) => [f.name, f.size])], ['two', [['data.csv', 3]]]);
+  assert.throws(() => tm.removePending(second.id, id), /sent already/);
+  tm.send(second.id, 'two, edited', msg.files);
+  assert.deepEqual(second.pending[0].files, ['__uploads/data.csv'], 'no second copy');
+  await Promise.all([done(first), done(second)]);
+  assert.equal(tm.events(second.id).find((e) => e.kind === 'user').text, 'two, edited');
+});
+
 test('optional worktree starts on a new branch at HEAD and keeps uncommitted work isolated', async (t) => {
   const { tm, cwd } = setup(t);
   const git = (dir, ...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();

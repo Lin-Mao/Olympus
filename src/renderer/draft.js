@@ -103,6 +103,14 @@ export function mountDraft(root, saved, onChange) {
       input.focus({ preventScroll: true });
       editor.scrollTop = editor.scrollHeight;
     },
+    // Back from the queue: before what you have written since.
+    restore(text) {
+      if (draft.parts.length) draft.parts.unshift({ text });
+      else draft.tail = [text, input.value].filter(s => s.trim()).join('\n\n');
+      render();
+      changed();
+      input.focus({ preventScroll: true });
+    },
     clear() {
       draft = { parts: [], tail: '' };
       render();
