@@ -39,6 +39,10 @@
 #rail .project-fold:is(:hover, :focus-visible) { background: var(--bubble); }
 #rail .project-fold svg { width: 18px; height: 18px; stroke-width: 1.8; }
 #rail .project-toggle { flex: 1; padding: 8px 5px 8px 2px; gap: 7px; font-weight: 550; }
+.project-toggle .needs {
+  flex: none; min-width: 14px; padding: 0 3px; border-radius: 7px;
+  font-size: 10.5px; line-height: 14px; font-variant-numeric: tabular-nums; text-align: center;
+}
 .chevron { width: 13px; color: var(--text-2); font-size: 18px; line-height: 14px; }
 [aria-expanded="true"] .chevron { transform: rotate(90deg); }
 .project-name, .session-title, .session-project, .source summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
