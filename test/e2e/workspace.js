@@ -79,6 +79,7 @@ app.once('browser-window-created', (_e, win) => {
     await click('[data-ws=left]');
     await click('#primary-group [data-ws=new]');
     await click('.add-menu [data-add=session]');
+    assert.equal(await js(el('#composer [data-pick]') + '.title'), projects[1].cwd);
     assert.equal(await exists('#side.open'), false);
     assert.equal(await exists('#explorer[hidden]'), false);
     await type(left, 'make report.html', true);
@@ -86,6 +87,8 @@ app.once('browser-window-created', (_e, win) => {
     await wait(el(card));
     const b = await selected();
     await ready(b);
+    assert.equal(await js(el('#c-cwd') + '.title'), projects[1].cwd);
+    assert.ok(fs.existsSync(path.join(projects[1].cwd, 'report.html')));
     await wait(el('#side .pv-tab.active[data-rel="report.html"]'));
     await click('#side .pv-tab.active .pv-tab-x');
     const thumb = '#chat-timeline .file-thumb[data-rel="report.html"]';

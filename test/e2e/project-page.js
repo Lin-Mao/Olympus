@@ -64,6 +64,8 @@ async function drive(win) {
   const background = sel => js(`getComputedStyle(${$(sel)}).backgroundColor`);
   const page = async () => { await click('.project-block [data-action=menu]'); await pick('Project page'); await waitFor(`document.querySelector('.project-page')`); };
   const ok = async () => { await js(`document.querySelector('.modal [data-ok]').click()`); await waitFor(`!document.querySelector('.modal')`); };
+  const options = async () => { await doIn('more'); await pick('Session options…'); };
+  const workingFolder = () => js(`${$('#composer [data-pick]')}.title`);
 
   // The heading opens the overview. Its grid takes no space from New project.
   const heading = $('#session-list .all-projects');
@@ -99,6 +101,25 @@ async function drive(win) {
   assert.equal(await js(`${$('#composer [data-input]')}.placeholder`), 'New session in On-die CPU');
   assert.deepEqual(await texts('.page-about button'), ['InstructionsAdd', 'KnowledgeAdd', 'MemoryView', 'ArtifactsView', 'FolderCPU notesChange']);
   assert.deepEqual(await texts('.project-name'), ['On-die CPU']);
+
+  // Carry the message from the global composer, without carrying its working
+  // folder into the project. A default draft tracks project folder changes.
+  const projectId = await js(`${$('.project-page')}.dataset.page`);
+  await click('#new-session');
+  await click('#session-options');
+  await fill('#c-folder', tmp);
+  await ok();
+  assert.equal(await workingFolder(), tmp);
+  await fill('#composer [data-input]', 'Move this draft');
+  await js(`${$('#ch-project')}.value = '${projectId}'; ${$('#ch-project')}.dispatchEvent(new Event('change'))`);
+  assert.equal(await workingFolder(), cwd);
+  const changeFolder = async path => { await doIn('folder'); await fill('#project-folder', path); await ok(); };
+  await changeFolder('');
+  assert.deepEqual(await texts('#composer [data-pick]'), ['Separate folder']);
+  await changeFolder(cwd);
+  assert.equal(await workingFolder(), cwd);
+  assert.equal(await js(`${$('#composer [data-input]')}.value`), 'Move this draft');
+  await fill('#composer [data-input]', '');
 
   // The project composer is near the top. Use the space below it, and keep
   // the picker inside the workspace when the window shrinks while it is open.
@@ -202,8 +223,23 @@ async function drive(win) {
   assert.deepEqual([p.instructions, p.notes, p.cwd, p.pinned], ['Answer in Chinese.', 'Use 64 experts.', cwd, true]);
 
   // Sessions start from the page and are listed on it.
+  assert.equal(await workingFolder(), cwd);
+  assert.equal(await js(`!!${$('#composer [data-clear]')}`), false);
+  await options();
+  await fill('#c-folder', tmp);
+  await ok();
+  assert.equal(await workingFolder(), tmp);
+  await click('#composer [data-clear]');
+  assert.equal(await workingFolder(), cwd);
+  await options();
+  await fill('#c-folder', '');
+  await ok();
+  assert.equal(await workingFolder(), cwd);
   await say('make a review');
   const [first] = await idle(1);
+  assert.equal(first.cwd, cwd);
+  assert.equal(first.ownFolder, false);
+  assert.ok(fs.existsSync(path.join(cwd, 'report.html')));
   assert.equal(await background('.ev.user .bubble'), await background('#rail'));
   // A wide chat used to gain a project label before its tabs on every non-default swatch.
   const split = await js(`!!${$('#side.open')}`);
@@ -240,8 +276,29 @@ async function drive(win) {
   assert.equal(await js(`${$('.project-children .session-row.selected')}.dataset.session`), first.id);
   await page();
   await waitFor(`document.querySelectorAll('.page-sessions button').length === 1`);
+  // Leave a separate-folder draft and start again from the project's menu.
+  // With real draft content the override survives, with only whitespace it expires.
+  await options();
+  await click('#c-separate');
+  await shot('session-folder');
+  await ok();
+  const reopen = async () => {
+    await click('.project-children .session-open');
+    await waitFor(`${$('#c-cwd')}?.title === ${JSON.stringify(cwd)}`);
+    await click('.project-block [data-action=menu]');
+    await pick('New session');
+    await waitFor($('.project-page'));
+  };
+  await fill('#composer [data-input]', 'Keep my draft');
+  await reopen();
+  assert.equal(await js(`${$('#composer [data-input]')}.value`), 'Keep my draft');
+  assert.deepEqual(await texts('#composer [data-pick]'), ['Separate folder']);
+  await fill('#composer [data-input]', '  ');
+  await reopen();
+  assert.equal(await workingFolder(), cwd);
   await say('approve the benchmark');
   await waitFor(`document.querySelector('.ev.req.open')`);
+  assert.ok((await tasks()).every(task => task.cwd === cwd && !task.ownFolder));
   await page();
   await waitFor(`document.querySelector('.page-sessions .state-waiting')`);
   assert.deepEqual(await texts('.page-sessions button'), ['approve the benchmark Needs you', 'make a review just now']);

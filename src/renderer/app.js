@@ -8,7 +8,7 @@ import { mountMemory, memoryDialog, saveSelection } from './memory-ui.js';
 import { mountProfile } from './profile.js';
 import { createLive, lasted } from './live.js';
 import { turnMarks } from './turn-marks.js';
-import { mountDraft } from './draft.js';
+import { hasDraft, mountDraft } from './draft.js';
 import { createDraftStorage } from './draft-storage.js';
 import { showImagePreview } from './image-preview.js';
 import { mountSessionTokens, tokensText } from './session-tokens.js';
@@ -187,9 +187,33 @@ api.live.onUpdate(live.update);
 
 function makeDraft(projectId) {
   const result = { ...loadNewDefaults(), projectId, cwd: library.project(projectId)?.cwd || '',
-    customCwd: false, worktreeMode: '', branch: '', addDirs: [], title: '' };
+    folderMode: 'default', worktreeMode: '', branch: '', addDirs: [], title: '' };
   state.newSessions.set(projectId, result);
   return result;
+}
+
+function setFolder(draft, path = '', separate = false) {
+  const root = library.project(draft.projectId)?.cwd || '';
+  const mode = separate && root ? 'separate' : path && path !== root ? 'custom' : 'default';
+  const cwd = mode === 'separate' ? '' : path || root;
+  if (cwd !== draft.cwd) draft.branch = '';
+  if (!cwd) draft.worktreeMode = '';
+  draft.folderMode = mode;
+  draft.cwd = cwd;
+  draft.addDirs = draft.addDirs.filter(dir => dir !== cwd);
+}
+
+function hasSessionDraft(draft) {
+  const key = draftKey(draft.projectId);
+  return draft.title || draft.addDirs.length || hasDraft(state.drafts.get(key), state.attach.get(key));
+}
+
+// A separate folder is an opt-in for one draft. Keep it with actual work,
+// but don't let an abandoned empty composer change the next New session.
+function resetEmptyDraft(draft) {
+  if (draft.folderMode !== 'separate' || hasSessionDraft(draft)) return false;
+  setFolder(draft);
+  return true;
 }
 
 function newSession(projectId = null) {
@@ -223,7 +247,7 @@ function projectsChanged() {
       state.memoryPicks.delete(key);
       state.drafts.delete(key);
     }
-    if (!draft.customCwd) draft.cwd = p?.cwd || '';
+    if (draft.folderMode === 'default' || (draft.folderMode === 'separate' && !p?.cwd)) setFolder(draft);
   }
   if (!state.newSessions.has(state.newConv?.projectId)) state.newConv = state.newSessions.get(null) || makeDraft(null);
   workspace.projectsChanged();
@@ -236,7 +260,9 @@ function chooseProject(pid) {
   const key = draftKey(nc.projectId);
   const next = draftKey(pid);
   const stored = state.newSessions.get(pid);
-  if (stored && (state.drafts.get(next) || state.attach.get(next)?.length || stored.worktreeMode || stored.customCwd || stored.addDirs.length || stored.title || stored.model)) {
+  if (sending.has(key)) {
+    state.newConv = stored || makeDraft(pid);
+  } else if (stored && (hasSessionDraft(stored) || stored.worktreeMode || stored.folderMode === 'custom' || stored.model !== rememberedModel(stored.agent).model)) {
     state.newConv = stored;
     toast('Restored the draft for this project.');
   } else {
@@ -247,7 +273,12 @@ function chooseProject(pid) {
     state.newSessions.delete(nc.projectId);
     state.newSessions.set(pid, nc);
     nc.projectId = pid;
-    if (!nc.customCwd) nc.cwd = library.project(pid)?.cwd || '';
+    if (nc.folderMode === 'custom' || nc.addDirs.length || nc.worktreeMode) {
+      nc.addDirs = [];
+      nc.worktreeMode = nc.branch = '';
+      toast('Switched to the project’s default folder settings. Check folders before sending.');
+    }
+    setFolder(nc);
   }
   selectConv('new');
 }
@@ -265,33 +296,50 @@ function worktreeOptions(selected, inherit = false) {
 
 function sessionOptions(nc) {
   const dirs = [...nc.addDirs];
+  const projectFolder = library.project(nc.projectId)?.cwd || '';
+  const separateLabel = 'New folder in ' + tilde(state.settings.taskRoot);
   const m = modal('Session options', `
     <label class="field"><span>Title</span><input class="input" maxlength="200" id="c-title" value="${esc(nc.title)}" placeholder="Written for you"></label>
     <label class="field"><span>Model</span><input class="input" id="c-model" value="${esc(nc.model)}" placeholder="CLI default"></label>
-    <label class="field"><span>Working folder <span class="muted">(optional)</span></span>
-      <div class="folder-pick"><input class="input" id="c-folder" value="${esc(nc.cwd)}" placeholder="New folder in ${esc(tilde(state.settings.taskRoot))}"><button class="btn" id="c-pick">Choose…</button></div>
-      <div class="hint">Leave blank to use a separate session folder.</div></label>
+    ${projectFolder ? `<label class="field check"><input type="checkbox" id="c-separate" ${nc.folderMode === 'separate' ? 'checked' : ''}>
+      <span>Use a separate folder for this session<span class="hint" id="c-location" hidden> · ${esc(separateLabel)}</span></span></label>` : ''}
+    <div id="c-folder-options">
+      <label class="field"><span>Working folder</span>
+        <div class="folder-pick"><input class="input" id="c-folder" value="${esc(nc.cwd || projectFolder)}" placeholder="${esc(projectFolder || separateLabel)}"><button class="btn" id="c-pick">Choose…</button></div>
+        <div class="hint">Leave blank to use ${projectFolder ? 'the project folder' : 'a separate session folder'}.</div></label>
       <label class="field"><span>Worktree mode</span><select id="c-worktree">${worktreeOptions(nc.worktreeMode, true)}</select>
         <div class="hint" id="worktree-help"></div></label>
       <label class="field" id="branch-fields" hidden><span>New branch (optional)</span>
         <input class="input" id="c-branch" value="${esc(nc.branch)}" placeholder="Generate automatically">
         <div class="hint">The new worktree starts at HEAD, without uncommitted edits.</div>
       </label>
-      <button class="btn small" id="c-add-dir">+ Add context folder</button><div class="chips" id="c-dirs"></div>`, {
+    </div>
+    <button class="btn small" id="c-add-dir">+ Add context folder</button><div class="chips" id="c-dirs"></div>`, {
     okLabel: 'Save',
     onOk: () => {
-      const cwd = $('#c-folder', m).value.trim();
+      const separate = $('#c-separate', m)?.checked;
+      const cwd = separate ? '' : $('#c-folder', m).value.trim() || projectFolder;
       const branch = $('#c-branch', m).value.trim();
-      const worktreeMode = $('#c-worktree', m).value;
+      const worktreeMode = separate ? '' : $('#c-worktree', m).value;
       if (worktreeMode === 'always' && !cwd) { toast('Choose a Git folder first.', true); return false; }
-      Object.assign(nc, { cwd, customCwd: cwd !== (library.project(nc.projectId)?.cwd || ''), worktreeMode,
-        branch: (worktreeMode || state.settings.worktreeMode) === 'always' ? branch : '', addDirs: dirs.filter((d) => d !== cwd) });
+      nc.addDirs = dirs;
+      setFolder(nc, cwd, separate);
+      nc.worktreeMode = cwd ? worktreeMode : '';
+      nc.branch = cwd && (worktreeMode || state.settings.worktreeMode) === 'always' ? branch : '';
       nc.title = $('#c-title', m).value.trim();
       const model = $('#c-model', m).value.trim();
       if (model !== nc.model) Object.assign(nc, { model, effort: '', fast: false, fastTier: '', ultracode: false });
       workspace.render(true);
     },
   });
+  const separate = $('#c-separate', m);
+  if (separate) {
+    separate.onchange = () => {
+      $('#c-folder-options', m).hidden = separate.checked;
+      $('#c-location', m).hidden = !separate.checked;
+    };
+    separate.onchange();
+  }
   $('#c-pick', m).onclick = async (e) => {
     e.preventDefault();
     const field = $('#c-folder', m);
@@ -451,7 +499,7 @@ const notes = createNotes({
 const workspace = createWorkspace({
   api, state, library, toast, attempt, createChatPane, setView, loadEvents, modal, ago, projects: () => projects, notes: () => notes,
   terminals: { open: openTerminal, close: closeTerm, mount: mountTerm, fit: fitTerm, focus: (id) => state.terms.get(id)?.term.focus(), canContinue, continue: continueInTerminal },
-  draft: pid => state.newSessions.get(pid) || makeDraft(pid),
+  draft: pid => state.newSessions.get(pid) || makeDraft(pid), resetEmptyDraft,
 });
 quoteSelection();
 
@@ -604,7 +652,7 @@ function createChatPane(main, pane) {
         <button class="btn small ghost session-project" title="Edit session or move to a project">${esc(library.project(t.projectId)?.name || 'No project')}</button>
         ${t.worktree && !t.worktree.removed ? treeButton(t, state.trees.get(t.id))
           : t.worktreeBranch ? `<span class="branch">⑂ ${esc(t.worktreeBranch)}</span>` : ''}
-        ${t.worktree?.removed ? '<span>Worktree removed</span>' : `<span class="link" id="c-cwd" title="${esc(t.cwd)}">📁 ${t.ownFolder ? 'Session files' : esc(folderName)}</span>`}
+        ${t.worktree?.removed ? '<span>Worktree removed</span>' : `<span class="link" id="c-cwd" title="${esc(t.cwd)}">📁 ${t.ownFolder ? (t.projectId ? 'Separate folder' : 'Session files') : esc(folderName)}</span>`}
         <div class="session-tokens" id="session-tokens" hidden></div>
         ${t.live || busy || t.worktree?.removed ? '' : '<span title="The agent process stopped to save memory. Your next message continues the conversation.">○ Asleep</span>'}
       </div>
@@ -875,12 +923,15 @@ function createChatPane(main, pane) {
     const paintFolders = () => {
       const fb = $('[data-folder]', root);
       const cwd = t ? '' : nc.cwd;
-      const name = cwd ? ((nc.worktreeMode || state.settings.worktreeMode) === 'always' ? '⑂ ' + (nc.branch || 'New worktree') : cwd.split('/').filter(Boolean).pop() || cwd) : '';
+      const name = cwd ? ((nc.worktreeMode || state.settings.worktreeMode) === 'always' ? '⑂ ' + (nc.branch || 'New worktree') : cwd.split('/').filter(Boolean).pop() || cwd)
+        : !t && nc.projectId ? 'Separate folder' : '';
       const hint = t ? 'Add a folder to this session. The original working folder and attachments stay in place.'
-        : cwd || 'Choose a working folder or leave it empty to use a separate session folder.';
+        : cwd || 'New folder in ' + tilde(state.settings.taskRoot) + '. Click to choose a working folder.';
+      const reset = !t && nc.folderMode !== 'default'
+        ? library.project(nc.projectId)?.cwd ? 'Use project folder' : 'Use a separate session folder' : '';
       fb.innerHTML = `<button class="${name ? 'btn small ghost' : 'icon-btn'}" data-pick title="${esc(hint)}" ${name ? '' : 'aria-label="Add folder"'} ${busy ? 'disabled' : ''}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h6l3 3h7a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Zm0 3h18"/></svg>
-        ${name ? `<span>${esc(name)}</span>` : ''}</button>${cwd ? '<button class="x" data-clear title="Use a separate session folder">×</button>' : ''}`;
+        ${name ? `<span>${esc(name)}</span>` : ''}</button>${reset ? `<button class="x" data-clear title="${reset}" aria-label="${reset}">×</button>` : ''}`;
       $('[data-pick]', fb).onclick = async () => {
         const p = await attempt(() => api.pickFolder(cwd || undefined));
         if (!p || !root.isConnected) return;
@@ -888,13 +939,11 @@ function createChatPane(main, pane) {
           if (p === t.cwd || t.addDirs.includes(p)) return toast('This folder is already available.');
           return updateFolders([...t.addDirs, p]);
         }
-        nc.cwd = p;
-        nc.customCwd = true;
-        nc.addDirs = nc.addDirs.filter((dir) => dir !== p);
+        setFolder(nc, p);
         paintFolders();
       };
       const clr = $('[data-clear]', fb);
-      if (clr) clr.onclick = () => { nc.cwd = ''; nc.customCwd = true; nc.worktreeMode = ''; nc.branch = ''; paintFolders(); };
+      if (clr) clr.onclick = () => { setFolder(nc); nc.worktreeMode = ''; nc.branch = ''; paintFolders(); };
       const folders = $('.extra-folders', root);
       folders.innerHTML = session.addDirs.map((dir, i) => `<span class="chip" title="${esc(dir)}">
         <span>${esc(dir.split('/').filter(Boolean).pop() || dir)}</span><button data-remove-dir="${i}" title="Remove folder from session" ${busy ? 'disabled' : ''}>×</button></span>`).join('');

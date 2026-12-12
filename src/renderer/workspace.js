@@ -40,7 +40,7 @@ export function menu(e, entries, prepare) {
 // What the plus adds, all of them tabs of the same rank.
 const ADD = { session: ['chat', 'New session'], terminal: ['terminal', 'Terminal'], note: ['note', 'Note'] };
 
-export function createWorkspace({ api, state, library, toast, attempt, createChatPane, setView, loadEvents, draft, modal, ago, projects, terminals, notes }) {
+export function createWorkspace({ api, state, library, toast, attempt, createChatPane, setView, loadEvents, draft, resetEmptyDraft, modal, ago, projects, terminals, notes }) {
   const spaces = new Map();
   const detached = new Map();
   let w, pid, dragTab, dragFile, saveTimer;
@@ -301,13 +301,13 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     enter(id);
     setView('chat');
     if (!w.tabs.length) w.openChat('new');
-    render();
+    render(w.chat === 'new' && resetEmptyDraft(state.newConv));
     library.reveal(pid);
   }
   async function select(id, projectId, group, found) {
     enter(projectId);
     const tab = w.openChat(id, group);
-    render(false, !found);
+    render(id === 'new' && resetEmptyDraft(state.newConv), !found);
     // It may be on screen already, and then drawing does not move the cursor there.
     if (id === 'new') focusTab(tab.group);
     if (!found) return;
@@ -645,7 +645,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     const tab = w.openChat(t?.chat || 'new', group);
     if (from === tab.group) w.move(tab, group);
     w.zoom = null;
-    render();
+    render(fresh && resetEmptyDraft(state.newConv));
     return tab.group;
   }
   async function quote(i, text, file) {

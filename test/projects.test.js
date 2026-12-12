@@ -218,6 +218,77 @@ test('old pins keep their visible order and moving a pin appends it to the desti
   assert.deepEqual(groups(load(), null), [c.id, b.id, a.id]);
 });
 
+test('a blank draft inherits the project folder for both providers, including a legacy cleared picker', async (t) => {
+  const { tm, cwd, dir, load } = setup(t);
+  const projectId = tm.projects.save({ name: 'Paper Reader', cwd }).id;
+  const opts = { projectId, prompt: 'hello', cwd: '', customCwd: true };
+  const tasks = [];
+  for (const agent of ['codex', 'claude']) {
+    for (const draft of [opts, { projectId, prompt: 'hello', folderMode: 'default', cwd }]) {
+      const task = await tm.start({ ...draft, agent });
+      await done(task);
+      assert.equal(task.cwd, cwd);
+      assert.equal(task.ownFolder, false);
+      assert.equal(tm.live.get(task.id).session.task.cwd, cwd);
+      tasks.push(task);
+    }
+  }
+  assert.ok(!fs.existsSync(path.join(dir, 'tasks-root')));
+  const restored = load();
+  for (const task of tasks) assert.equal(restored.get(task.id).cwd, cwd);
+});
+
+test('explicit working folders, independent folders and projects without a folder stay distinct', async (t) => {
+  const { tm, cwd, dir } = setup(t);
+  const projectId = tm.projects.save({ name: 'Paper Reader', cwd }).id;
+  const opts = { projectId, prompt: 'hello' };
+  const other = path.join(dir, 'My files');
+  fs.mkdirSync(other);
+  const custom = await tm.start({ ...opts, folderMode: 'custom', cwd: other, addDirs: [other, cwd] });
+  await done(custom);
+  assert.equal(custom.cwd, other);
+  assert.deepEqual(custom.addDirs, [cwd]);
+  const own = await tm.start({ ...opts, folderMode: 'separate' });
+  const unconfigured = tm.projects.save({ name: 'No folder' });
+  const without = await tm.start({ ...opts, projectId: unconfigured.id, folderMode: 'default' });
+  await Promise.all([done(own), done(without)]);
+  for (const task of [own, without]) {
+    assert.equal(task.ownFolder, true);
+    assert.equal(path.dirname(task.cwd), path.join(dir, 'tasks-root'));
+    assert.deepEqual(task.addDirs, []);
+  }
+  assert.notEqual(own.cwd, without.cwd);
+});
+
+test('an unavailable or stale working folder never silently allocates a new folder', async (t) => {
+  const { tm, cwd, dir } = setup(t);
+  const project = tm.projects.save({ name: 'Paper Reader', cwd });
+  const opts = { projectId: project.id, prompt: 'hello', folderMode: 'default', cwd };
+  fs.rmdirSync(cwd);
+  await assert.rejects(tm.start(opts), /project folder is unavailable/);
+  await assert.rejects(tm.start({ ...opts, folderMode: 'custom', cwd: '' }), /existing working folder/);
+  tm.projects.save({ ...project, cwd: '' });
+  await assert.rejects(tm.start(opts), /folder changed/);
+  await assert.rejects(tm.start({ ...opts, folderMode: 'custom' }), /existing working folder/);
+  await assert.rejects(tm.start({ ...opts, projectId: 'deleted' }), /no longer exists/);
+  assert.equal(tm.list().length, 0);
+  assert.ok(!fs.existsSync(cwd));
+  assert.ok(!fs.existsSync(path.join(dir, 'tasks-root')));
+});
+
+test('a busy non-Git project waits for the same folder even with an old cleared draft', async (t) => {
+  const { tm, cwd } = setup(t);
+  const projectId = tm.projects.save({ name: 'Paper Reader', cwd }).id;
+  const first = await tm.start({ projectId, prompt: 'approve first' });
+  const next = await tm.start({ projectId, prompt: 'next', agent: 'codex', cwd: '', customCwd: true });
+  assert.equal(next.cwd, cwd);
+  assert.equal(next.ownFolder, false);
+  assert.deepEqual(next.queuedFor, { kind: 'folder', id: first.id });
+  await tm.stop(first.id);
+  await done(next);
+  assert.equal(tm.live.get(next.id).session.task.cwd, cwd);
+});
+
 test('project knowledge works with or without the default folder. Edits and moves refresh on resume', async (t) => {
   const { tm, dir, cwd } = setup(t);
   const file = path.join(cwd, 'reference.md');
@@ -225,7 +296,7 @@ test('project knowledge works with or without the default folder. Edits and move
   const a = tm.projects.save({ name: 'Research', cwd, instructions: 'Use metric units', notes: 'Project notes', sources: await readSources([file]) });
   fs.unlinkSync(file);
   const b = tm.projects.save({ name: 'Other', cwd: dir, instructions: 'Other guidelines' });
-  const chat = tm.create({ autonomy: 'read', customCwd: true, agent: 'codex', prompt: 'hello', projectId: a.id });
+  const chat = tm.create({ autonomy: 'read', folderMode: 'separate', agent: 'codex', prompt: 'hello', projectId: a.id });
   const task = tm.create({ prompt: 'hello', projectId: a.id });
   await Promise.all([done(chat), done(task)]);
   assert.notEqual(chat.cwd, cwd);
@@ -361,7 +432,7 @@ test('optional worktree starts on a new branch at HEAD and keeps uncommitted wor
   git(cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgSign=false', 'commit', '-qm', 'base');
   fs.writeFileSync(path.join(cwd, 'tracked'), 'local');
   const p = tm.projects.save({ name: 'Sample', cwd });
-  const opts = { prompt: 'hello', projectId: p.id, worktree: true, branch: 'feat/test' };
+  const opts = { prompt: 'hello', projectId: p.id, cwd, folderMode: 'default', worktree: true, branch: 'feat/test' };
   await assert.rejects(tm.start({ ...opts, branch: '-f' }), /branch/);
   await assert.rejects(tm.start({ ...opts, branch: '../outside' }));
   const task = await tm.start(opts);
@@ -390,7 +461,7 @@ test('stopping during startup never sends the cancelled turn and frees the proje
 test('continuing a project chat in a terminal restores its empty chat folder and preserves its session', async (t) => {
   const { tm, cwd } = setup(t);
   const project = tm.projects.save({ name: 'Work', cwd });
-  const chat = tm.create({ projectId: project.id, autonomy: 'read', customCwd: true, prompt: 'hello' });
+  const chat = tm.create({ projectId: project.id, autonomy: 'read', folderMode: 'separate', prompt: 'hello' });
   await done(chat);
   const sid = chat.sessionId;
   tm.closeSession(chat.id);

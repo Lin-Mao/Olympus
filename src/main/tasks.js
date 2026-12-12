@@ -112,7 +112,30 @@ function sessionFolders(cwd, dirs = []) {
 }
 
 function selectedFolder(opts, project) {
-  return opts.cwd?.trim() || (!opts.customCwd && project?.cwd) || '';
+  if (opts.projectId && !project) throw new Error('This project no longer exists. Choose a project again.');
+  const cwd = opts.cwd?.trim() || '';
+  const root = project?.cwd || '';
+  // Existing callers (including History) pass a path, with no mode. A cleared
+  // path, even from an older customCwd draft, inherits the project folder.
+  switch (opts.folderMode) {
+    case 'separate': return '';
+    case 'custom':
+      if (!path.isAbsolute(cwd) || !fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
+        throw new Error('Choose an existing working folder using its full path.');
+      }
+      return cwd;
+    case 'default':
+      if (cwd && cwd !== root) throw new Error('The project folder changed. Check the working folder and try again.');
+      break;
+    case undefined:
+      if (cwd && cwd !== root) return cwd;
+      break;
+    default: throw new Error('Choose a working folder again.');
+  }
+  if (root && !fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error('The project folder is unavailable. Choose a different work folder.');
+  }
+  return root;
 }
 
 function sessionTitle(opts) {
@@ -416,7 +439,7 @@ class TaskManager extends EventEmitter {
       if (mode === 'always') throw err;
       return local('Could not create a worktree. Using the original folder when free. ' + err.message);
     }
-    return this.create({ ...opts, cwd: workspace.cwd, addDirs: dirs }, undefined, workspace,
+    return this.create({ ...opts, addDirs: dirs }, undefined, workspace,
       mode === 'auto' ? `The original folder was busy. Working on ${workspace.branch} from ${info.base.slice(0, 8)}. Uncommitted changes stay in the original folder.` : '');
   }
 
@@ -453,17 +476,14 @@ class TaskManager extends EventEmitter {
     // Every conversation gets a folder: the one picked, or a fresh one in the task root that is
     // removed again if nothing is ever saved in it.
     const project = this.projects.get(opts.projectId);
-    const folder = selectedFolder(opts, project);
+    const folder = workspace?.cwd || selectedFolder(opts, project);
     const addDirs = sessionFolders(folder, opts.addDirs);
     if (this.reserved([folder, ...addDirs].filter(Boolean))) throw new Error('A worktree operation is in progress. Try again shortly.');
-    if (project?.cwd && folder === project.cwd && !fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
-      throw new Error('The project folder is unavailable. Choose a different work folder.');
-    }
     const ownFolder = !folder;
     const { id, cwd } = ownFolder
       ? this.allocateFolder(s.taskRoot, label ?? englishKeywords(sessionTitle(opts)))
       : { id: crypto.randomUUID(), cwd: folder };
-    if (!ownFolder) fs.mkdirSync(cwd, { recursive: true });
+    if (!ownFolder && !opts.folderMode && cwd !== project?.cwd && !workspace) fs.mkdirSync(cwd, { recursive: true });
     const agent = opts.agent === 'codex' ? 'codex' : 'claude';
     return {
       id, title, autoTitle: given && !source ? null : 'message', agent, cwd, ownFolder, uploadsDir: this.uploadsDir(id), projectId: project?.id || null, pinned: false,

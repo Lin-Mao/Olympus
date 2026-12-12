@@ -78,15 +78,22 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   assert.equal(await js(`${sel('#composer [data-level]')}.value`), 'ask');
   await pickAgent('codex');
   assert.equal(await js(`${sel('#composer [data-pick]')}.title`), projCwd);
-  await click('#composer [data-clear]');
+  assert.ok(!await js(`!!${sel('#composer [data-clear]')}`));
+  await choose('.project-page [data-do=more]', 'Session options…');
+  await click('#c-separate');
+  assert.ok(await js(`!${sel('#c-folder')}.offsetWidth && !${sel('#c-worktree')}.offsetWidth`));
+  await ok();
+  await saved();
   await fill('#composer [data-level]', 'read', 'change');
   assert.equal(await js(`${sel('#composer [data-level]')}.value`), 'read');
-  assert.ok(await js(`${sel('#composer [data-pick]')}.ariaLabel === 'Add folder'`));
+  assert.equal(await js(`${sel('#composer [data-pick]')}.textContent.trim()`), 'Separate folder');
   await type('#chat-main [data-input]', 'Compare decode performance');
   await waitFor(`${sel('.project-block .session-row.selected')} && !${sel('#chat-timeline .working')} && ${sel('#chat-timeline .ev.text')}`);
   const entry = await js("window.olympus.tasks.list().then(tasks => tasks.find(t => t.title === 'Compare decode performance'))");
   assert.equal(entry.autonomy, 'read');
   assert.equal(entry.ownFolder, true);
+  assert.equal(await js(`${sel('#c-cwd')}.title`), entry.cwd);
+  assert.match(await js(`${sel('#c-cwd')}.textContent`), /Separate folder/);
   assert.equal(entry.mode, undefined);
   try {
     dialog.showOpenDialog = async () => ({ filePaths: [projCwd], canceled: false });

@@ -84,7 +84,7 @@ test('custom titles take precedence. Explicit folders and project defaults bypas
     assert.equal(task.cwd, cwd);
     assert.equal(task.ownFolder, false);
   }
-  const own = await tm.start({ projectId, customCwd: true, title: '优化模型推理性能', prompt: '开始吧' });
+  const own = await tm.start({ projectId, folderMode: 'separate', title: '优化模型推理性能', prompt: '开始吧' });
   await finished(tm, own);
   assert.deepEqual(inputs, ['优化模型推理性能']);
   assert.equal(own.title, '优化模型推理性能');
