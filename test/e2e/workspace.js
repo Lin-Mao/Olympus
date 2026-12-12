@@ -445,14 +445,30 @@ app.once('browser-window-created', (_e, win) => {
     })`), []);
     assert.deepEqual(actions, [['Archive', '', true], ['Delete…', '', true]]);
     const aside = await selected();
+    // Its tab closes. Undo puts it back where it was.
+    const keys = () => js("[...document.querySelectorAll('.ws-tab')].map(t => t.dataset.key)");
+    const before = await keys();
+    await click('#c-archive');
+    await wait(`!${el('[data-session="' + aside + '"]')} && ${el('#toast.show button')}`);
+    assert.ok(!(await keys()).some(key => key.includes(aside)));
+    await shot('archived-undo');
+    await click('#toast button');
+    await wait(el('[data-session="' + aside + '"]') + ' && ' + el('.chat-head h1:not(.archived)') + "?.textContent === 'make standalone'");
+    assert.deepEqual(await keys(), before);
+    await wait('!' + el('#toast.show'));
     await click('#c-archive');
     // Without a project, only a search finds it.
     await wait('!' + el('[data-session="' + aside + '"]'));
     await type('#session-search', 'standalone');
     await wait(el('[data-session="' + aside + '"]'));
+    await click('[data-session="' + aside + '"] .session-open, [data-session="' + aside + '"]');
+    await wait(el('.archived-pill'));
     await type('#session-search', '');
     await wait('!' + el('[data-session="' + aside + '"]'));
-    await sleep(2500);   // past the toast
+    await wait('!' + el('#toast.show'));
+    await wait(el('.pv-frame iframe:not(.loading)'));
+    const shown = wc.mainFrame.framesInSubtree.find(f => f.url.includes('/report.html'));
+    assert.match(await shown.executeJavaScript('document.body.innerText'), /make standalone/, 'its files can still be read');
     await shot('archived');
     await click('#c-archive');
     await wait(el('[data-session="' + aside + '"]'));
@@ -466,6 +482,7 @@ app.once('browser-window-created', (_e, win) => {
     assert.equal(await exists('.ws-pin[aria-pressed=true]'), false);
     await click('[data-reload]');
     await wait(el('.pv-frame iframe:not(.loading)'));
+    assert.ok(await js("document.querySelector('.pv-tab.active').getClientRects().length > 0"), 'and in view');
     await shot('kept-after-delete');
     const kept = wc.mainFrame.framesInSubtree.find(f => f.url.includes('/report.html'));
     assert.match(await kept.executeJavaScript('document.body.innerText'), /make standalone/);

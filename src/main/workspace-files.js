@@ -96,15 +96,15 @@ function previewRoot(tasks, id, rel) {
   }
   // An artifact whose folder is gone still has its saved versions.
   const a = tasks.shelf?.get(id);
-  if (a) return { archived: true, cwd: a.cwd };
+  if (a) return { gone: true, cwd: a.cwd };
   // Removed worktrees may still have their own uploads and historical snapshots.
   const t = tasks.get(id);
-  return t ? { uploadsDir: t.uploadsDir, archived: true, cwd: t.cwd } : null;
+  return t ? { uploadsDir: t.uploadsDir, gone: true, cwd: t.cwd } : null;
 }
 
 function fileStamp(tasks, id, rel) {
   const root = previewRoot(tasks, id, rel);
-  if (!root || root.archived) return null;
+  if (!root || root.gone) return null;
   const file = resolveInside(root.cwd, rel);
   const st = file && fs.statSync(file, { throwIfNoEntry: false });
   return st?.isFile() ? [st.ino, st.size, st.mtimeMs].join('/') : null;

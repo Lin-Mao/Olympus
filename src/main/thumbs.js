@@ -33,7 +33,7 @@ class Thumbs {
     if (!root || root.project) return null;
     if (rel.startsWith('__inline/')) return this.artifacts.inlinePath(id, rel.slice(9));
     if (v) return this.artifacts.versionPath(id, rel, v);
-    return root.archived ? null : resolveInside(root.cwd, rel);
+    return root.gone ? null : resolveInside(root.cwd, rel);
   }
 
   // A data: URL, or null when there is nothing to show.
