@@ -1,14 +1,13 @@
 // Notes: the page with all of them, and the same note as a tab in a project. Both show one document,
 // so it does not matter where you write. Files and what is known about them: src/main/notes.js.
-import { esc } from './md.js';
 import { uiIcon } from './preview.js';
-import { menu } from './workspace.js';
+import { createNoteList, noteLabels } from './note-list.js';
 
 const SAVE_MS = 400;
 const LAST = 'olympus.notes.last';
 const pinLabel = pinned => pinned ? 'Unpin' : 'Pin to top';
 
-export function createNotes({ api, state, el, toast, attempt, ago, projectName, beside, inTab, show, changed }) {
+export function createNotes({ api, state, el, toast, attempt, ago, project, modal, beside, inTab, show, changed }) {
   const docs = new Map();      // id -> { id, title, state, base, dirty, saving, timer, view }
   const views = new Set();
   const pictures = new Map();  // path -> data: URL
@@ -86,9 +85,11 @@ export function createNotes({ api, state, el, toast, attempt, ago, projectName, 
   let fresh = 0;
   async function refresh() {
     const run = ++fresh;
-    const rows = await api.notes.list().catch(() => null);
-    if (!rows || run !== fresh) return;
-    state.notes = new Map(rows.map((r) => [r.id, r]));
+    const catalog = await api.notes.catalog().catch(() => null);
+    if (!catalog || run !== fresh) return;
+    const before = state.notes.get(current);
+    state.noteGroups = catalog.groups;
+    state.notes = new Map(catalog.rows.map((r) => [r.id, r]));
     for (const doc of [...docs.values()]) {
       const row = state.notes.get(doc.id);
       if (!row) { if (!doc.dirty) docs.delete(doc.id); continue; }
@@ -101,9 +102,22 @@ export function createNotes({ api, state, el, toast, attempt, ago, projectName, 
       if (!change) continue;
       if (doc.view) doc.view.dispatch(change); else doc.state = doc.state.update(change).state;
     }
-    for (const v of views) v.paint();
-    if (state.view === 'notes') await drawList();
+    if (run !== fresh) return;
+    const row = state.notes.get(current);
+    const moved = state.view === 'notes' && row && before?.id === current
+      && (before.groupId !== row.groupId || before.pinned !== row.pinned);
+    if (moved) list.reveal(row);
+    if (state.view === 'notes' && !row) {
+      const next = list.first(localStorage.getItem(LAST));
+      if (current || next) await select(next);
+    }
+    await projectsChanged();
+    if (moved) list.scrollTo(row.id);
     changed();
+  }
+  function projectsChanged() {
+    for (const v of views) v.paint();
+    if (state.view === 'notes') return list.draw();
   }
   api.notes.onUpdate(refresh);
   window.addEventListener('focus', refresh);
@@ -118,8 +132,8 @@ export function createNotes({ api, state, el, toast, attempt, ago, projectName, 
   }
 
   // projectId: the project you are in, remembered for its page.
-  async function create(projectId = null) {
-    const id = await attempt(() => api.notes.create(projectId));
+  async function create(projectId = null, groupId = null) {
+    const id = await attempt(() => api.notes.create(projectId, undefined, groupId));
     if (id) await refresh();
     return id;
   }
@@ -139,7 +153,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, projectName, 
   function createView(box, { page = false } = {}) {
     box.classList.add('note');
     box.innerHTML = `<div class="note-bar"><span class="note-project"></span><span class="spacer"></span>
-      ${page ? '<button class="btn small ghost" data-beside>Open beside chat</button>' : ''}
+      ${page ? `<button class="btn small ghost" data-beside title="Open beside chat" aria-label="Open beside chat">${uiIcon('panes')}<span>Open beside chat</span></button>` : ''}
       <button class="icon-btn" data-pin>${uiIcon('pin')}</button>
       <button class="icon-btn" data-more title="More" aria-label="More">${uiIcon('more')}</button></div>
       <div class="note-paper"><input class="note-title" aria-label="Title" autocomplete="off" spellcheck="false"><div class="note-text"></div></div>`;
@@ -151,7 +165,10 @@ export function createNotes({ api, state, el, toast, attempt, ago, projectName, 
     function paint() {
       const row = doc && state.notes.get(doc.id);
       if (!row) return;
-      $('.note-project').textContent = projectName(row.projectId) || '';
+      const group = state.noteGroups.find(g => g.id === row.groupId);
+      const meta = $('.note-project');
+      const labels = noteLabels(group?.name, project(row.projectId));
+      if (meta.snapshot !== labels) { meta.innerHTML = labels; meta.snapshot = labels; }
       pin.setAttribute('aria-pressed', row.pinned);
       pin.title = pinLabel(row.pinned);
       pin.setAttribute('aria-label', pin.title);
@@ -212,7 +229,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, projectName, 
     };
     pin.onclick = () => attempt(() => api.notes.pin(doc.id, !state.notes.get(doc.id)?.pinned));
     if (page) $('[data-beside]').onclick = () => beside(doc.id);
-    $('[data-more]').onclick = (e) => menu(e, entries(doc.id));
+    $('[data-more]').onclick = (e) => list.noteMenu(e, doc.id, false);
     const self = { show: showNote, paint, focus: focusText, get id() { return doc?.id; } };
     views.add(self);
     return self;
@@ -230,64 +247,42 @@ export function createNotes({ api, state, el, toast, attempt, ago, projectName, 
 
   // ---------- the page ----------
 
-  el.innerHTML = `<aside class="notes-side"><header><label class="library-search">${uiIcon('search')}<input type="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off"></label>
-    <button class="icon-btn" data-new title="New note (⌘N)" aria-label="New note">${uiIcon('plus')}</button></header><div class="notes-list"></div></aside><main class="notes-main"></main>
+  el.innerHTML = `<aside class="notes-side"></aside><main class="notes-main"></main>
     <div class="notes-empty" hidden><p>Ideas, to-dos, things to come back to.</p><p class="muted">Only for you: notes are never sent to an agent.</p><button class="btn primary" data-new>New note</button></div>`;
-  const list = el.querySelector('.notes-list');
-  const search = el.querySelector('input');
   const page = createView(el.querySelector('.notes-main'), { page: true });
+  const list = createNoteList({
+    api, state, el, modal, attempt, ago, project, beside, entries, add, select, current: () => current,
+  });
 
-  async function drawList() {
-    const query = search.value;
-    const rows = query.trim() ? await api.notes.list(query).catch(() => []) : [...state.notes.values()];
-    if (query !== search.value) return;
-    const html = rows.map((r) => {
-      const about = [projectName(r.projectId), r.left && `${r.left} to do`, r.brief].filter(Boolean).map(esc).join(' · ');
-      return `<button class="note-row ${r.id === current ? 'on' : ''}" data-note="${r.id}"><span class="note-top">${r.pinned ? uiIcon('pin') : ''}<b>${esc(r.title)}</b><span>${esc(ago(r.updatedAt).replace('just now', 'now').replace(' ago', ''))}</span></span>
-        <span class="note-brief">${about || 'Nothing in it yet'}</span></button>`;
-    }).join('') || `<p class="notes-none">${query.trim() ? 'No matching notes.' : ''}</p>`;
-    if (list.drawn !== html) list.drawn = list.innerHTML = html;
-    const none = !state.notes.size;
-    el.querySelector('.notes-empty').hidden = !none;
-    el.querySelector('.notes-main').hidden = none;
-  }
   async function select(id, focus) {
     const before = current;
     current = id || null;
     if (id) localStorage.setItem(LAST, id);
+    el.querySelector('.notes-empty').hidden = !!current;
+    el.querySelector('.notes-main').hidden = !current;
     await page.show(current, focus);
-    await drawList();
+    await list.draw();
     if (before && before !== current) leave(before);
   }
-  async function add() {
-    search.value = '';
-    const id = await create();
-    if (id) await select(id, true);
+  async function add(groupId = list.selectedGroup()) {
+    const id = await create(null, groupId);
+    if (!id) return;
+    list.reveal(state.notes.get(id));
+    await select(id, true);
+    list.scrollTo(id);
   }
-  list.onclick = (e) => { const id = e.target.closest('[data-note]')?.dataset.note; if (id) select(id, true); };
-  list.oncontextmenu = (e) => {
-    const id = e.target.closest('[data-note]')?.dataset.note;
-    if (id) menu(e, [['Open beside chat', () => beside(id)], ...entries(id)]);
-  };
-  for (const b of el.querySelectorAll('[data-new]')) b.onclick = add;
-  search.oninput = drawList;
-  search.onkeydown = (e) => {
-    if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === 'Escape' && search.value) { e.preventDefault(); e.stopPropagation(); search.value = ''; drawList(); }
-    if (e.key === 'Enter') { e.preventDefault(); list.querySelector('[data-note]')?.click(); }
-  };
 
   // The page came up: the note you had last, or the newest.
   async function enter() {
     await refresh();
-    const id = [current, localStorage.getItem(LAST)].find((x) => state.notes.has(x)) || state.notes.keys().next().value;
+    const id = list.first(current, localStorage.getItem(LAST));
     await select(id, true);
   }
   return {
-    createView, create, refresh, enter, add, leave,
+    createView, create, refresh, enter, add, leave, projectsChanged,
     exit: () => { const id = current; current = null; page.show(null); leave(id); },
-    open: (id) => { current = id; localStorage.setItem(LAST, id); show(); },
-    find: () => { search.focus(); search.select(); },
+    open: (id) => { list.reveal(state.notes.get(id)); current = id; localStorage.setItem(LAST, id); show(); },
+    find: list.find,
     entries,
   };
 }

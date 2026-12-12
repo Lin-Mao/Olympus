@@ -1,6 +1,7 @@
 // Notes the user writes for themselves: one Markdown file each, all in one folder. The files are the
 // notes. They can be edited, added or deleted with any other program, and nothing here is sent to an
-// agent. What a file cannot say (which project was open when it was made, pins) is in notes.json.
+// agent. Project, pin and optional group IDs stay in notes.json. The ordered group list is
+// separate so empty groups survive and the existing array of notes stays backward compatible.
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const fs = require('fs');
@@ -37,8 +38,12 @@ class Notes extends EventEmitter {
     super();
     Object.assign(this, { folder, trashItem, hasProject, watching: watch });
     this.file = path.join(dataDir, 'notes.json');
-    // [{ id, name, ino, projectId, pinned, created, fresh }]; fresh: made here and still empty
+    this.groupFile = path.join(dataDir, 'note-groups.json');
+    this.groups = readJson(this.groupFile, []);
+    // [{ id, name, ino, projectId, groupId?, pinned, created, fresh }]; fresh: made here and still empty
     this.items = readJson(this.file, []);
+    const known = new Set(this.groups.map(g => g.id));
+    for (const note of this.items) if (!known.has(note.groupId)) delete note.groupId;
     this.cache = new Map();   // id -> { key, text, hash } as last read
     this.open();
     for (const n of this.items.filter((x) => x.fresh)) this.leave(n.id);
@@ -120,7 +125,7 @@ class Notes extends EventEmitter {
     try { entry = this.text(n, st); } catch { /* still listed by name */ }
     return {
       id: n.id, title: n.name, path: this.path(n), pinned: !!n.pinned, projectId: n.projectId && this.hasProject(n.projectId) ? n.projectId : null,
-      updatedAt: st.mtimeMs, left: todosLeft(entry.text), brief: brief(entry.text), hash: entry.hash,
+      groupId: n.groupId || null, updatedAt: st.mtimeMs, left: todosLeft(entry.text), brief: brief(entry.text), hash: entry.hash,
     };
   }
 
@@ -145,10 +150,12 @@ class Notes extends EventEmitter {
     return name;
   }
 
-  create(projectId = null, title) {
+  create(projectId = null, title, groupId = null) {
+    if (groupId !== null) this.mustGroup(groupId);
     fs.mkdirSync(this.dir, { recursive: true });
     const name = this.free(cleanTitle(title));
     const n = { id: crypto.randomUUID(), name, projectId: projectId || null, pinned: false, created: Date.now(), fresh: true };
+    if (groupId) n.groupId = groupId;
     fs.writeFileSync(this.path(n), '', { flag: 'wx' });
     n.ino = fs.statSync(this.path(n)).ino;
     // What an earlier file of this name had does not belong to this one.
@@ -203,6 +210,64 @@ class Notes extends EventEmitter {
   pin(id, pinned) {
     this.must(id).pinned = !!pinned;
     this.save();
+    this.emit('update');
+  }
+
+  mustGroup(id) {
+    const group = this.groups.find(g => g.id === id);
+    if (!group) throw new Error('This note group no longer exists.');
+    return group;
+  }
+
+  saveGroups(groups) {
+    writeFileAtomic(this.groupFile, JSON.stringify(groups, null, 2));
+    this.groups = groups;
+  }
+
+  // A group is a display name, never a path or a project.
+  saveGroup(id, value) {
+    const name = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
+    if (!name) throw new Error('Enter a group name.');
+    if (['All groups', 'Pinned', 'Ungrouped'].some(label => same(label, name))
+        || this.groups.some(g => g.id !== id && same(g.name, name))) {
+      throw new Error('That group name is already in use.');
+    }
+    if (id !== null) this.mustGroup(id);
+    const group = { id: id ?? crypto.randomUUID(), name };
+    this.saveGroups(id === null ? [...this.groups, group] : this.groups.map(g => g.id === id ? group : g));
+    this.emit('update');
+    return group;
+  }
+
+  reorderGroups(ids) {
+    if (!Array.isArray(ids) || ids.length !== this.groups.length || new Set(ids).size !== ids.length) {
+      throw new Error('The group list changed. Try again.');
+    }
+    this.saveGroups(ids.map(id => this.mustGroup(id)));
+    this.emit('update');
+  }
+
+  removeGroup(id) {
+    this.mustGroup(id);
+    this.saveGroups(this.groups.filter(g => g.id !== id));
+    // Unknown IDs are also cleared on load if the app exits between the two writes.
+    const members = this.items.filter(note => note.groupId === id);
+    for (const note of members) delete note.groupId;
+    try {
+      if (members.length) this.save();
+    } finally {
+      this.emit('update');
+    }
+  }
+
+  moveToGroup(id, groupId) {
+    if (groupId !== null) this.mustGroup(groupId);
+    const note = this.must(id);
+    const previous = note.groupId;
+    if (groupId === null) delete note.groupId;
+    else note.groupId = groupId;
+    try { this.save(); }
+    catch (err) { note.groupId = previous; throw err; }
     this.emit('update');
   }
 

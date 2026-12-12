@@ -49,6 +49,7 @@ const state = {
   terms: new Map(),           // term id -> { info, term, fit, pane }
   activeTerm: null,           // the terminal you are in, if any
   notes: new Map(),           // note id -> its row in the list
+  noteGroups: [],             // user-defined order, independent of the source project
 };
 
 // ---------- utilities ----------
@@ -128,8 +129,8 @@ const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
 });
 const projects = createProjects({
   api, state, el: $('#projects-main'), modal, attempt, toast, ago, tilde, openSession, openMemory, openPage: newSession,
-  changed() { projectsChanged(); library.render(); },
-  colorChanged: library.render,
+  changed() { projectsChanged(); library.render(); notes.projectsChanged(); },
+  colorChanged() { library.render(); notes.projectsChanged(); },
   openArtifacts: () => workspace.showArtifacts(), openNote: (id, project) => workspace.openNote(id, { project }), sessionOptions: () => sessionOptions(state.newConv),
 });
 mountQuickAsk({ api, state, toast, draftChanged: library.draftChanged });
@@ -438,8 +439,8 @@ const sending = new Set();
 const justSent = new Set();    // conversations whose next message should be scrolled to (follow.js)
 function draftKey(pid) { return 'new:' + (pid || ''); }
 const notes = createNotes({
-  api, state, el: $('#view-notes'), toast, attempt, ago,
-  projectName: (id) => library.project(id)?.name, inTab: (id) => workspace.hasNote(id),
+  api, state, el: $('#view-notes'), toast, attempt, ago, modal,
+  project: library.project, inTab: (id) => workspace.hasNote(id),
   beside: (id) => workspace.openNote(id, { beside: true }), show: () => setView('notes'),
   changed: () => { workspace.othersChanged(); projects.refresh(); },
 });

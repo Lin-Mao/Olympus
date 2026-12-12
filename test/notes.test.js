@@ -66,6 +66,75 @@ test('searching looks at titles and text, and deleting goes to the Trash', async
   assert.notEqual(c, a);
 });
 
+test('grouping existing notes survives pins, an external rename and a restart without editing Markdown', () => {
+  const { notes, dir, files, make, trash } = setup();
+  const id = notes.create('research', 'Compare');
+  notes.write(id, 'Original text');
+  const stamp = notes.list()[0].updatedAt;
+  const grouped = make();
+  assert.deepEqual(grouped.groups, []);
+  assert.equal(grouped.list()[0].groupId, null);
+  const work = grouped.saveGroup(null, '  Work   /  review ');
+  const personal = grouped.saveGroup(null, 'Personal');
+  assert.equal(work.name, 'Work / review');
+  grouped.moveToGroup(id, work.id);
+  grouped.pin(id, true);
+  grouped.moveToGroup(id, personal.id);
+  grouped.saveGroup(personal.id, '旅行');
+  grouped.reorderGroups([personal.id, work.id]);
+  assert.deepEqual(files(), ['Compare.md']);
+  fs.renameSync(path.join(dir, 'Compare.md'), path.join(dir, 'Review.md'));
+  const reopened = make();
+  assert.deepEqual(reopened.groups, [{ ...personal, name: '旅行' }, work]);
+  const [row] = reopened.list('original');
+  assert.deepEqual([row.id, row.pinned, row.groupId, row.projectId, row.updatedAt],
+    [id, true, personal.id, 'research', stamp]);
+  reopened.pin(id, false);
+  assert.equal(reopened.list()[0].groupId, personal.id);
+  reopened.moveToGroup(id, null);
+  assert.equal(make().list()[0].groupId, null);
+  assert.equal(fs.readFileSync(path.join(dir, 'Review.md'), 'utf8'), 'Original text');
+  assert.deepEqual(trash, []);
+});
+
+test('deleting a group preserves all files, pins, projects and other groups', () => {
+  const { notes, files, make, trash } = setup();
+  const a = notes.saveGroup(null, 'A'), b = notes.saveGroup(null, 'B');
+  const one = notes.create('p', 'First', a.id);
+  const two = notes.create(null, 'Second', a.id);
+  const three = notes.create(null, 'Third', b.id);
+  for (const id of [one, two, three]) notes.write(id, 'Body');
+  notes.pin(one, true);
+  notes.removeGroup(a.id);
+  const again = make();
+  assert.deepEqual(again.groups, [b]);
+  const rows = new Map(again.list().map(r => [r.id, r]));
+  assert.equal(rows.get(one).pinned, true);
+  assert.equal(rows.get(one).projectId, 'p');
+  assert.equal(rows.get(one).groupId, null);
+  assert.equal(rows.get(two).groupId, null);
+  assert.equal(rows.get(three).groupId, b.id);
+  assert.deepEqual(files(), ['First.md', 'Second.md', 'Third.md']);
+  assert.deepEqual(trash, []);
+});
+
+test('invalid group changes cannot orphan notes or overwrite other groups', () => {
+  const { notes, make, files } = setup();
+  const a = notes.saveGroup(null, 'A'), b = notes.saveGroup(null, 'B');
+  const id = notes.create(null, 'First', a.id);
+  notes.write(id, 'Body');
+  for (const name of ['   ', 'pinned', 'Ungrouped', ' All groups ', 'a']) assert.throws(() => notes.saveGroup(null, name));
+  assert.throws(() => notes.saveGroup(a.id, 'b'));
+  assert.throws(() => notes.saveGroup('missing', 'Other'));
+  assert.throws(() => notes.moveToGroup(id, 'missing'));
+  assert.throws(() => notes.create(null, 'Missing', 'missing'));
+  for (const order of [[a.id], [a.id, a.id], ['missing', b.id]]) assert.throws(() => notes.reorderGroups(order));
+  const again = make();
+  assert.deepEqual(again.groups, [a, b]);
+  assert.equal(again.list()[0].groupId, a.id);
+  assert.deepEqual(files(), ['First.md']);
+});
+
 test('pictures stay inside the notes folder', () => {
   const { notes, root, dir } = setup();
   const png = Buffer.from('89504e470d0a1a0a', 'hex').toString('base64');

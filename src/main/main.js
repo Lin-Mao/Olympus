@@ -212,9 +212,14 @@ app.whenReady().then(async () => {
     hasProject: (id) => tasks.projects.items.some((p) => p.id === id),
   });
   notes.on('update', () => send('notes:update'));
+  handle('notes:catalog', () => ({ groups: notes.groups, rows: notes.list() }));
   handle('notes:list', (query) => notes.list(query));
   handle('notes:read', (id) => notes.read(id));
-  handle('notes:create', (projectId, title) => notes.create(tasks.projects.get(projectId)?.id || null, title));
+  handle('notes:create', (projectId, title, groupId) => notes.create(tasks.projects.get(projectId)?.id || null, title, groupId));
+  handle('notes:saveGroup', (id, name) => notes.saveGroup(id, name));
+  handle('notes:reorderGroups', (ids) => notes.reorderGroups(ids));
+  handle('notes:removeGroup', (id) => notes.removeGroup(id));
+  handle('notes:moveToGroup', (id, groupId) => notes.moveToGroup(id, groupId));
   handle('notes:write', (id, text, base) => notes.write(id, text, base));
   handle('notes:rename', (id, title) => notes.rename(id, title));
   handle('notes:pin', (id, pinned) => notes.pin(id, pinned));
