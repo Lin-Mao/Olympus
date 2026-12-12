@@ -22,7 +22,7 @@ function anchor(e) {
   return { preventDefault() {}, clientX: rect.left, clientY: rect.bottom + 3 };
 }
 
-export function createNoteList({ api, state, el, modal, attempt, ago, project, beside, entries, add, select, current }) {
+export function createNoteList({ api, state, el, modal, attempt, ago, project, beside, entries, add, select, current, isKept }) {
   const side = el.querySelector('.notes-side');
   side.innerHTML = `<header>
     <select class="note-filter" aria-label="Filter by group" hidden></select>
@@ -63,8 +63,7 @@ export function createNoteList({ api, state, el, modal, attempt, ago, project, b
       row.left && row.left + ' to do'].filter(Boolean).join(' — ');
     const time = ago(row.updatedAt).replace('just now', 'now').replace(' ago', '');
     return `<div class="note-item">
-      <button class="note-row${row.id === current() ? ' on' : ''}" data-note="${esc(row.id)}"
-        aria-current="${row.id === current()}" title="${esc(title)}" draggable="${grouped}">
+      <button class="note-row" data-note="${esc(row.id)}" title="${esc(title)}" draggable="${grouped}">
         <span class="note-top">${row.pinned && !grouped ? uiIcon('pin') : ''}<b>${esc(row.title)}</b><span>${esc(time)}</span></span>
         <span class="note-meta">${noteLabels(home, from)}</span>
       </button>
@@ -122,6 +121,12 @@ export function createNoteList({ api, state, el, modal, attempt, ago, project, b
     if (list.snapshot !== html) {
       list.innerHTML = html;
       list.snapshot = html;
+    }
+    // Keep the original button alive for the second click of a double-click.
+    for (const button of list.querySelectorAll('[data-note]')) {
+      const selected = button.dataset.note === current();
+      button.classList.toggle('on', selected);
+      button.setAttribute('aria-current', selected);
     }
   }
 
@@ -199,13 +204,14 @@ export function createNoteList({ api, state, el, modal, attempt, ago, project, b
     if (!row.pinned) fold(g.id, false);
     attempt(() => api.notes.moveToGroup(id, target));
   }
-  function noteMenu(e, id, fromList) {
+  function noteMenu(e, id, fromList, onPage = fromList) {
     const row = state.notes.get(id);
     if (!row) return;
     const targets = state.noteGroups.length ? [...state.noteGroups, LOOSE] : [];
     const [pin, ...rest] = entries(id);
     menu(anchor(e), [pin,
       ...targets.map(g => [g.name, () => moveNote(id, g)]),
+      ...(onPage && !isKept(id) ? [['Keep Open', () => select(id, true, true)]] : []),
       ...(fromList ? [['Open beside chat', () => beside(id)]] : []), ...rest,
     ], box => {
       box.classList.add('note-menu');
@@ -231,7 +237,8 @@ export function createNoteList({ api, state, el, modal, attempt, ago, project, b
     filter = picker.value;
     search.value = '';
     if (filter) fold(filter, false);
-    select(first(current()));
+    const id = first(current());
+    if (id) select(id); else draw();
   };
   list.onclick = e => {
     const button = e.target.closest('button');
@@ -247,6 +254,10 @@ export function createNoteList({ api, state, el, modal, attempt, ago, project, b
       fold(g, close);
       draw().then(() => list.querySelector(`[data-group="${CSS.escape(g)}"] .note-fold`)?.focus({ preventScroll: true }));
     }
+  };
+  list.ondblclick = e => {
+    const id = e.target.closest('[data-note]')?.dataset.note;
+    if (id) select(id, true, true);
   };
   list.oncontextmenu = e => {
     const item = e.target.closest('.note-item');

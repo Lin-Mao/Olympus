@@ -64,6 +64,40 @@
 .note-bar { display: flex; align-items: center; gap: 4px; flex: none; height: 38px; padding: 0 12px 0 20px; }
 .notes-main .note-bar { height: var(--workspace-bar-height); -webkit-app-region: drag; }
 .notes-main .note-bar > button { -webkit-app-region: no-drag; }
+/* The global note tabs share the existing title bar with the note actions. */
+.notes-main .note-bar:has(.note-tabs:not([hidden])) { padding-inline: 9px; background: var(--bg-2); border-bottom: 1px solid var(--line); }
+.note-tabs:not([hidden]) { display: flex; min-width: 0; max-width: 100%; gap: 3px; overflow-x: auto; scrollbar-width: none; -webkit-app-region: no-drag; }
+.note-tabs:not([hidden]) ~ .note-project { max-width: 22%; margin-left: auto; }
+.note-tabs:not([hidden]) ~ .spacer { flex: none; width: 6px; }
+.note-tab { display: flex; align-items: center; position: relative; height: 32px; min-width: min(76px, 100%); max-width: min(188px, 100%); padding-right: 4px; color: var(--text-2); border: 1px solid transparent; border-radius: 7px; }
+.note-tab:hover { background: var(--bg-3); }
+.note-tab.active { color: var(--text); border-color: var(--line-strong); background: var(--bg); }
+.note-tab button { background: none; border: 0; padding: 0; display: flex; align-items: center; }
+.note-tab button:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; }
+.note-tab .note-pick { height: 100%; min-width: 0; flex: auto; gap: 6px; padding: 0 5px 0 10px; font-size: 12.5px; cursor: grab; }
+.note-pick span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.note-pick .note-source { flex: none; }
+.note-tab.temporary .note-pick span { font-style: italic; }
+.note-tab .note-close { width: 20px; height: 21px; flex: none; border-radius: 4px; justify-content: center; color: var(--text-2); cursor: pointer; }
+.note-close .ui-ico { width: 13px; height: 13px; }
+.note-tab .note-close:hover { background: var(--bg-4); color: var(--text); }
+.note-tab:not(.active,:hover,:focus-within) .note-close { opacity: 0; }
+.note-tab.before::before,.note-tab.after::after { content: ''; position: absolute; top: 2px; bottom: 2px; width: 2px; background: var(--accent-2); }
+.note-tab.before::before { left: 0; }
+.note-tab.after::after { right: 0; }
+@container notes-editor (max-width: 680px) {
+  .note-tab { flex-basis: 150px; min-width: min(66px, 100%); }
+  .note-tab.active { min-width: min(86px, 100%); }
+  .note-tab .note-pick { padding: 0 3px 0 6px; gap: 4px; font-size: 12px; }
+  .note-tab:not(.active) .note-close { position: absolute; right: 4px; }
+  .note-tab:not(.active):is(:hover,:focus-within) .note-pick { padding-right: 24px; }
+  .note-tab:not(.active,:hover,:focus-within) .note-close { pointer-events: none; }
+  .note-tabs:not([hidden]) ~ .note-project { display: none; }
+  .note-tabs:not([hidden]) ~ .spacer { flex: 1; }
+  .note-tabs:not([hidden]) ~ [data-beside] { padding: 5px; }
+  .note-tabs:not([hidden]) ~ [data-beside] span { display: none; }
+  .note-tabs:not([hidden]) ~ [data-beside] svg { display: block; }
+}
 .notes-main [data-beside] svg { display: none; }
 @container notes-editor (max-width: 450px) {
   .notes-main [data-beside] { padding: 5px; }
