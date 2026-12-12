@@ -139,7 +139,7 @@ function fileOf({ tasks, artifacts }, id, rel, v) {
   if (rel.startsWith('__inline/')) return artifacts.inlinePath(id, rel.slice(9));
   if (rel.startsWith('__uploads/')) return task.uploadsDir ? resolveInside(task.uploadsDir, rel.slice(10)) : null;
   if (v) return artifacts.versionPath(id, rel, v);
-  return task.archived ? null : resolveInside(task.cwd, rel);
+  return task.gone ? null : resolveInside(task.cwd, rel);
 }
 
 // What is in a picture, for copying it.
@@ -211,7 +211,7 @@ function guardFrames(wc, openExternal) {
 async function exportPdf(win, { tasks, artifacts }, id, rel, v) {
   const task = previewRoot(tasks, id, rel);
   if (!task) throw new Error('This conversation no longer exists.');
-  if (task.archived && !v && !rel.startsWith('__uploads/') && !rel.startsWith('__inline/')) throw Error('Folder unavailable.');
+  if (task.gone && !v && !rel.startsWith('__uploads/') && !rel.startsWith('__inline/')) throw Error('Folder unavailable.');
   if (v && (task.project || !artifacts.versionPath(id, rel, v))) throw Error('Version unavailable.');
   const kind = kindOf(rel) || 'text';
   const base = rel.split('/').pop().replace(/\.[^.]+$/, '') || 'preview';

@@ -1,4 +1,5 @@
 import { esc } from './md.js';
+import { hasDraft } from './draft.js';
 import { agentIcon } from './icons.js';
 import { createViewer, uiIcon, kindIcon, kindOf, fileOnDisk } from './preview.js';
 import { Workspace, chatKey, fileKey, sessionOnly } from './workspace-state.mjs';
@@ -379,6 +380,24 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     }
     render();
     if (t.note) notes().leave(t.note);
+  }
+  // Closes the tab of a session. Returns what opens it again, in the same place if that is still there.
+  function closeChat(id) {
+    const space = w, t = w.tab(chatKey(id));
+    const next = t && w.tabs[w.tabs.indexOf(t) + 1];
+    const blank = !w.tab(chatKey('new'));
+    close(t);
+    return () => {
+      if (!t || w !== space || w.tab(t.key)) { select(id, state.tasks.get(id)?.projectId); return; }
+      w.closed = w.closed.filter(x => x !== t);
+      w.tabs.splice(w.tabs.includes(next) ? w.tabs.indexOf(next) : w.tabs.length, 0, t);
+      // The empty tab that stood in for it, unless you began to write there.
+      const key = 'new:' + (pid || '');
+      const stand = blank && !hasDraft(state.drafts.get(key), state.attach.get(key)) && w.tab(chatKey('new'));
+      w.activate(t);
+      if (stand) w.close(stand, false);
+      activate(t);
+    };
   }
   function pin(t) { w.pin(t); render(); }
   function restore() {
@@ -781,7 +800,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
             continue;
           }
           t.owner = space.chat;
-          if (t === visiblePin && !space.active.some(Boolean)) space.activate(t);
+          if (t === visiblePin && !space.active[t.group]) space.activate(t, !space.active.some(Boolean));
         }
         if (t.scope !== id) continue;
         const project = library.project(projectId);
@@ -899,7 +918,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   }, 2400);
 
   return {
-    start, select, project, started, render, taskUpdate, fromChat, fileMenu, bookmark, copy, shelfChanged, forget, projectsChanged, shortcut, toggleFiles, showArtifacts,
+    start, select, closeChat, project, started, render, taskUpdate, fromChat, fileMenu, bookmark, copy, shelfChanged, forget, projectsChanged, shortcut, toggleFiles, showArtifacts,
     openNote, openTerm, othersChanged, hasNote, resume,
     keep, showRail() { w.left = true; layout(); save(); }, activeChat: () => w?.current()?.chat,
     refreshFiles: explorer.refresh,

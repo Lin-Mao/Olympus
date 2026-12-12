@@ -533,3 +533,14 @@ test('replies are drawn as they were written', async () => {
   for (const s of ['> ', '[', '*', '$a ', '`', '| ', '1. ', '\\(', 'https://a(']) md(`${s.repeat(8000)}x`);
   assert.ok(performance.now() - at < 3000);
 });
+
+test('the files of an archived session can still be shown', async (t) => {
+  const { fileStamp, previewRoot } = require('../src/main/workspace-files');
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'one' });
+  await until(() => task.status === 'done');
+  fs.writeFileSync(path.join(task.cwd, 'a.md'), '# A');
+  tm.update(task.id, { archived: true });
+  assert.ok(fileStamp(tm, task.id, 'a.md'));
+  assert.ok(!previewRoot(tm, task.id, 'a.md').gone);
+});

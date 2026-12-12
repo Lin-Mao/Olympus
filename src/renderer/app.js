@@ -57,12 +57,14 @@ const state = {
 
 // ---------- utilities ----------
 
-function toast(msg, isErr = false) {
+// undo: what its Undo button does.
+function toast(msg, isErr = false, undo = null) {
   const el = $('#toast');
-  el.textContent = msg;
+  el.replaceChildren(Object.assign(document.createElement('span'), { textContent: msg }));
+  if (undo) el.append(Object.assign(document.createElement('button'), { textContent: 'Undo', onclick: () => { el.className = ''; undo(); } }));
   el.className = 'show' + (isErr ? ' err' : '');
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => { el.className = ''; }, isErr ? 5000 : 2200);
+  toast._t = setTimeout(() => { el.className = ''; }, undo ? 6000 : isErr ? 5000 : 2200);
 }
 
 async function attempt(fn) {
@@ -660,10 +662,11 @@ function createChatPane(main, pane) {
     const action = (id, icon, label, on) => `<button class="icon-btn" id="${id}" title="${label}" aria-label="${label}" ${on ? '' : 'disabled'}>${uiIcon(icon)}</button>`;
     return `
       <div class="chat-head">
-        <h1 title="${esc(t.title)}">${esc(t.title)}</h1>
+        ${t.archived ? `<h1 class="archived" title="${esc(t.title)}"><span>${esc(t.title)}</span><span class="archived-pill">${uiIcon('archive')}Archived</span></h1>`
+          : `<h1 title="${esc(t.title)}">${esc(t.title)}</h1>`}
         ${t.status === 'waiting' ? '<span class="status-pill waiting">needs you</span>' : ''}
         <span class="chat-actions">
-          ${t.archived ? action('c-archive', 'restore', 'Move back to the session list', true) : action('c-archive', 'archive', 'Archive', !busy)}
+          ${t.archived ? `<button class="btn small" id="c-archive" title="Move back to the session list">${uiIcon('restore')}Restore</button>` : action('c-archive', 'archive', 'Archive', !busy)}
           ${action('c-del', 'trash', 'Delete…', !busy || t.status === 'queued')}
         </span>
       </div>
@@ -689,7 +692,13 @@ function createChatPane(main, pane) {
       const t = now();
       if (!t.archived && !stopsWork(t)) return;
       const saved = await attempt(() => api.tasks.update(t.id, { archived: !t.archived }));
-      if (saved) toast(!saved.archived ? 'Back in the session list.' : library.project(t.projectId) ? 'Archived. Find it on the project’s page.' : 'Archived. Search the sidebar to find it.');
+      if (!saved) return;
+      if (!saved.archived) { toast('Back in the session list.'); return; }
+      // You are done with it, so its tab goes too. Search and the project's page still open it.
+      const reopen = workspace.closeChat(t.id);
+      toast(`“${saved.title}” archived`, false, async () => {
+        if (await attempt(() => api.tasks.update(t.id, { archived: false }))) reopen();
+      });
     };
     $('#c-del').onclick = () => {
       const t = now();
