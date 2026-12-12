@@ -73,7 +73,7 @@ The branch button at the top of a worktree session shows what is left to do: **f
 
 Click it to **Review changes**: whether it can be merged, and each changed file, which opens to its differences. New, untracked files are listed by name. Confirm a local merge only after reviewing the files. **Commit & merge** includes all listed changes. **Discard** moves the checkout to Trash and keeps the conversation for reference. Unmerged branches are retained. Once everything is merged, **Clean up** does the same to free disk space. Deleting a conversation leaves its worktree on disk.
 
-Read-only sessions can run alongside writers. Scheduling compares matching real paths across projects in this app instance. Parent and child directories, terminals, other programs, ports and databases can still overlap.
+Read-only sessions can run alongside writers. Scheduling compares real paths across projects in this app instance. A folder counts as busy while a session works in it, in a folder above it or in one inside it. Git worktrees are separate copies, wherever they are kept. Terminals, other programs, ports and databases can still overlap.
 
 ### Notes
 

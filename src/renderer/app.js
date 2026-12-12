@@ -249,7 +249,7 @@ function chooseProject(pid) {
 
 const WORKTREE_MODES = { auto: 'Auto', always: 'Always Worktree', queue: 'Queue' };
 const worktreeHelp = {
-  auto: 'Use the original folder unless another session is editing it. For a busy Git folder, start an isolated worktree. Other folders wait.',
+  auto: 'Use the original folder unless another session is editing it, or a folder above or inside it. For a busy Git folder, start an isolated worktree. Other folders wait.',
   always: 'Start in a new Git worktree even when the selected folder is free.',
   queue: 'Stay in the original folder and wait for other writers. Useful when sharing the same documents.',
 };
@@ -1484,7 +1484,7 @@ function createChatPane(main, pane) {
   function queuedText(t) {
     const { kind, id } = t.queuedFor || {};
     const other = kind === 'folder' && state.tasks.get(id);
-    if (other) return `Queued · starts when “${other.title}” finishes in this folder`;
+    if (other) return `Queued · starts when “${other.title}” finishes, because it can change the same files`;
     if (kind === 'slots') return 'Queued · starts when another session finishes (limit in Settings)';
     if (kind === 'worktree') return 'Queued · starts when the worktree operation finishes';
     return 'Queued';

@@ -86,6 +86,21 @@ function overlaps(a, b) {
   return atOrBelow(a, b) || atOrBelow(b, a);
 }
 
+// A linked Git worktree has a .git file naming its place in the repository it belongs to.
+function linkedWorktree(dir) {
+  try { return /^gitdir: .*[\\/]worktrees[\\/][^\\/]+\s*$/.test(fs.readFileSync(path.join(dir, '.git'), 'utf8')); }
+  catch { return false; }   // no .git, or the folder of an ordinary checkout
+}
+
+// Whether writers in these two folders can change the same files: one is the other, or inside it. A
+// worktree is a separate copy, also when it is kept inside the folder it was made from.
+function sharesFiles(a, b) {
+  if (!overlaps(a, b)) return false;
+  const [outer, inner] = atOrBelow(b, a) ? [a, b] : [b, a];
+  for (let dir = inner; dir !== outer; dir = path.dirname(dir)) if (linkedWorktree(dir)) return false;
+  return true;
+}
+
 function sessionFolders(cwd, dirs = []) {
   const folders = [...new Set(dirs.filter((d) => d && d !== cwd))];
   for (const dir of folders) {
@@ -586,11 +601,11 @@ class TaskManager extends EventEmitter {
   }
 
   // Include additional writable folders and real paths (e.g. /tmp and /private/tmp).
-  // The session writing in one of this task's folders, if any.
+  // The session writing in one of this task's folders, above or below it, if any.
   folderInUse(task) {
-    const folders = new Set([task.cwd, ...task.addDirs].map(canonical));
+    const folders = [...new Set([task.cwd, ...task.addDirs].map(canonical))];
     return [...this.tasks.values()].find((other) => other.id !== task.id && other.autonomy !== 'read'
-      && ACTIVE.has(other.status) && [other.cwd, ...other.addDirs].some((dir) => folders.has(canonical(dir))));
+      && ACTIVE.has(other.status) && [other.cwd, ...other.addDirs].some((dir) => folders.some((f) => sharesFiles(canonical(dir), f))));
   }
 
   reserved(dirs) {

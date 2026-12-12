@@ -332,3 +332,54 @@ test('The worktree state says what is left to do, and checking for conflicts lea
   await tm.worktreeAction(id, 'merge', (await tm.worktreeAction(id, 'review')).token);
   assert.deepEqual(await state(), { state: 'merged', files: 0 });
 });
+
+test('A folder and the ones inside it are one place to write, but worktrees kept inside are not', async (t) => {
+  const { cwd: repo, dir, tm } = setup(t);
+  // A plain folder holding a repository, as in a project with code beside its data.
+  const outer = path.join(dir, 'Project');
+  const code = path.join(outer, 'code');
+  fs.mkdirSync(path.join(outer, 'data'), { recursive: true });
+  fs.renameSync(repo, code);
+
+  const above = await tm.start({ cwd: outer, prompt: 'approve above' });
+  await wait(above, 'waiting');
+  // The repository inside gets its own worktree, which runs at once although it lies in the same folder.
+  const inside = await tm.start({ cwd: code, prompt: 'approve inside' });
+  assert.ok(inside.worktree.root.startsWith(outer + path.sep));
+  await wait(inside, 'waiting');
+  // Without Git there is only waiting, and the reason names who is in the way.
+  const data = await tm.start({ cwd: path.join(outer, 'data'), prompt: 'data' });
+  assert.equal(data.status, 'queued');
+  assert.deepEqual(data.queuedFor, { kind: 'folder', id: above.id });
+  const extra = await tm.start({ cwd: dir + '/sessions', addDirs: [path.join(outer, 'data')], prompt: 'extra', worktreeMode: 'queue' });
+  assert.equal(extra.status, 'queued');
+  await tm.stop(extra.id);
+  const reader = await tm.start({ cwd: code, autonomy: 'read', prompt: 'read' });
+  await wait(reader);
+  await tm.stop(above.id);
+  await wait(data);
+
+  // The other way round: the outer folder waits for the repository, not for worktrees or look-alike names.
+  const low = await tm.start({ cwd: path.join(code, 'docs'), prompt: 'approve low' });
+  await wait(low, 'waiting');
+  fs.mkdirSync(path.join(outer, 'code-old'));
+  await wait(await tm.start({ cwd: path.join(outer, 'code-old'), prompt: 'beside' }));
+  tm.send(above.id, 'again');
+  assert.deepEqual(above.queuedFor, { kind: 'folder', id: low.id });
+  await tm.stop(low.id);
+  await wait(above);
+  assert.equal(inside.status, 'waiting', 'its worktree never held anyone up');
+
+  // A worktree made by hand, kept inside its repository.
+  const own = path.join(code, '.local', 'worktrees', 'mine');
+  git(code, 'worktree', 'add', '-q', '-b', 'mine', own);
+  const main = await tm.start({ cwd: code, prompt: 'approve main' });
+  await wait(main, 'waiting');
+  assert.equal(main.worktree, null);
+  const mine = await tm.start({ cwd: own, prompt: 'approve mine' });
+  await wait(mine, 'waiting');
+  assert.equal(mine.cwd, own);
+  // Two folders of one worktree do share files.
+  const part = await tm.start({ cwd: path.join(own, 'docs'), prompt: 'part', worktreeMode: 'queue' });
+  assert.deepEqual(part.queuedFor, { kind: 'folder', id: mine.id });
+});
