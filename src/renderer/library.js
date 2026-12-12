@@ -46,7 +46,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
 
   const pencil = `<span class="session-draft" role="img" aria-label="Unsent draft" title="Unsent draft">${icon('pencil')}</span>`;
   const editing = id => state.view === 'chat' && activeChat() === id;
-  const unsent = id => hasDraft(state.drafts.get(id), state.attach.get(id));
+  const unsent = id => state.draftIds.has(id) || hasDraft(state.drafts.get(id), state.attach.get(id));
 
   // Attachments and send acknowledgments can arrive after switching panes.
   // Keep the sidebar in place, and skip DOM work while typing in the active chat.

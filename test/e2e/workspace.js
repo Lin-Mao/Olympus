@@ -359,6 +359,9 @@ app.once('browser-window-created', (_e, win) => {
     await type(right, 'Right-hand reply');
     await switchTo(1);
     await wait('!' + el(right));
+    const savedDraft = await js(`window.olympus.drafts.read('${a}')`);
+    assert.equal(savedDraft.parts.at(-1).text, 'Edited quote\nsecond line');
+    assert.equal(savedDraft.tail, 'Right-hand reply');
     await switchTo(0);
     await wait(el('#right-composer .draft-quote textarea'));
     assert.equal(await js(el('#right-composer .draft-quote textarea') + '.value'), 'Edited quote\nsecond line');
@@ -406,9 +409,11 @@ app.once('browser-window-created', (_e, win) => {
     assert.equal(await js(el('.pv-tab.active') + '.dataset.rel'), 'Papers/paper.md');
     assert.equal(await exists('#app[data-project-color=sage]'), true);
     await shot('restored');
+    assert.equal(await hasPencil(a), true);
     // The paper stays accessible without reopening A's closed preview.
     await open(a);
     await ready(a);
+    assert.equal(await js(el(left) + '.value'), 'Right-hand reply');
     assert.equal(await exists('#side.open'), false);
     await click('#primary-group [data-rel="Papers/paper.md"] .ws-pick');
     assert.equal(await exists('.pv-tab.active[data-rel="Papers/paper.md"]'), true);

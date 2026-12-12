@@ -9,6 +9,7 @@ import { mountProfile } from './profile.js';
 import { createLive, lasted } from './live.js';
 import { turnMarks } from './turn-marks.js';
 import { mountDraft } from './draft.js';
+import { createDraftStorage } from './draft-storage.js';
 import { showImagePreview } from './image-preview.js';
 import { mountSessionTokens, tokensText } from './session-tokens.js';
 import { quoteSelection } from './quote.js';
@@ -42,6 +43,7 @@ const state = {
   memoryPicks: new Map(),
   memoryNotices: new Map(),
   drafts: new Map(),          // composer key -> ordered quotes, replies and trailing text
+  draftIds: new Set(),        // saved drafts, including unopened conversations
   trees: new Map(),           // conversation id -> { state, files } of its worktree (worktree.js)
   unfolded: new Map(),        // conversation id -> folded lines you opened or closed (steps.js)
   attach: new Map(),          // conversation id (or 'new') -> files waiting to be sent
@@ -132,7 +134,8 @@ const projects = createProjects({
   colorChanged: library.render,
   openArtifacts: () => workspace.showArtifacts(), openNote: (id, project) => workspace.openNote(id, { project }), sessionOptions: () => sessionOptions(state.newConv),
 });
-mountQuickAsk({ api, state, toast, draftChanged: library.draftChanged });
+const draftStorage = createDraftStorage({ api, state, toast, library });
+mountQuickAsk({ api, state, toast, draftChanged: id => draftStorage.changed(id, true) });
 
 function currentProject() {
   return state.view === 'chat' ? state.projectId : null;
@@ -140,6 +143,7 @@ function currentProject() {
 
 function setView(v) {
   const before = state.view;
+  if (before === 'chat' && v !== 'chat') draftStorage.flush(workspace.activeChat());
   if (v !== 'chat') $('.token-details:popover-open')?.hidePopover();
   if ((v === 'live') !== (state.view === 'live')) attempt(() => api.live.watch(v === 'live'));
   state.view = v;
@@ -458,7 +462,8 @@ const eventLoads = new Map();
 function loadEvents(id) {
   if (eventLoads.has(id)) return eventLoads.get(id);
   if (state.events.has(id)) return Promise.resolve();
-  const load = readEvents(id).finally(() => eventLoads.delete(id));
+  const load = Promise.all([readEvents(id), attempt(() => draftStorage.restore(id))])
+    .finally(() => eventLoads.delete(id));
   eventLoads.set(id, load);
   return load;
 }
@@ -502,6 +507,7 @@ function createChatPane(main, pane) {
   }
   async function show(next, force, focus) {
     if (!force && next === tab) return;
+    if (selected !== next?.chat) draftStorage.flush(selected);
     thread?.follow.remember();
     if (next !== tab) find.close(false);
     tab = next;
@@ -772,10 +778,13 @@ function createChatPane(main, pane) {
     const input = $('[data-input]', root);
     lastField = input;
     root.addEventListener('focusin', e => { if (e.target.matches('textarea')) lastField = e.target; });
+    root.addEventListener('focusout', e => {
+      if (!root.contains(e.relatedTarget)) draftStorage.flush(key);
+    });
     const draft = editor = mountDraft(root, state.drafts.get(key), value => {
       if (value) state.drafts.set(key, value);
       else state.drafts.delete(key);
-      library.draftChanged(key);
+      draftStorage.changed(key);
       paintActions(key);
     });
 
@@ -807,6 +816,7 @@ function createChatPane(main, pane) {
         apply: picks => {
           if (Object.keys(picks).length) state.memoryPicks.set(key,picks);
           else state.memoryPicks.delete(key);
+          draftStorage.changed(key);
           mem.classList.toggle('has-choice',state.memoryPicks.has(key));
         },
       });
@@ -930,7 +940,9 @@ function createChatPane(main, pane) {
         return;
       }
       if (!t && nc.autonomy === 'full' && !confirm('Full access turns off all permission checks and the sandbox. Start anyway?')) return;
-      const payload = atts.map(({ name, path, data }) => (path ? { name, path } : { name, data }));
+      if (atts.some(a => a.missing)) return toast('A pasted attachment is missing. Remove it and attach it again.', true);
+      const payload = atts.map(({ name, path, data, stamp }) => (path ? { name, path, stamp } : { name, data }));
+      draftStorage.flush(key);
       sending.add(key);
       if (t && (midTurn || !isBusy(current))) justSent.add(key);
       refreshComposer(key);
@@ -949,12 +961,15 @@ function createChatPane(main, pane) {
         state.memoryPicks.delete(key);
         if (active) $('#composer [data-memory]')?.classList.remove('has-choice');
       }
+      draftStorage.forget(key);
       state.drafts.delete(key);
       for (const a of atts) if (a.thumb) URL.revokeObjectURL(a.thumb);
       const remaining = (state.attach.get(key) || []).filter((a) => !atts.includes(a));
       if (remaining.length) state.attach.set(key, remaining);
       else state.attach.delete(key);
       if (active) editor.clear();
+      if (remaining.length) draftStorage.changed(key, true);
+      else if (!active) library.draftChanged(key);
       renderAttachChips(key);
       if (!t) {
         state.newSessions.delete(nc.projectId);
@@ -1038,8 +1053,8 @@ function createChatPane(main, pane) {
     } else {
       const { parts = [], tail = '' } = state.drafts.get(key) || {};
       state.drafts.set(key, { parts: [{ text: msg.text }, ...parts], tail });
-      library.draftChanged(key);
     }
+    draftStorage.changed(key, true);
   }
 
   // ---------- attachments ----------
@@ -1067,15 +1082,16 @@ function createChatPane(main, pane) {
         if (item.data === null) { toast('Unable to read ' + item.name, true); continue; }
       }
       if (f.type.startsWith('image/')) item.thumb = URL.createObjectURL(f);
+      if (!p && !pasted) item.blob = crypto.randomUUID();
       added.push(item);
     }
     state.attach.set(key, [...(state.attach.get(key) || []), ...added]);
+    draftStorage.changed(key, true);
     renderAttachChips(key);
     if (composerKey() === key && !$('.image-preview[open]')) draftField()?.focus();
   }
 
   function renderAttachChips(key) {
-    library.draftChanged(key);
     const box = $('#composer .att-chips');
     if (!box || composerKey() !== key) return;
     paintActions(key);
@@ -1121,6 +1137,7 @@ function createChatPane(main, pane) {
       b.onclick = () => {
         const [gone] = list.splice(+b.dataset.i, 1);
         if (gone?.thumb) URL.revokeObjectURL(gone.thumb);
+        draftStorage.changed(key, true);
         renderAttachChips(key);
       };
     });
@@ -1131,6 +1148,7 @@ function createChatPane(main, pane) {
         const [item] = list.splice(+b.dataset.text, 1);
         input.setRangeText(item.text, input.selectionEnd, input.selectionEnd, 'end');
         input.dispatchEvent(new Event('input'));   // saves the draft and fits the height
+        draftStorage.flush(key);
         renderAttachChips(key);
         input.focus();
       };
@@ -1497,6 +1515,7 @@ function createChatPane(main, pane) {
       if (!$('#composer')) return;
       const key = composerKey();
       state.attach.set(key, [...(state.attach.get(key) || []), { path: file.path, name: file.name, size: file.size }]);
+      draftStorage.changed(key, true);
       renderAttachChips(key);
       $('#composer [data-input]').focus();
     },
@@ -1566,6 +1585,7 @@ api.tasks.onEvent((id, ev) => {
   workspace.event(id, ev);
 });
 api.tasks.onRemoved((id) => {
+  draftStorage.forget(id);
   state.tasks.delete(id);
   state.events.delete(id);
   for (const a of state.attach.get(id) || []) if (a.thumb) URL.revokeObjectURL(a.thumb);
@@ -1999,6 +2019,7 @@ function setShelf(rows) { state.shelf = new Map(rows.map((a) => [a.id, a])); }
   }
   const tasks = await attempt(() => api.tasks.list()) || [];
   for (const t of tasks) state.tasks.set(t.id, t);
+  state.draftIds = new Set(await attempt(() => api.drafts.list()) || []);
   state.projects = await attempt(() => api.projects.list()) || [];
   state.newConv = makeDraft(null);
   renderAttention();

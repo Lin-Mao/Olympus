@@ -8,6 +8,10 @@ const path = require('path');
 const MAX_BYTES = 200 * 1024 * 1024;
 const PREFIX = '__uploads/';
 
+function attachmentStamp(st) {
+  return [st.ino, st.size, st.mtimeMs].join('/');
+}
+
 function safeName(name) {
   const cleaned = String(name || 'file').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim();
   return cleaned.slice(-120) || 'file';
@@ -30,7 +34,10 @@ function saveUploads(dir, items) {
   for (const it of items.slice(0, 20)) {
     let buf = null;
     if (it.path) {
-      const st = fs.statSync(it.path);
+      const st = fs.statSync(it.path, { throwIfNoEntry: false });
+      if (!st || (it.stamp !== undefined && it.stamp !== attachmentStamp(st))) {
+        throw new Error(`${path.basename(it.path)} changed or is missing. Remove it and attach the current file.`);
+      }
       if (!st.isFile()) throw new Error(`${path.basename(it.path)} is a folder. Attach files, or add the folder to the session.`);
       if (st.size > MAX_BYTES) throw new Error(`${path.basename(it.path)} is larger than 200 MB.`);
       // Kept already: a queued message that was edited.
@@ -63,4 +70,4 @@ function withAttachmentNote(text, files, where) {
   return `${text}\n\n[Attached files (read-only copies):\n${list}\nRead them with your tools. Save anything you make in the working folder.]`;
 }
 
-module.exports = { saveUploads, uploadPath, withAttachmentNote, safeName, PREFIX };
+module.exports = { saveUploads, uploadPath, withAttachmentNote, safeName, PREFIX, attachmentStamp };

@@ -5,6 +5,7 @@ const { Settings, notesFolder } = require('./settings');
 const { resolveInside } = require('./artifacts');
 const { readSources } = require('./projects');
 const { TaskManager } = require('./tasks');
+const { DraftStore } = require('./drafts');
 const { ActivityStore } = require('./activity');
 const { TerminalManager } = require('./terminals');
 const history = require('./history');
@@ -132,6 +133,15 @@ app.whenReady().then(async () => {
   settings = new Settings(dataDir, dev?.defaults);
   activity = new ActivityStore(dataDir);
   tasks = new TaskManager(dataDir, settings, { activity, trashItem: (p) => shell.trashItem(p) });
+  const drafts = new DraftStore(dataDir, tasks);
+  handle('drafts:list', () => drafts.list());
+  handle('drafts:read', id => drafts.read(id));
+  handle('drafts:write', (id, value) => drafts.write(id, value));
+  ipcMain.on('drafts:flush', (event, id, value) => {
+    try { drafts.write(id, value); } catch (err) { console.error('draft:', err.message); }
+    event.returnValue = true;
+  });
+  tasks.on('removed', id => drafts.discard(id));
   quickAsk = new QuickAsk(tasks, settings);
   handle('quick:ask', (agent, text) => quickAsk.ask(agent, text, action => send('quick:web', action)));
   handle('quick:stop', () => quickAsk.stop());
@@ -240,8 +250,9 @@ app.whenReady().then(async () => {
     return ['isolate', 'queue', 'cancel'][response];
   }));
   handle('tasks:worktree', (id, action, token) => tasks.worktreeAction(id, action, token, terms.list()));
-  handle('tasks:send', (id, text, attachments, memory) => tasks.send(id, text, attachments, memory));
-  handle('tasks:steer', (id, message) => tasks.steer(id, message));
+  handle('tasks:send', (id, text, attachments, memory) => drafts.submit(id, () => tasks.send(id, text, attachments, memory)));
+  handle('tasks:steer', (id, message) => message.pendingId
+    ? tasks.steer(id, message) : drafts.submit(id, () => tasks.steer(id, message)));
 
   handle('workspace:browse', (id, options) => browse(tasks, id, options));
   handle('workspace:stamp', (id, rel) => fileStamp(tasks, id, rel));
