@@ -67,6 +67,17 @@
   outline: 2px solid white;
 }
 #app[data-project-color] .ws-tab.active { box-shadow: 0 1px 3px #0002; }
+#app[data-project-color] .ws-layout {
+  background: #00000025;
+  --pane-outline-opacity: .8;
+  & button { color: white; }
+  & button[aria-pressed=false]:enabled:hover { background: #ffffff24; }
+  & button[aria-pressed=true] {
+    background: light-dark(var(--bg), var(--project-folder));
+    color: light-dark(var(--project-bar), var(--bg));
+  }
+  & button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+}
 #app[data-project-color] #explorer { background: var(--project-panel); border-color: var(--project-line); }
 #app[data-project-color] .chat-pane {
   & :is(.chat-head,.chat-facts) { background: var(--project-panel); border-color: var(--project-line); }

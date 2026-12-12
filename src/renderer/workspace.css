@@ -31,7 +31,7 @@ body:not(.in-workspace) #rail [data-ws=rail] {display:none}
 .ws-layout .icon-btn {width:34px;height:26px;padding:0}
 .ws-layout .icon-btn[aria-pressed=true] {color:var(--codex);background:var(--bg);box-shadow:0 1px 3px #0002,0 0 0 1px #00000008}
 .ws-layout .ui-ico {width:20px;height:20px;fill:currentColor;stroke:none}
-.ws-layout [data-ws=left] rect:last-child,.ws-layout [data-ws=right] rect:first-child {fill:none;stroke:currentColor;stroke-width:1.5;opacity:.57}
+.ws-layout [data-ws=left] rect:last-child,.ws-layout [data-ws=right] rect:first-child {fill:none;stroke:currentColor;stroke-width:1.5;opacity:var(--pane-outline-opacity,.57)}
 .ws-tabs {display:flex;gap:3px;min-width:0;flex:1;overflow-x:auto;scrollbar-width:none}
 .ws-tab {display:flex;align-items:center;position:relative;flex:0 0 auto;min-width:0;max-width:min(200px,100%);border-radius:7px;gap:2px;height:32px;padding-right:4px;color:var(--text-2);border:1px solid transparent;cursor:grab}
 .ws-tab:hover {background:var(--bg-3)}

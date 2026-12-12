@@ -135,10 +135,30 @@ async function drive(win) {
   assert.equal(await js(`${$('.project-colors [aria-pressed=true]')}.textContent`), 'Default');
   await js(`window.draftInput = ${$('#composer [data-input]')}`);
   // Preview every swatch without writing anything, then cancel.
-  const previewColors = () => js(`[...document.querySelectorAll('.project-colors button')].map(b => {
-    b.dispatchEvent(new PointerEvent('pointermove'));
-    return getComputedStyle(document.querySelector('.ws-head')).backgroundColor;
-  })`);
+  const previewColors = async () => {
+    const samples = await js(`[...document.querySelectorAll('.project-colors button')].map(b => {
+      b.dispatchEvent(new PointerEvent('pointermove'));
+      const layout = document.querySelector('.ws-layout');
+      const active = layout.querySelector('[aria-pressed=true]');
+      return {
+        name: b.textContent, bar: getComputedStyle(layout.closest('.ws-head')).backgroundColor,
+        swatch: getComputedStyle(b, '::before').backgroundColor,
+        track: getComputedStyle(layout).backgroundColor,
+        icon: getComputedStyle(active.querySelector('svg')).fill,
+        surface: getComputedStyle(active).backgroundColor,
+        idle: getComputedStyle(layout.querySelector('[aria-pressed=false]:enabled')).color,
+      };
+    })`);
+    const dark = nativeTheme.shouldUseDarkColors;
+    const [standard, ...colored] = samples;
+    for (const sample of colored) {
+      assert.notEqual(sample.track, standard.track, sample.name);
+      assert.equal(sample.idle, 'rgb(255, 255, 255)', sample.name);
+      assert.equal(dark ? sample.surface : sample.icon, sample.swatch, sample.name);
+      assert.equal(dark ? sample.icon : sample.surface, standard.surface, sample.name);
+    }
+    return samples.map(s => s.bar);
+  };
   const bars = await previewColors();
   assert.equal(new Set(bars).size, 13);
   assert.equal((await js('window.olympus.projects.list()'))[0].color, undefined);
