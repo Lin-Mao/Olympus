@@ -421,6 +421,11 @@ app.once('browser-window-created', (_e, win) => {
     await wait(el('#side .pv-tab[data-rel="report.html"]'));
     await wait('!' + el('#c-del') + '?.disabled');
     const actions = await js("[...document.querySelectorAll('.chat-actions button')].map(b => [b.getAttribute('aria-label'), b.textContent.trim(), !!b.querySelector('svg')])");
+    // A button's own padding once pushed wide icons off the middle of narrow buttons.
+    assert.deepEqual(await js(`[...document.querySelectorAll('button')].filter(b => b.matches('.icon-btn') && b.getClientRects().length && b.querySelector('svg') && !b.textContent.trim()).flatMap(b => {
+      const a = b.getBoundingClientRect(), c = b.querySelector('svg').getBoundingClientRect();
+      return Math.abs(c.x + c.width / 2 - a.x - a.width / 2) > .6 || Math.abs(c.y + c.height / 2 - a.y - a.height / 2) > .6 ? [b.title || b.className] : [];
+    })`), []);
     assert.deepEqual(actions, [['Archive', '', true], ['Delete…', '', true]]);
     const aside = await selected();
     await click('#c-archive');
