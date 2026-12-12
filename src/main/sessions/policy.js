@@ -11,6 +11,10 @@ const SESSION_PROMPT = [
   'For a visual deliverable prefer self-contained HTML. Previews can load scripts and styles from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh.',
 ].join(' ');
 
+// Claude Code knows this by itself. Codex would wait for the command, or never mention it again.
+const BACKGROUND_PROMPT = 'When the user asks to run something in the background, start the command, leave it running in its session and end your turn with a short note. '
+  + 'Do not wait or poll for it, and do not detach it with & or nohup. Olympus sends you the result when it finishes, also after your turn.';
+
 function normalizeLevel(level, fallback = 'ask') {
   return LEVELS.includes(level) ? level : fallback;
 }
@@ -42,7 +46,7 @@ function claudePermissionMode(task) { return claudeOptions(task).permissionMode;
 function codexPolicy(task) {
   const level = normalizeLevel(task.autonomy);
   const write = { type: 'workspaceWrite', writableRoots: task.addDirs || [], networkAccess: false };
-  const base = { developerInstructions: instructions(task) };
+  const base = { developerInstructions: level === 'read' ? instructions(task) : `${instructions(task)}\n\n${BACKGROUND_PROMPT}` };
   switch (level) {
     case 'read': return { ...base, approvalPolicy: 'never', sandbox: 'read-only', sandboxPolicy: { type: 'readOnly', networkAccess: true }, approvalsReviewer: 'user' };
     case 'full': return { ...base, approvalPolicy: 'never', sandbox: 'danger-full-access', sandboxPolicy: { type: 'dangerFullAccess' }, approvalsReviewer: 'user' };

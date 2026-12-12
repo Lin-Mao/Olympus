@@ -16,7 +16,7 @@ A local desktop workspace for Claude Code and Codex, built around long-running c
 
 Each conversation keeps one agent process for as long as you talk to it. **Send**, **Stop** and **Queue** share one button. While a turn is running, an empty composer shows the stop square. Adding text or an attachment switches it to **Queue**. Enter queues the follow-up and ⌘Enter (Ctrl+Enter on Windows and Linux) steers the current turn. Esc stops work or cancels a queued start without clearing your draft or pending messages. Click a queued message to edit it in the message box. When the agent asks for permission or needs an answer, respond in the conversation. An idle agent is put to sleep after an hour and wakes with the full conversation on your next message.
 
-A command the agent leaves running after its reply is shown as **Running in the background** in the chat header. You can go on talking meanwhile. Stop ends the current turn with its own command and leaves earlier ones running. Archiving the session, switching it to or from read only, or continuing it in a terminal would end them, so Olympus asks first. If Claude Code or Codex has deleted its own record of a conversation, Olympus goes on from the messages it kept and says so.
+A command the agent leaves running after its reply is shown as **Running in the background** in the chat header. You can go on talking meanwhile, and the agent reports by itself when it is over. If a message of yours is waiting, the result goes along with it. A report uses some of your plan, like any reply, and nothing goes on once Olympus quits. Stop ends the current turn with its own command and leaves earlier ones running. Archiving the session, switching it to or from read only, or continuing it in a terminal would end them, so Olympus asks first. If Claude Code or Codex has deleted its own record of a conversation, Olympus goes on from the messages it kept and says so.
 
 Sending a message moves it to the top of the conversation and leaves room below for the work. When that no longer fits, the view follows the current step. A reply taller than the screen stops at its start. Scroll up to stop following; the round ↓ button goes back to the end and shows a dot when something new has arrived.
 
@@ -209,6 +209,7 @@ npx electron test/e2e/notes.js --out=/tmp/n  # notes on their page and as tabs, 
 npx electron test/e2e/workspace.js --out=/tmp/workspace  # tabs, file tree, pinning and session switching
 npx electron test/e2e/window.js  # closing, crashing and reopening the window while sessions and terminals go on, and quitting
 npx electron test/e2e/titles.js  # scripted topic changes, visible titles and alias search
+node test/e2e/codex-background.js  # background commands and their reports, real Codex against local simulated replies
 npx electron test/e2e/stable.js --out=/tmp/s   # your text, caret and selection while a turn ends, formulas, memory use, long text
 npx electron test/e2e/preview.js --out=/tmp/y  # conversations, preview pane, versions, attachments, isolation
 ```

@@ -3,6 +3,7 @@
 const { providerArgs } = require('../memory-context');
 const { codexTool, unavailable } = require('./memory-tool');
 const { EventEmitter } = require('events');
+const fs = require('fs');
 const crypto = require('crypto');
 const { CodexRpc } = require('./codex-rpc');
 const { codexPolicy } = require('./policy');
@@ -14,7 +15,31 @@ const shellCommand = (s) => {
   return (m ? m[2] : s || 'Command').trim();
 };
 
+const OUTPUT = 6000;   // characters of a finished command's output that Codex is given
 const hash = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
+
+const TAIL = 2 * 1024 * 1024;
+
+// Whether Codex was given anything after a command ended: its output, or the notice that it is over.
+// Its own log says so, the app server does not. file: that log, id: the command. Null: cannot tell yet.
+function heardOf(file, id, turn) {
+  const size = fs.statSync(file).size;
+  const length = Math.min(size, TAIL);
+  const bytes = Buffer.alloc(length);
+  const fd = fs.openSync(file, 'r');
+  try { fs.readSync(fd, bytes, 0, length, size - length); } finally { fs.closeSync(fd); }
+  let ended = false, over = false;
+  for (const line of bytes.toString('utf8').split('\n')) {
+    let x;
+    try { x = JSON.parse(line); } catch { continue; }
+    const p = x.payload || {};
+    if (x.type === 'event_msg' && p.type === 'item_completed' && p.item?.type === 'CommandExecution' && p.item.id === id) ended = true;
+    // Not the note that the turn was stopped, which nobody has read yet.
+    else if (ended && x.type === 'response_item' && (/_output$/.test(p.type) || ['user', 'developer'].includes(p.role)) && !line.includes('<turn_aborted>')) return true;
+    else if (x.type === 'event_msg' && ['task_complete', 'turn_aborted'].includes(p.type) && p.turn_id === turn) over = true;
+  }
+  return over ? !ended : null;   // not in the part that was read: a lot came after it
+}
 
 function joinText(parts) {
   return (Array.isArray(parts) ? parts : []).map((p) => (typeof p === 'string' ? p : p?.text || '')).filter(Boolean).join('\n');
@@ -92,6 +117,7 @@ class CodexSession extends EventEmitter {
     this.usage = null;
     this.closed = false;
     this.commands = new Map(); // item id -> { label, turn }: commands that have not finished. Codex can leave them running
+    this.ended = [];   // commands that ended in this turn, and that Codex may not have heard of
   }
 
   get background() { return !this.closed && this.commands.size > 0; }
@@ -100,10 +126,38 @@ class CodexSession extends EventEmitter {
 
   // A command that goes on after its turn. Codex says when it finishes, also between turns.
   track(method, item = {}) {
+    // Codex gets what it ran before this together with the output of this.
+    if (method === 'item/started' && ['commandExecution', 'fileChange', 'mcpToolCall', 'webSearch'].includes(item.type)) this.ended = [];
     if (item.type !== 'commandExecution') return;
     if (method === 'item/started') this.commands.set(item.id, { label: shellCommand(item.command).split('\n')[0].slice(0, 120), turn: this.turnId });
-    else if (method !== 'item/completed' || !this.commands.delete(item.id) || this.turnActive) return;
+    else {
+      const command = this.commands.get(item.id);
+      if (method !== 'item/completed' || !command) return;
+      this.commands.delete(item.id);
+      const result = { id: item.id, turn: command.turn, command: shellCommand(item.command).slice(0, 2000), exitCode: item.exitCode ?? null, durationMs: item.durationMs ?? null, output: (item.aggregatedOutput || '').slice(-OUTPUT) };
+      if (this.turnActive) { this.ended.push(result); return; }
+      if (!command.stopped) this.tellFinished([result]);
+    }
     if (!this.turnActive) this.tellBackground();
+  }
+
+  tellFinished(results) { this.emit('finished', results.map(({ command, exitCode, durationMs, output }) => ({ command, exitCode, durationMs, output }))); }
+
+  // After a turn: what ended while Codex was already writing its last words.
+  async checkEnded(turn, stopped) {
+    const ended = this.ended.filter((c) => !(stopped && c.turn === turn));
+    this.ended = [];
+    const missed = [];
+    for (const c of ended) {
+      let heard = null;
+      for (let i = 0; i < 4 && heard === null; i++) {
+        if (i) await new Promise((r) => setTimeout(r, 100));
+        try { heard = heardOf(this.log, c.id, turn); } catch { break; }
+      }
+      // Unknown: one of this turn was most likely waited for.
+      if (!(heard ?? c.turn === turn)) missed.push(c);
+    }
+    if (missed.length && !this.closed) this.tellFinished(missed);
   }
 
   async start() {
@@ -140,6 +194,7 @@ class CodexSession extends EventEmitter {
       }
     } else r = await rpc.call('thread/start', params, 30000);
     this.threadId = r?.thread?.id || this.task.sessionId;
+    this.log = r?.thread?.path;
     // A conversation that goes on keeps the instructions it began with, whatever is passed here: see instruct().
     this.told = this.resuming ? this.task.told : hash(p.developerInstructions);
     this.model = r?.model;
@@ -250,10 +305,12 @@ class CodexSession extends EventEmitter {
       if (t.status === 'interrupted') { isError = true; text = 'Stopped.'; }
       this.emit('event', { kind: 'result', text, isError });
       this.mapper.lastMessage = '';
+      const turn = this.turnId;
       this.turnActive = false;
       this.turnId = null;
       this.tellBackground();
       this.emit('turnEnd', { isError, text, interrupted: t.status === 'interrupted' });
+      if (this.ended.length) this.checkEnded(turn, t.status === 'interrupted');
       return;
     }
     this.track(method, p.item);
@@ -338,6 +395,7 @@ class CodexSession extends EventEmitter {
     this.cancelPending();
     const turn = this.turnId;
     if (!turn || this.closed) return;
+    for (const c of this.commands.values()) if (c.turn === turn) c.stopped = true;   // nothing to report about these
     try { await this.rpc.call('turn/interrupt', { threadId: this.threadId, turnId: turn }, 10000); } catch { /* finished already */ }
     // Codex stops thinking but lets the command run on. Stop means both. What an earlier turn left running stays.
     if (![...this.commands.values()].some((c) => c.turn === turn)) return;

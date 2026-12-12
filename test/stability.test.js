@@ -323,6 +323,91 @@ test('Codex: a command that outlives its turn is background work, and Stop ends 
   assert.equal(s.background, false);
 });
 
+test('Codex reports a background command when it is over, or with your next message', async (t) => {
+  const tm = manager(t, { maxParallel: 1 });
+  const result = (output) => [{ command: 'make', exitCode: 1, durationMs: 90000, output }];
+  const task = tm.create({ prompt: 'one', agent: 'codex' });
+  await until(() => task.status === 'done');
+  const s = last();
+  s.emit('finished', result('first result'));
+  await until(() => task.turns === 2 && task.status === 'done');
+  assert.match(s.sent[1], /From Olympus, not the user[\s\S]*\$ make\nExit code 1 after 90 s[\s\S]*first result/);
+  assert.deepEqual(texts(tm, task.id, 'user'), ['one'], 'not shown as something you wrote');
+  assert.equal(task.finished, undefined);
+
+  // Waits for a free place like any other turn, and goes with your message if that comes first.
+  const other = tm.create({ prompt: 'slow other' });
+  await working(other);
+  s.emit('finished', result('second result'));
+  assert.equal(task.status, 'queued');
+  tm.send(task.id, 'and now?');
+  await until(() => task.turns === 3 && task.status === 'done');
+  assert.match(s.sent[2], /second result[\s\S]*and now\?$/);
+  await sleep(80);
+  assert.equal(s.sent.length, 3, 'told once');
+
+  // A cancelled report is kept for the next message, also in another process.
+  tm.send(other.id, 'slow more');
+  await until(() => other.status === 'running');
+  s.emit('finished', result('third result'));
+  await tm.stop(task.id);
+  assert.equal(task.status, 'stopped');
+  await until(() => other.status === 'done');
+  await sleep(80);
+  assert.equal(s.sent.length, 3);
+  const later = tm.load();
+  t.after(() => later.stopAll());
+  later.send(task.id, 'hello');
+  await until(() => later.get(task.id).turns === 4 && later.get(task.id).status === 'done');
+  assert.match(last().sent[0], /third result[\s\S]*hello$/);
+});
+
+test('Codex: only what it has not heard of is reported', async (t) => {
+  const log = path.join(temp(t), 'rollout.jsonl');
+  const write = (...rows) => fs.appendFileSync(log, rows.map(([type, payload]) => `${JSON.stringify({ type, payload })}\n`).join(''));
+  const rpc = new Rpc();
+  const call = rpc.call.bind(rpc);
+  rpc.call = async (method, params) => { const r = await call(method, params); if (r.thread) r.thread.path = log; return r; };
+  const s = await codex(rpc);
+  const told = [];
+  s.on('finished', (list) => told.push(...list.map((c) => c.command)));
+  const over = (id, command) => {
+    rpc.emit('notification', 'item/completed', { threadId: 'thr', item: { type: 'commandExecution', id, command, exitCode: 0, durationMs: 5, aggregatedOutput: 'out' } });
+    write(['event_msg', { type: 'item_completed', item: { type: 'CommandExecution', id } }]);
+  };
+  const finish = async (turn, status) => {
+    write(['event_msg', { type: status ? 'turn_aborted' : 'task_complete', turn_id: turn }]);
+    ended(rpc, turn, status);
+    await sleep(30);
+  };
+  await s.send('waited for');
+  item(rpc, 'started', 'a', 'a'); over('a', 'a');
+  write(['response_item', { type: 'custom_tool_call_output' }]);
+  await finish('turn-1');
+  assert.deepEqual(told, []);
+
+  await s.send('ends during the last words, then between turns');
+  item(rpc, 'started', 'b', 'b'); item(rpc, 'started', 'c', 'c');
+  over('b', 'b');
+  await finish('turn-2');
+  assert.deepEqual(told, ['b']);
+  over('c', 'c');
+  assert.deepEqual(told, ['b', 'c']);
+
+  await s.send('leaves one');
+  item(rpc, 'started', 'd', 'd');
+  await finish('turn-3');
+  await s.send('stopped, with one of its own');
+  item(rpc, 'started', 'e', 'e');
+  over('d', 'd');
+  await s.interrupt();
+  write(['response_item', { type: 'message', role: 'user', content: [{ text: '<turn_aborted>' }] }]);
+  await finish('turn-4', 'interrupted');
+  over('e', 'e');
+  await sleep(30);
+  assert.deepEqual(told, ['b', 'c', 'd'], 'what Stop ended is not news');
+});
+
 test('Codex is told once when its instructions change, because a conversation keeps its first ones', async () => {
   let rpc = new Rpc();
   let s = await codex(rpc, { projectContext: 'Rules of One' });

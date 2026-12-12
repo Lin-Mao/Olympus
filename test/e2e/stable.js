@@ -89,6 +89,13 @@ async function drive(win) {
   await waitFor(`document.querySelector('.chat-facts .left-running')?.textContent.includes('Running in the background')`);
   assert.equal(await js(`document.querySelector('.left-running').title`), 'npm run build');
 
+  // Its report is a reply of its own, without a message you never wrote.
+  const bubbles = `document.querySelectorAll('#chat-timeline .ev.user').length`, replies = `document.querySelectorAll('#chat-timeline .ev.text').length`;
+  const [wrote, read] = [await js(bubbles), await js(replies)];
+  session.emit('finished', [{ command: 'npm run build', exitCode: 0, durationMs: 61000, output: 'built' }]);
+  await waitFor(`${replies} === ${read + 1} && !document.querySelector('#chat-timeline .working')`);
+  assert.equal(await js(bubbles), wrote);
+
   // Formulas.
   const rich = ['The norm $\\|x\\|_2$ stays below $\\frac{a}{b}$, from $5 to $10.', '$$\n\\sum_{i=1}^{n} \\frac{x_i^2}{\\sqrt{1 + \\alpha_i}} = \\int_0^1 f(t)\\,dt\n$$', 'A broken one: $\\frac{a$ stays as written.',
     '1. Install:\n   ```sh\n   npm install\n   ```\n2. Run it, see https://example.com/docs。', '> - quoted\n> - list'].join('\n\n');

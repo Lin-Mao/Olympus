@@ -184,7 +184,10 @@ test('policy maps levels to each CLI', () => {
   assert.ok(read.tools.includes('WebSearch') && read.tools.includes('Read'));
   assert.ok(!read.tools.includes('Bash') && !read.tools.includes('Write'));
   assert.equal(claudeOptions({ ...task, autonomy: 'ask' }).tools, undefined);
-  assert.equal(claudeOptions(task).append, codexPolicy(task).developerInstructions);
+  // Only Codex has to be told that results of background commands come to it.
+  const extra = codexPolicy(task).developerInstructions.replace(claudeOptions(task).append, '');
+  assert.match(extra, /^\n\nWhen the user asks to run something in the background/);
+  assert.equal(codexPolicy({ ...task, autonomy: 'read' }).developerInstructions, read.append);
   assert.ok(read.append.includes(claudeOptions(task).append));
   assert.strictEqual(codexPolicy({ ...task, autonomy: 'ask' }).approvalPolicy, 'untrusted');
   assert.strictEqual(codexPolicy({ ...task, autonomy: 'auto' }).approvalsReviewer, 'auto_review');
