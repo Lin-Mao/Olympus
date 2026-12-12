@@ -24,6 +24,7 @@ const LANGUAGES = [
 
 const node = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
 
+const checkbox = Annotation.define();
 class Box extends WidgetType {
   constructor(on, at) { super(); Object.assign(this, { on, at }); }
   eq(o) { return o.on === this.on && o.at === this.at; }
@@ -34,7 +35,7 @@ class Box extends WidgetType {
     box.tabIndex = -1;
     box.onmousedown = (e) => {
       e.preventDefault();   // the cursor stays where you are writing
-      view.dispatch({ changes: { from: this.at + 1, to: this.at + 2, insert: this.on ? ' ' : 'x' } });
+      view.dispatch({ changes: { from: this.at + 1, to: this.at + 2, insert: this.on ? ' ' : 'x' }, annotations: checkbox.of(true) });
     };
     box.onclick = (e) => e.preventDefault();
     return box;
@@ -159,12 +160,12 @@ const colors = HighlightStyle.define([
 
 const outside = Annotation.define();   // a change that comes from the file, not from typing
 
-// change(view, state, typed): after every step, so the caller can keep the state and save the text.
-// image(path): a URL for a picture of the note. pasted(file): keeps a picture, returns its path.
+// Checkbox changes save normally but don't promote a preview tab.
+// The note owns an image paste even if the editor switches tabs before it finishes.
 export function noteState(text, { change, image, pasted }) {
   const pictures = EditorView.domEventHandlers({
-    paste: (e, view) => keep(view, e, e.clipboardData, view.state.selection.main.from, view.state.selection.main.to),
-    drop: (e, view) => { const at = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.doc.length; return keep(view, e, e.dataTransfer, at, at); },
+    paste: (e, view) => keep(e, e.clipboardData, view.state.selection.main.from, view.state.selection.main.to),
+    drop: (e, view) => { const at = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.doc.length; return keep(e, e.dataTransfer, at, at); },
     mousedown: (e) => {
       const url = (e.metaKey || e.ctrlKey) && e.target.closest?.('.note-link')?.dataset.url;
       if (!url || !/^(https?:|mailto:|www\.)/i.test(url)) return false;
@@ -172,29 +173,20 @@ export function noteState(text, { change, image, pasted }) {
       return true;
     },
   });
-  function keep(view, event, data, from, to) {
+  function keep(event, data, from, to) {
     const files = [...(data?.files || [])].filter((f) => f.type.startsWith('image/'));
     if (!files.length) return false;
     event.preventDefault();
-    (async () => {
-      for (const file of files) {
-        const path = await pasted(file);
-        if (!path) return;
-        const size = view.state.doc.length;
-        [from, to] = [Math.min(from, size), Math.min(to, size)];
-        const start = view.state.doc.lineAt(from);
-        const insert = `${from > start.from ? '\n' : ''}![](${path})\n`;
-        view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true });
-        from = to = from + insert.length;
-      }
-    })();
+    pasted(files, from, to);
     return true;
   }
   return EditorState.create({ doc: text, extensions: [
     history(), drawSelection(), EditorView.lineWrapping, placeholder('Write something…'), pictures, endFence, live(image), syntaxHighlighting(colors),
     keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
     markdown({ base: markdownLanguage, codeLanguages: LANGUAGES }),
-    EditorView.updateListener.of((u) => change(u.view, u.state, u.docChanged && !u.transactions.some((tr) => tr.annotation(outside)))),
+    EditorView.updateListener.of(u => change(u.view, u.state,
+      u.docChanged && !u.transactions.some(tr => tr.annotation(outside)),
+      u.transactions.some(tr => tr.annotation(checkbox)))),
   ] });
 }
 

@@ -834,6 +834,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     if (quick && input.key === 'w') quick.requestClose();
     if (!w || quick || input.key === 'n' || $('.modal-back, #model-pop, .image-preview[open]')) return;
     if (state.view !== 'chat') {
+      if (input.key === 'w' && state.view === 'notes') { notes().close(); return; }
       if (input.key === 'w') { window.close(); return; }
       setView('chat');
     }

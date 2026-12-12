@@ -2,6 +2,7 @@
 // so it does not matter where you write. Files and what is known about them: src/main/notes.js.
 import { uiIcon } from './preview.js';
 import { createNoteList, noteLabels } from './note-list.js';
+import { createNoteTabs } from './note-tabs.js';
 
 const SAVE_MS = 400;
 const LAST = 'olympus.notes.last';
@@ -12,7 +13,6 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
   const views = new Set();
   const pictures = new Map();  // path -> data: URL
   let editor = null;           // note-editor.js, once a note is opened
-  let current = null;          // the note on the page
 
   // ---------- documents ----------
 
@@ -35,6 +35,28 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
     return attempt(() => api.notes.addImage(file.type, data));
   }
 
+  async function pasteImages(doc, files, from, to) {
+    if (page.id === doc.id && state.view === 'notes') tabs.retain(doc.id);
+    doc.pasting++;
+    try {
+      for (const file of files) {
+        const path = await pasted(file);
+        if (!path || docs.get(doc.id) !== doc) return;
+        const text = doc.state.doc;
+        from = Math.min(from, text.length);
+        to = Math.min(to, text.length);
+        const insert = `${from > text.lineAt(from).from ? '\n' : ''}![](${path})\n`;
+        const change = { changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true };
+        if (doc.view) doc.view.dispatch(change);
+        else { doc.state = doc.state.update(change).state; doc.dirty = true; }
+        from = to = from + insert.length;
+      }
+    } finally {
+      doc.pasting--;
+      if (!doc.view && docs.has(doc.id)) { await save(doc); leave(doc.id); }
+    }
+  }
+
   const loading = new Map();
   function load(id) {
     if (docs.has(id)) return Promise.resolve(docs.get(id));
@@ -45,13 +67,14 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
     editor ||= await import('./note-editor.js');
     const note = await attempt(() => api.notes.read(id));
     if (!note) return null;
-    const doc = { id, title: note.title, base: note.hash, dirty: false, saving: null, view: null };
+    const doc = { id, title: note.title, base: note.hash, dirty: false, saving: null, view: null, pasting: 0 };
     doc.state = editor.noteState(note.text, {
-      image, pasted,
-      change(view, next, typed) {
+      image, pasted: (files, from, to) => pasteImages(doc, files, from, to),
+      change(view, next, typed, checkbox) {
         if (view !== doc.view) return;   // a hidden view still has older text
         doc.state = next;
         if (!typed) return;
+        if (!checkbox && page.id === id && state.view === 'notes') tabs.retain(id);
         doc.dirty = true;
         clearTimeout(doc.timer);
         doc.timer = setTimeout(() => save(doc), SAVE_MS);
@@ -87,7 +110,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
     const run = ++fresh;
     const catalog = await api.notes.catalog().catch(() => null);
     if (!catalog || run !== fresh) return;
-    const before = state.notes.get(current);
+    const before = state.notes.get(tabs.current);
     state.noteGroups = catalog.groups;
     state.notes = new Map(catalog.rows.map((r) => [r.id, r]));
     for (const doc of [...docs.values()]) {
@@ -103,21 +126,20 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
       if (doc.view) doc.view.dispatch(change); else doc.state = doc.state.update(change).state;
     }
     if (run !== fresh) return;
-    const row = state.notes.get(current);
-    const moved = state.view === 'notes' && row && before?.id === current
+    const previous = tabs.current;
+    tabs.reconcile();
+    const row = state.notes.get(tabs.current);
+    const moved = state.view === 'notes' && row && before?.id === row.id
       && (before.groupId !== row.groupId || before.pinned !== row.pinned);
     if (moved) list.reveal(row);
-    if (state.view === 'notes' && !row) {
-      const next = list.first(localStorage.getItem(LAST));
-      if (current || next) await select(next);
-    }
+    if (state.view === 'notes' && previous !== tabs.current) await select(tabs.current || list.first());
     await projectsChanged();
     if (moved) list.scrollTo(row.id);
     changed();
   }
   function projectsChanged() {
     for (const v of views) v.paint();
-    if (state.view === 'notes') return list.draw();
+    if (state.view === 'notes') { tabs.draw(); return list.draw(); }
   }
   api.notes.onUpdate(refresh);
   window.addEventListener('focus', refresh);
@@ -125,9 +147,9 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
   // A new note without a word in it is gone once you turn away from it.
   async function leave(id) {
     const doc = docs.get(id);
-    if (!id || inTab(id) || (state.view === 'notes' && current === id)) return;
+    if (!id || inTab(id) || (state.view === 'notes' && tabs.current === id)) return;
     if (doc) await save(doc);
-    if (doc?.state.doc.length) return;
+    if (doc?.pasting || doc?.state.doc.length) return;
     if (await api.notes.leave(id).catch(() => false)) docs.delete(id);
   }
 
@@ -159,6 +181,12 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
       <div class="note-paper"><input class="note-title" aria-label="Title" autocomplete="off" spellcheck="false"><div class="note-text"></div></div>`;
     const $ = (s) => box.querySelector(s);
     const title = $('.note-title');
+    const paper = $('.note-paper');
+    if (page) {
+      paper.id = 'notes-paper';
+      paper.onscroll = () => { if (doc && paper.clientHeight) doc.pageTop = paper.scrollTop; };
+      title.oninput = () => { if (doc) tabs.retain(doc.id); };
+    }
     const pin = $('[data-pin]');
     let view = null, doc = null, wanted = null, focusNext = false;
 
@@ -196,7 +224,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
       view ||= editor.noteView($('.note-text'));
       doc.view = view;
       view.setState(doc.state);
-      $('.note-paper').scrollTop = 0;
+      paper.scrollTop = page ? doc.pageTop || 0 : 0;
       paint();
       if (focusNext) focusText();
     }
@@ -229,7 +257,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
     };
     pin.onclick = () => attempt(() => api.notes.pin(doc.id, !state.notes.get(doc.id)?.pinned));
     if (page) $('[data-beside]').onclick = () => beside(doc.id);
-    $('[data-more]').onclick = (e) => list.noteMenu(e, doc.id, false);
+    $('[data-more]').onclick = (e) => list.noteMenu(e, doc.id, false, page);
     const self = { show: showNote, paint, focus: focusText, get id() { return doc?.id; } };
     views.add(self);
     return self;
@@ -250,19 +278,42 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
   el.innerHTML = `<aside class="notes-side"></aside><main class="notes-main"></main>
     <div class="notes-empty" hidden><p>Ideas, to-dos, things to come back to.</p><p class="muted">Only for you: notes are never sent to an agent.</p><button class="btn primary" data-new>New note</button></div>`;
   const page = createView(el.querySelector('.notes-main'), { page: true });
+  const bar = document.createElement('div');
+  bar.className = 'note-tabs';
+  bar.hidden = true;
+  bar.setAttribute('role', 'tablist');
+  bar.setAttribute('aria-label', 'Open notes');
+  el.querySelector('.note-bar').prepend(bar);
+  const tabs = createNoteTabs({ bar, state, project, select: selectTab, close });
   const list = createNoteList({
-    api, state, el, modal, attempt, ago, project, beside, entries, add, select, current: () => current,
+    api, state, el, modal, attempt, ago, project, beside, entries, add, select, current: () => tabs.current,
+    isKept: tabs.isKept,
   });
 
-  async function select(id, focus) {
-    const before = current;
-    current = id || null;
-    if (id) localStorage.setItem(LAST, id);
-    el.querySelector('.notes-empty').hidden = !!current;
-    el.querySelector('.notes-main').hidden = !current;
-    await page.show(current, focus);
+  async function select(id, focus, keep = false) {
+    if (id && !state.notes.has(id)) return;
+    const before = page.id;
+    if (id) {
+      tabs.open(id, keep);
+      localStorage.setItem(LAST, id);
+    } else tabs.draw();
+    el.querySelector('.notes-empty').hidden = !!id;
+    el.querySelector('.notes-main').hidden = !id;
+    await page.show(id, focus);
     await list.draw();
-    if (before && before !== current) leave(before);
+    if (before && before !== id) leave(before);
+  }
+  async function selectTab(id, keep) {
+    list.reveal(state.notes.get(id));
+    await select(id, true, keep);
+    if (id && id === tabs.current) list.scrollTo(id);
+  }
+  function close(id = tabs.current) {
+    if (!id) return;
+    const active = id === tabs.current;
+    tabs.remove(id);
+    if (active) selectTab(tabs.current);
+    else tabs.draw();
   }
   async function add(groupId = list.selectedGroup()) {
     const id = await create(null, groupId);
@@ -275,13 +326,14 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
   // The page came up: the note you had last, or the newest.
   async function enter() {
     await refresh();
-    const id = list.first(current, localStorage.getItem(LAST));
+    if (state.view !== 'notes') return;
+    const id = tabs.current || list.first(localStorage.getItem(LAST));
     await select(id, true);
   }
   return {
-    createView, create, refresh, enter, add, leave, projectsChanged,
-    exit: () => { const id = current; current = null; page.show(null); leave(id); },
-    open: (id) => { list.reveal(state.notes.get(id)); current = id; localStorage.setItem(LAST, id); show(); },
+    createView, create, refresh, enter, add, leave, projectsChanged, close,
+    exit: () => { const id = page.id; page.show(null); leave(id); },
+    open: (id) => { list.reveal(state.notes.get(id)); tabs.open(id); show(); },
     find: list.find,
     entries,
   };

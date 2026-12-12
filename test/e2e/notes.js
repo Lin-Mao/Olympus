@@ -121,13 +121,17 @@ app.once('browser-window-created', (_e, win) => {
       await wait(`matchMedia('(prefers-color-scheme: ${theme})').matches`);
       const palette = await js(`
         const dot = $('.note-row.on .note-source');
-        const fill = () => getComputedStyle(dot, '::before').backgroundColor;
-        const before = fill();
+        const tabDot = $('.note-tab.active .note-source');
+        const fill = el => getComputedStyle(el, '::before').backgroundColor;
+        const before = fill(dot);
         const folder = getComputedStyle($('.project-row .project-fold svg')).fill;
         const colors = ['', ...${JSON.stringify(Object.keys(require('../../src/project-colors.mjs').projectColors))}];
-        const allColors = colors.map(color => { dot.dataset.projectColor = color; return fill(); });
-        dot.dataset.projectColor = 'sage';
-        return [before, folder, new Set(allColors).size];
+        const allColors = colors.map(color => {
+          dot.dataset.projectColor = tabDot.dataset.projectColor = color;
+          return fill(dot) === fill(tabDot) && fill(dot);
+        });
+        dot.dataset.projectColor = tabDot.dataset.projectColor = 'sage';
+        return [before, folder, new Set(allColors.filter(Boolean)).size];
       `);
       assert.equal(palette[0], palette[1]);
       assert.equal(palette[2], 13);
@@ -181,6 +185,118 @@ app.once('browser-window-created', (_e, win) => {
     assert.deepEqual(trashed, ['From outside.md']);
   }
 
+  async function checkNoteTabs() {
+    const tabs = () => js("return all('.note-tab').map(t=>t.querySelector('.note-pick span').textContent)");
+    const shown = name => wait(`$('.notes-main .note-title').value===${JSON.stringify(name)} && !$('.notes-main').hidden`);
+    const open = async name => { await js(`${row(name)}.click()`); await shown(name); };
+    const double = async target => js(`const b=${target}; b.click(); await new Promise(done=>setTimeout(done,60));
+      if(!b.isConnected) throw Error('Double-click target changed');
+      b.click(); b.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,detail:2}))`);
+    const shortcut = () => wc.send('app:shortcut', { key:'w', shiftKey:false });
+    await js("const f=$('.note-filter'); f.value=''; f.dispatchEvent(new Event('change'))");
+    await wait(row('读书'));
+    // Start without kept tabs. Closing the last one must leave the window and files alone.
+    const before = files();
+    const initial = await tabs();
+    for (let i = 0; i < initial.length; i++) await click('.note-close');
+    await wait("$('.notes-empty').hidden===false");
+    assert.deepEqual(await tabs(), []);
+    assert.deepEqual(files(), before);
+    fs.writeFileSync(path.join(folder, '消融实验.md'), '下一组实验\n\n- [ ] 复查基线\n\n' + '实验数据\n'.repeat(90));
+    fs.writeFileSync(path.join(folder, '投稿计划.md'), '确定截稿时间\n');
+    await wait(row('投稿计划'));
+    await open('读书');
+    assert.ok(await js("return $('.note-tabs').hidden"));
+    await double(row('Control group'));
+    await shown('Control group');
+    assert.deepEqual(await tabs(), ['Control group']);
+    await open('投稿计划');
+    await open('消融实验');
+    assert.deepEqual(await tabs(), ['Control group','消融实验']);
+    assert.equal(await js("return getComputedStyle($('.note-tab.temporary .note-pick span')).fontStyle"), 'italic');
+    await js("$('.notes-main .note-box').dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}))");
+    await until(() => read('消融实验.md').includes('[x]'));
+    await click('.notes-main [data-pin]');
+    await wait("$('.notes-main [data-pin]').ariaPressed==='true'");
+    assert.ok(await js("return !!$('.note-tab.active.temporary')"));
+    await double("$('.note-tab.temporary .note-pick')");
+    assert.equal(await js("return $('.note-tab.temporary')"), null);
+    await js("$('.notes-main .note-paper').scrollTop=450");
+    await sleep(140);
+    await open('投稿计划');
+    await click('.note-tab:nth-child(2) .note-pick');
+    await shown('消融实验');
+    await sleep(100);
+    assert.ok(await js("return Math.abs($('.notes-main .note-paper').scrollTop - 450)<5"), 'reading position restored');
+    await click('[data-view=settings]');
+    await click('[data-view=notes]');
+    await shown('消融实验');
+    await sleep(100);
+    assert.ok(await js("return Math.abs($('.notes-main .note-paper').scrollTop - 450)<5"), 'reading position after leaving Notes');
+    assert.deepEqual(await tabs(), ['Control group','消融实验','投稿计划']);
+    await click('.note-tab.temporary .note-pick');
+    await shown('投稿计划');
+    await shot('tabs-light');
+    nativeTheme.themeSource='dark';
+    await wait("matchMedia('(prefers-color-scheme: dark)').matches");
+    await shot('tabs-dark');
+    nativeTheme.themeSource='light';
+    const size = win.getSize();
+    win.setSize(900, 600);
+    await wait('innerWidth===900');
+    await wait(`$('.note-tab.active').getBoundingClientRect().right <= $('.note-tabs').getBoundingClientRect().right+1`);
+    await shot('tabs-narrow');
+    await js(`const b=${row('读书')}.closest('.note-item').querySelector('.note-options'); b.click();
+      all('.ws-menu button').find(el=>el.textContent==='Keep Open').click()`);
+    await shown('读书');
+    await open('投稿计划');
+    await wait('$(".note-tabs").scrollWidth>$(".note-tabs").clientWidth');
+    await wait(`$('.note-tab.active').getBoundingClientRect().right <= $('.note-tabs').getBoundingClientRect().right+1`);
+    await click('.note-tab:nth-child(3) .note-close');
+    await shown('投稿计划');
+    win.setSize(...size);
+    await wait('innerWidth>900');
+    await js("$('.notes-main .cm-content').focus()");
+    await type('待办');
+    await wait("!$('.note-tab.temporary')");
+    await until(() => read('投稿计划.md').includes('待办'));
+    await js(`const source=$('.note-tab:last-child'), target=$('.note-tab'), dt=new DataTransfer();
+      for(const [node,type] of [[source,'dragstart'],[target,'dragover'],[target,'drop'],[source,'dragend']])
+        node.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:dt,clientX:target.getBoundingClientRect().left+2}))`);
+    const kept = ['投稿计划','Control group','消融实验'];
+    assert.deepEqual(await tabs(), kept);
+    await open('读书');
+    const loaded = new Promise(resolve => wc.once('did-finish-load', resolve));
+    wc.reload(); await loaded; await wait("$('.project-toggle')");
+    await click('[data-view=notes]');
+    await wait("all('.note-tab').length===3");
+    assert.deepEqual(await tabs(), kept);
+    await open('读书');
+    await click('.notes-main [data-more]');
+    await js("all('.ws-menu button').find(b=>b.textContent==='Keep Open').click()");
+    await wait("!$('.note-tab.temporary')");
+    shortcut();
+    await wait("all('.note-tab').length===3");
+    assert.deepEqual(await tabs(), kept);
+    assert.ok(files().includes('读书.md'));
+    // A paste can finish after switching away. It must stay with the note where it started.
+    await shown('消融实验');
+    const original = read('Control group.md');
+    await js(`const png=await new Promise(done=>document.createElement('canvas').toBlob(done));
+      const clip=new DataTransfer(); clip.items.add(new File([png],'result.png',{type:'image/png'}));
+      $('.notes-main .cm-content').dispatchEvent(new ClipboardEvent('paste',{clipboardData:clip, bubbles:true, cancelable:true}));
+      ${row('Control group')}.click()`);
+    await shown('Control group');
+    await until(() => read('消融实验.md').includes('![](assets/image-'));
+    assert.equal(read('Control group.md'),original);
+    fs.renameSync(path.join(folder,'投稿计划.md'),path.join(folder,'新计划.md'));
+    await wait("$('.note-tab .note-pick span').textContent==='新计划'");
+    fs.unlinkSync(path.join(folder,'消融实验.md'));
+    await wait("all('.note-tab').length===2");
+    assert.deepEqual(await tabs(), ['新计划','Control group']);
+    await shown('Control group');
+  }
+
   async function run() {
     wc.debugger.attach('1.3');
     await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });   // the window itself never takes focus
@@ -194,6 +310,7 @@ app.once('browser-window-created', (_e, win) => {
     await wait(`document.activeElement === $('${PAGE} .note-title')`);
     assert.equal(await js(`return $('${PAGE} .note-title').placeholder`), 'Untitled');
     await type('读书 list');
+    assert.ok(await js("return !$('.note-tabs').hidden && !!$('.note-tab.active:not(.temporary)')"));
     await press('Enter');
     await until(() => files().join() === '读书 list.md');
     await type('# Heading'); await press('Enter');
@@ -381,8 +498,9 @@ app.once('browser-window-created', (_e, win) => {
     wc.reload();
     await until(() => read('Control group.md').endsWith('last words'), 'flushed');
     await checkGroups();
+    await checkNoteTabs();
     assert.deepEqual(errors, []);
-    console.log('Notes, groups, 42px rows, project colors, tabs, terminals, outside edits, pictures, Chinese input and recovery passed.');
+    console.log('Notes, groups, 42px rows, project colors, preview and kept tabs, terminals, outside edits, pictures, Chinese input and recovery passed.');
   }
   wc.once('did-finish-load', () => run().then(() => app.exit(0), async err => { console.error(err); console.error('PAGE', errors); await shot('failure').catch(() => {}); app.exit(1); }));
 });
