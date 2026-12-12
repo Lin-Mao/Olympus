@@ -121,7 +121,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
             <span class="project-name">${esc(p.name)}</span>
             ${waiting ? `<span class="needs">${waiting}</span>` : ''}
           </button>
-          <button class="library-action" data-action="page" title="Project page" aria-label="Project page · ${esc(p.name)}">•••</button>
+          <button class="library-action" data-action="menu" title="Project options" aria-label="Project options · ${esc(p.name)}" aria-haspopup="menu">•••</button>
         </div>
         ${expanded ? `<div class="project-children">${members.map((t) => row(t)).join('') ||
           '<button class="empty-project" data-action="new">+ New session</button>'}</div>` : ''}
@@ -279,7 +279,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     switch (action) {
       case 'create': return pages().create();
       case 'projects': return showProjects();
-      case 'page': return newSession(pid);   // where its new sessions start
+      case 'menu': return projectMenu(e.target, pid);
       case 'workspace': folded.delete(pid); return openProject(pid);
       case 'fold':
         if (folded.has(pid)) folded.delete(pid); else folded.add(pid);
@@ -291,12 +291,13 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       case 'edit': return editSession(state.tasks.get(id) || state.terms.get(id).info);
     }
   };
-  // Everything here is also on the project's page.
+  // The same from the dots and from a right-click. The page is where its new sessions start.
+  const projectMenu = (at, pid) => pages().openMenu(at, pid, [['Project page', () => newSession(pid)]]);
   list.oncontextmenu = (e) => {
     const pid = e.target.closest('.project-row')?.closest('[data-project]').dataset.project;
     if (!pid) return;
     e.preventDefault();
-    pages().openMenu({ x: e.clientX, y: e.clientY }, pid, [['Project page', () => newSession(pid)]]);
+    projectMenu({ x: e.clientX, y: e.clientY }, pid);
   };
   return { render, reveal, draftChanged, project, options, editSession, summaryLabel, refreshSummary };
 }
