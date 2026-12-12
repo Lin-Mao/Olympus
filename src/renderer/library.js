@@ -291,8 +291,9 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       case 'edit': return editSession(state.tasks.get(id) || state.terms.get(id).info);
     }
   };
-  // The same from the dots and from a right-click. The page is where its new sessions start.
-  const projectMenu = (at, pid) => pages().openMenu(at, pid, [['Project page', () => newSession(pid)]]);
+  // The same from the dots and from a right-click. New sessions start on the project's page, so both
+  // lead there: one for what you want to do, one for where you want to go.
+  const projectMenu = (at, pid) => pages().openMenu(at, pid, [['New session', () => newSession(pid)], ['Project page', () => newSession(pid)]]);
   list.oncontextmenu = (e) => {
     const pid = e.target.closest('.project-row')?.closest('[data-project]').dataset.project;
     if (!pid) return;

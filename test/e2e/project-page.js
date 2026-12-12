@@ -189,6 +189,12 @@ async function drive(win) {
   await doIn('instructions'); await fill('#project-instructions', 'Answer in Chinese.'); await shot('2-instructions'); await ok();
   await doIn('knowledge'); await fill('#project-notes', 'Use 64 experts.'); await ok();
   await waitFor(`document.querySelector('.page-about').textContent.includes('Background')`);
+  // New session is the first entry, and puts the cursor in the message box of a page that is open already.
+  await js('document.activeElement.blur()');
+  await click('.project-block [data-action=menu]');
+  assert.deepEqual((await texts('.ws-menu button')).slice(0, 2), ['New session', 'Project page']);
+  await pick('New session');
+  await waitFor(`document.activeElement === ${$('#composer [data-input]')}`);
   assert.deepEqual((await texts('.page-about button')).slice(0, 2), ['InstructionsEdit', 'KnowledgeBackgroundEdit']);
   assert.equal(await js(`${$('#composer [data-input]')}.value`), 'Unsent question');
   const [p] = await js('window.olympus.projects.list()');

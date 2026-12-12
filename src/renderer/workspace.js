@@ -308,6 +308,8 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     enter(projectId);
     const tab = w.openChat(id, group);
     render(false, !found);
+    // It may be on screen already, and then drawing does not move the cursor there.
+    if (id === 'new') focusTab(tab.group);
     if (!found) return;
     await loadEvents(id);
     if (w.current(tab.group) === tab) panes[tab.group].chat.find.show(found.query, 'e' + found.at);
