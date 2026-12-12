@@ -9,6 +9,7 @@ function registerMemory({ tasks, models, getEnv, resolveAgents, handle, send, ge
   store.on('change', scope => send('memory:changed', scope));
   tasks.on('remembered', (id, result) => send('memory:saved', id, result));
   handle('memory:list', scope => store.list(scope));
+  handle('memory:pendingCounts', () => store.pendingCounts());
   handle('memory:affected', id => store.affectedBy(id));
   handle('memory:change', (scope, stamp, action) => {
     if (action.source) {

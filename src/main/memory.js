@@ -283,6 +283,18 @@ class MemoryStore extends EventEmitter {
     return result;
   }
 
+  // The settings tab needs counts, never the contents of unrelated projects.
+  pendingCounts() {
+    const counts = {};
+    for (const scope of ['user', ...this.projects.items.map(p => p.id)]) {
+      try {
+        const n = this.read(scope).pending.length;
+        if (n) counts[scope] = n;
+      } catch { /* Opening that scope will show its read error. Other scopes still work. */ }
+    }
+    return counts;
+  }
+
   list(scope) {
     const doc = this.read(scope);
     return {
@@ -316,7 +328,18 @@ class MemoryStore extends EventEmitter {
         } else if (op === 'rewrite') {
           const p = doc.pending.find(x => x.id === id);
           if (!p) throw Error('This suggestion no longer exists.');
-          p.content = safeText(cmd.content, 2400);
+          if (p.action !== 'edit' || stale(doc, p)) throw Error('Refresh and review the latest version.');
+          if (cmd.content !== undefined) p.content = safeText(cmd.content, 2400);
+          // A new suggestion has no saved access rules. Changing its proposed
+          // settings must not activate it or widen access to existing entries.
+          if (cmd.allowed !== undefined || cmd.core !== undefined) {
+            if (p.ids.length) throw Error('Change access on the saved memory instead.');
+            if (cmd.allowed !== undefined) {
+              if (!PROVIDERS.includes(cmd.allowed)) throw Error('Choose a provider.');
+              p.allowed = cmd.allowed;
+            }
+            if (typeof cmd.core === 'boolean') p.core = cmd.core;
+          }
         } else if (op === 'add') {
           const value = fields(cmd);
           const duplicate = doc.items.find(m => !m.arch && m.allowed === value.allowed && same(m.content, value.content));

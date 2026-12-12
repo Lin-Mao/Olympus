@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld('olympus', {
   },
   info: () => call('app:info'),
   memory: {
+    pendingCounts: () => call('memory:pendingCounts'),
     list: scope => call('memory:list', scope),
     affected: id => call('memory:affected', id),
     change: (scope, stamp, action) => call('memory:change', scope, stamp, action),

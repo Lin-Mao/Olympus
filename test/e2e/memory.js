@@ -83,6 +83,8 @@ app.once('browser-window-created', (_e, win) => {
   };
   const scope = JSON.stringify(projects[0].id);
   const contents = () => js('window.olympus.memory.list(' + scope + ')');
+  const badge = n => wait(el('#mm-count') + (n ? '.textContent === "' + n + '"' : '.hidden'));
+  const listShare = () => js('document.querySelector("#mm-results .list").offsetWidth / document.querySelector("#mm-results .split").clientWidth');
   async function run() {
     nativeTheme.themeSource = 'light';
     await wait(el(task));
@@ -95,6 +97,7 @@ app.once('browser-window-created', (_e, win) => {
     assert.equal(saved.items.length, 1);
     assert.equal(saved.items[0].allowed, 'Claude');
     await settings();
+    await badge(0);
     await action('add');
     await type('[name=heading]', '工作区与文件预览');
     await type('[name=content]', '新文件跟随来源会话。固定后，切换会话时继续显示。');
@@ -136,6 +139,33 @@ app.once('browser-window-created', (_e, win) => {
     await shot('review');
     await action('back');
     await waitUI('#mm-results .row');
+    await badge(1);
+    await action('pick');
+    assert.ok(await exists('#mm-results .suggestion[aria-current=true]'));
+    assert.ok(await exists('.inline-review .diff.old'));
+    assert.ok(Math.abs(await listShare() - .30) < .005);
+    await js("document.querySelector('.mm-divider').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))");
+    assert.ok(Math.abs(await listShare() - .31) < .005);
+    const grip = await js(`(() => {
+      const r = document.querySelector('.mm-divider').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    wc.debugger.attach('1.3');
+    try {
+      for (const type of ['mousePressed', 'mouseMoved', 'mouseReleased']) {
+        await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type, x: grip.x + (type === 'mousePressed' ? 0 : 42), y: grip.y,
+          button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1,
+        });
+      }
+    } finally { wc.debugger.detach(); }
+    await click('#mm-results .row:not(.suggestion)');
+    assert.ok(Math.abs(await listShare() - .36) < .01, 'dragged width survives changing rows');
+    await action('pick');
+    await js("document.querySelector('.mm-divider').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
+    assert.ok(Math.abs(await listShare() - .30) < .005);
+    await shot('review-inline');
+    await click('#mm-results .row:not(.suggestion)');
     await shot('library');
     nativeTheme.themeSource = 'dark';
     await click('[data-value=Context]');
@@ -144,6 +174,7 @@ app.once('browser-window-created', (_e, win) => {
     await click('[data-review]');
     await action('batch');
     await waitUI('#mm-results .row');
+    await badge(0);
     await action('undo');
     await waitUI('[data-do=review]');
     await action('settings');
@@ -162,9 +193,36 @@ app.once('browser-window-created', (_e, win) => {
     await waitUI('.review-item');
     assert.equal(await js("document.querySelectorAll('.review-item').length"), 6);
     await action('back');
-    assert.ok(await exists('#mm-results .empty'));
+    await waitUI('.inline-review');
+    assert.equal(await js('document.querySelectorAll("#mm-results .suggestion").length'), 6);
+    await badge(7);
+    await wait("!document.querySelector('#toast.show')");
+    assert.equal(await js(el('#mm-scopes .scopepick .mm-count') + '.textContent'), '6');
+    await shot('review-new-dark');
+    await action('revise');
+    await type('.inline-review textarea', 'Reviewed in the current project.');
+    await action('save-revision');
+    await waitUI('.inline-review .new span');
+    await action('core');
+    await waitUI('.inline-review [data-do=core][aria-pressed=true]');
+    await click('.inline-review [data-do=agent][data-value=Codex]');
+    await waitUI('.inline-review [data-value=Codex][aria-pressed=true]');
+    const research = () => js('window.olympus.memory.list(' + JSON.stringify(projects[1].id) + ')');
+    assert.equal((await research()).items.length, 0);
+    await action('accept');
+    await badge(6);
+    await waitUI('.inline-review');
+    const entry = (await research()).items[0];
+    assert.deepEqual([entry.content, entry.core, entry.allowed], ['Reviewed in the current project.', true, 'Both']);
+    await action('dismiss');
+    await badge(5);
+    await waitUI('.inline-review');
+    await action('undo');
+    await badge(6);
+    await waitUI('.inline-review');
     await action('personal');
     await waitUI('.empty');
+    assert.equal(await js(el('#mm-scopes .scopepick .mm-count') + '.textContent'), '6');
     await js(
       "(()=>{const s=document.querySelector('#mm-project'); s.value=" +
         scope +
@@ -172,10 +230,14 @@ app.once('browser-window-created', (_e, win) => {
     );
     await waitUI('#mm-results .row');
     win.setSize(820, 720);
+    await js("document.querySelector('.settings').style.maxWidth = '610px'");
     await sleep(180);
     await action('pick');
+    assert.equal(await js(el('.split .list') + '.offsetWidth'), 0);
+    assert.ok(await js(el('.inline-review') + '.offsetWidth > 0'));
     assert.ok(await js("document.querySelector('#mm-browser').scrollWidth<=document.querySelector('#mm-browser').clientWidth+1"));
     await action('backList');
+    await js("document.querySelector('.settings').style.maxWidth = ''");
     win.setSize(1400, 900);
     await sleep(150);
     await type('#mm-search', 'Queued');
@@ -231,6 +293,51 @@ app.once('browser-window-created', (_e, win) => {
     await settings();
     await waitUI('#mm-results .row');
     assert.equal((await contents()).items[0].content, 'Use clear colors for Live.');
+    // After the last suggestion in this project, the tab finds another pending scope.
+    await badge(6);
+    await action('dismiss');
+    await badge(5);
+    await waitUI('.detail');
+    assert.equal(await js(el('#mm-project') + '.value'), projects[0].id);
+    await click('.settings-tabs [data-tab=Memory]');
+    await waitUI('.inline-review');
+    assert.equal(await js(el('#mm-project') + '.value'), projects[1].id);
+    await action('personal');
+    await waitUI('.empty');
+    fs.writeFileSync(exportPath, '## 阅读偏好\n\n保留英文术语，用中文解释图表。');
+    await action('import');
+    await waitUI('.review-item');
+    await action('back');
+    await waitUI('.inline-review');
+    await badge(6);
+    assert.equal(await js(el('[data-do=personal] .mm-count') + '.textContent'), '1');
+    await js('window.confirm = () => { window.personalConfirmation = true; return false; }; void 0');
+    await action('accept');
+    assert.equal(await js('window.personalConfirmation'), true);
+    const personal = await js("window.olympus.memory.list('user')");
+    assert.deepEqual([personal.pending.length, personal.items.length], [1, 0]);
+    assert.equal((await research()).pending.length, 5);
+    // A chat's Review link must open its suggestion, even with other scopes pending.
+    await switchTo(0);
+    await wait(el(task));
+    const fake = require('../fixtures/fake-session');
+    await type(task, 'slow 确认预览布局', true);
+    await wait(el('#chat-timeline .working'));
+    const reply = fake.created.at(-1).turn;
+    reply.replyText = '好的。\n<olympus-memory>{"heading":"论文阅读 APP：恢复阅读位置","content":"重新打开论文时，回到上次阅读的页码和缩放比例。独立窗口中的阅读位置单独保存。"}</olympus-memory>';
+    await wait(el('[data-view-memory]') + '?.textContent === "Review"');
+    await click('[data-view-memory]');
+    await waitUI('.inline-review .source');
+    await badge(7);
+    assert.ok(await js(el('#mm-main .bottom') + '.getBoundingClientRect().bottom <= ' + el('#settings-main') + '.getBoundingClientRect().bottom'));
+    assert.equal(await js(el('#mm-project') + '.value'), projects[0].id);
+    assert.equal(await js(el('.inline-review h2') + '.textContent'), '论文阅读 APP：恢复阅读位置');
+    assert.equal(await js(el('[data-do=personal] .mm-count') + '.textContent'), '1');
+    nativeTheme.themeSource = 'light';
+    await wait("!document.querySelector('#toast.show')");
+    await shot('review-chat');
+    await action('source');
+    await wait(el('#chat-timeline [data-memory-jump]'));
     assert.deepEqual(errors, []);
     console.log('Memory settings, versions, provider filtering, review, undo, context, selection and reload passed.');
   }

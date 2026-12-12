@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs');
-const { MemoryStore } = require('../src/main/memory');
+const { MemoryStore, propose } = require('../src/main/memory');
 const { memoryPlan, collect, parseSuggestion, directRequest, managedEnv, providerArgs } = require('../src/main/memory-context');
 const { MemoryReviewer } = require('../src/main/memory-review');
 const { TaskManager } = require('../src/main/tasks');
@@ -26,6 +26,33 @@ function setup(t) {
   });
   return { dir, tasks, task, config, store, projectId, other, add, write };
 }
+
+test('review counts expose only totals, and editing a suggestion does not activate it', t => {
+  const { store, projectId, other, write, task } = setup(t);
+  const value = { heading: 'Reader', content: 'Restore reading position', type: 'file', core: false, allowed: 'Claude' };
+  const suggest = (scope, entry, ids = []) => store.edit(scope, store.read(scope).stamp,
+    doc => propose(doc, entry, ids, [], 'Check the wording.'));
+  assert.deepEqual(store.pendingCounts(), {});
+  suggest(projectId, value);
+  suggest('user', { ...value, heading: 'Language' });
+  assert.deepEqual(store.pendingCounts(), { user: 1, [projectId]: 1 });
+  const { id } = store.list(projectId).pending[0];
+  assert.throws(() => write({ op: 'rewrite', id, allowed: 'Unknown' }), /provider/);
+  assert.throws(() => write({ op: 'rewrite', id, content: 'wrong project' }, other), /no longer exists/);
+  const revised = write({ op: 'rewrite', id, core: true, allowed: 'Both', content: 'Restore the last page.' });
+  assert.equal(revised.items.length, 0);
+  assert.equal(memoryPlan(store, task, 'Reader', {}).eligible.length, 0);
+  const accepted = write({ op: 'review', ids: [id], accept: true }).items[0];
+  assert.deepEqual([accepted.allowed, accepted.core, accepted.content], ['Both', true, 'Restore the last page.']);
+  assert.deepEqual(store.pendingCounts(), { user: 1 });
+  suggest(projectId, { ...accepted, content: 'Restore zoom too.' }, [accepted.id]);
+  const update = store.list(projectId).pending[0];
+  assert.throws(() => write({ op: 'rewrite', id: update.id, core: false }), /saved memory/);
+  write({ op: 'review', ids: [update.id], accept: false });
+  assert.deepEqual(store.pendingCounts(), { user: 1 });
+  write({ op: 'undo' });
+  assert.deepEqual(store.pendingCounts(), { user: 1, [projectId]: 1 });
+});
 
 test('separate Markdown scopes, stable IDs, safe contents and stale editor detection', t => {
   const { dir, tasks, store, projectId, add, write, other } = setup(t);
