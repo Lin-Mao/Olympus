@@ -78,7 +78,9 @@ Read-only sessions can run alongside writers. Scheduling compares real paths acr
 
 ### Notes
 
-**Notes** at the bottom of the sidebar lists all notes and edits them in place. In a project, **+** → **Note** writes one in a tab, beside a chat if you like. Both show the same note. Olympus remembers the project a note was started in and lists it on that project's page; there are no folders to choose.
+**Notes** at the bottom of the sidebar lists all notes and edits them in place. In a project, **+** → **Note** writes one in a tab, beside a chat if you like. Both show the same note. Olympus remembers the project a note was started in and lists it on that project's page. The colored dot and name below the title identify the source project.
+
+Use the folder-plus button to create an optional group. Drag a note to a group or use its **•••** menu. Click a group to fold it, drag its heading to reorder it, or use the group menu to rename it, create a note inside it or delete the group. Deleting a group keeps every note. **All groups** lets you filter the list. A new note starts ungrouped unless you create it in a specific group. Pinned notes appear once at the top and show their home group. Unpinning returns them there. Grouping leaves both the source project and the Markdown file in place.
 
 Markdown is drawn as you type: headings, bold, lists, quotes, links (⌘-click to open), code blocks and pasted pictures. `- [ ]` and `* [ ]` make to-dos you can tick. The signs show only where the cursor is, and text you did not touch is saved as it was. Notes save on their own. A new note you leave empty is not kept, and deleted ones go to the Trash.
 

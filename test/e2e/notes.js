@@ -66,6 +66,121 @@ app.once('browser-window-created', (_e, win) => {
   const lines = box => js(`return all('${box} .cm-line').map(l => l.textContent)`);
   const add = async (kind, group = '#primary-group') => { await click(`${group} [data-ws=new]`); await wait(`$('.add-menu [data-add=${kind}]')`); await click(`.add-menu [data-add=${kind}]`); };
 
+  async function checkGroups() {
+    const section = name => `all('.note-group').find(g => g.querySelector('.note-fold span').textContent === '${name}')`;
+    const action = async name => {
+      const b = `all('.ws-menu button').find(b => b.textContent === '${name}')`;
+      await wait(b);
+      await js(`${b}.click()`);
+    };
+    const create = async name => {
+      await click('.notes-side [data-new-group]');
+      await wait("document.activeElement === $('.note-group-name')");
+      await type(name);
+      await press('Enter');
+      await wait(section(name));
+    };
+    const drag = async (from, to) => js(`
+      const source = ${from}, target = ${to}, dt = new DataTransfer();
+      const fire = (el,type) => el.dispatchEvent(new DragEvent(type, {bubbles:true, cancelable:true, dataTransfer:dt,
+        clientY:target.getBoundingClientRect().top+2}));
+      fire(source,'dragstart'); fire(target,'dragover'); fire(target,'drop'); fire(source,'dragend');
+    `);
+    await wait("$('.project-toggle') && !$('.modal-back')");
+    await click('[data-view=notes]');
+    await wait(row('Control group'));
+    const original = read('Control group.md');
+    await create('Follow up');
+    await create('Ideas');
+    await drag(row('Control group'), section('Follow up') + ".querySelector('.note-fold')");
+    await wait(`${section('Follow up')}.querySelector('.note-row b')?.textContent==='Control group'`);
+    await drag(section('Ideas') + ".querySelector('.note-fold')", section('Follow up'));
+    await wait("$('.note-group .note-fold span').textContent === 'Ideas'");
+    await js(`${section('Ideas')}.querySelector('.note-group-menu').click()`);
+    await action('Rename group…');
+    await wait("document.activeElement === $('.note-group-name')");
+    await type('Research');
+    await press('Enter');
+    await wait(section('Research'));
+    await js(`${row('Control group')}.click()`);
+    await wait(`$('${PAGE} .note-title').value==='Control group'`);
+    await click(PAGE + ' [data-pin]');
+    await wait(`$('.note-row.on .note-home')?.textContent==='Follow up'`);
+    await click('.note-row.on + .note-options');
+    await action('Research');
+    await wait("$('.note-row.on .note-home')?.textContent==='Research'");
+    assert.deepEqual(await js(`return [all('.note-row b').filter(b=>b.textContent==='Control group').length,
+      $('.note-row.on .note-source').textContent, $('.note-row.on').closest('section').dataset.group]`), [1, 'AWS Sonic IR', 'pinned']);
+    // Changing the project color should update the source dot in place, even on the global page.
+    await js("$('.project-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))");
+    await action('Project color');
+    await action('Sage');
+    await wait("$('.note-row.on .note-source[data-project-color=sage]')");
+    for (const theme of ['light', 'dark']) {
+      nativeTheme.themeSource = theme;
+      await wait(`matchMedia('(prefers-color-scheme: ${theme})').matches`);
+      const palette = await js(`
+        const dot = $('.note-row.on .note-source');
+        const fill = () => getComputedStyle(dot, '::before').backgroundColor;
+        const before = fill();
+        const folder = getComputedStyle($('.project-row .project-fold svg')).fill;
+        const colors = ['', ...${JSON.stringify(Object.keys(require('../../src/project-colors.mjs').projectColors))}];
+        const allColors = colors.map(color => { dot.dataset.projectColor = color; return fill(); });
+        dot.dataset.projectColor = 'sage';
+        return [before, folder, new Set(allColors).size];
+      `);
+      assert.equal(palette[0], palette[1]);
+      assert.equal(palette[2], 13);
+    }
+    const size = win.getSize();
+    win.setSize(900, 600);
+    await wait('innerWidth === 900');
+    assert.ok(await js("return all('.notes-side header,.note-row,.note-group-head,.notes-main .note-bar').every(n => n.scrollWidth <= n.clientWidth + 1)"));
+    await shot('groups-dark-narrow');
+    win.setSize(...size);
+    nativeTheme.themeSource = 'light';
+    await wait('innerWidth > 900');
+    await js(`${section('Follow up')}.querySelector('.note-group-menu').click()`);
+    await action('New note in group');
+    await wait(`document.activeElement === $('${PAGE} .note-title')`);
+    await type('Work Tasks'); await press('Enter');
+    await type('Do not include this excerpt');
+    await until(() => read('Work Tasks.md') === 'Do not include this excerpt');
+    await wait(`${section('Follow up')}.querySelector('.note-row b')?.textContent==='Work Tasks'`);
+    const layout = () => js(`return all('.note-row').map(r => {
+      const rect = r.getBoundingClientRect();
+      return [rect.height, r.querySelector('b').getBoundingClientRect().top - rect.top,
+        r.querySelector('.note-top span').getBoundingClientRect().top - rect.top,
+        r.nextElementSibling.getBoundingClientRect().top - rect.top];
+    })`);
+    const metrics = await layout();
+    assert.ok(metrics.length >= 3 && metrics[0][0] === 42);
+    for (const m of metrics) assert.deepEqual(m, metrics[0]);
+    assert.equal(await js(`return ${row('Work Tasks')}.querySelector('.note-meta').textContent`), '');
+    await shot('groups');
+    await js(`${section('Follow up')}.querySelector('.note-fold').click()`);
+    await wait(`!${row('Work Tasks')}`);
+    const loaded = new Promise(resolve => wc.once('did-finish-load', resolve));
+    wc.reload(); await loaded;
+    await wait("$('.project-toggle')");
+    await click('[data-view=notes]');
+    await wait(`${section('Follow up')}?.querySelector('.note-fold').ariaExpanded==='false'`);
+    assert.deepEqual(await js("return all('.note-fold span').map(x=>x.textContent)"), ['Pinned','Research','Follow up','Ungrouped']);
+    await js(`${row('Control group')}.click()`);
+    await wait(`$('${PAGE} .note-title').value==='Control group'`);
+    await click(PAGE + ' [data-pin]');
+    await wait(`${section('Research')}.querySelector('.note-row b')?.textContent==='Control group'`);
+    assert.equal(read('Control group.md'), original);
+    await js(`const filter=$('.note-filter'); filter.value=${section('Follow up')}.dataset.group; filter.dispatchEvent(new Event('change'))`);
+    await wait(`all('.note-row').length===1 && ${row('Work Tasks')}`);
+    await js(`${section('Follow up')}.querySelector('.note-group-menu').click()`);
+    await action('Delete group…');
+    await click('.modal [data-ok]');
+    await wait(`${section('Ungrouped')}?.textContent.includes('Work Tasks')`);
+    assert.equal(read('Work Tasks.md'), 'Do not include this excerpt');
+    assert.deepEqual(trashed, ['From outside.md']);
+  }
+
   async function run() {
     wc.debugger.attach('1.3');
     await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });   // the window itself never takes focus
@@ -92,11 +207,12 @@ app.once('browser-window-created', (_e, win) => {
     const text = '# Heading\nplain **bold** text\n* [ ] 第一条\n* [ ] 第二条\n';
     await until(() => read('读书 list.md').trimEnd() === text.trimEnd(), 'saved as written: ' + JSON.stringify(read('读书 list.md')));
     assert.deepEqual((await lines(PAGE)).slice(0, 4), ['Heading', 'plain bold text', ' 第一条', ' 第二条']);
-    await wait(`${row('读书 list')}.textContent.includes('2 to do')`);
-    // A box changes one character; the list counts it.
+    await wait(`${row('读书 list')}.title.includes('2 to do')`);
+    assert.equal(await js(`return ${row('读书 list')}.textContent.includes('Heading')`), false);
+    // The count remains available on hover without taking up a line.
     await js(`$('${PAGE} .note-box').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))`);
     await until(() => read('读书 list.md').includes('* [x] 第一条\n* [ ] 第二条'));
-    await wait(`${row('读书 list')}.textContent.includes('1 to do') && $('${PAGE} .note-done')`);
+    await wait(`${row('读书 list')}.title.includes('1 to do') && $('${PAGE} .note-done')`);
     await press('z', 'KeyZ', 4);
     await until(() => read('读书 list.md').includes('* [ ] 第一条'), 'undo');
 
@@ -264,8 +380,9 @@ app.once('browser-window-created', (_e, win) => {
     await type(' last words');
     wc.reload();
     await until(() => read('Control group.md').endsWith('last words'), 'flushed');
+    await checkGroups();
     assert.deepEqual(errors, []);
-    console.log('Notes page, tabs, plus menu, terminals as tabs, outside edits, pictures, Chinese input and recovery passed.');
+    console.log('Notes, groups, 42px rows, project colors, tabs, terminals, outside edits, pictures, Chinese input and recovery passed.');
   }
   wc.once('did-finish-load', () => run().then(() => app.exit(0), async err => { console.error(err); console.error('PAGE', errors); await shot('failure').catch(() => {}); app.exit(1); }));
 });
