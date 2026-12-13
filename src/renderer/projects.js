@@ -6,6 +6,8 @@ import { cardText } from './session-card.js';
 import { uiIcon } from './preview.js';
 import { menu } from './workspace.js';
 import { compareSessions, messageTime } from '../session-pins.mjs';
+import { projectItems } from '../project-context.mjs';
+import { editProjectContext } from './project-context.js';
 import { projectColors } from '../project-colors.mjs';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -70,52 +72,10 @@ export function createProjects({ api, state, el, modal, attempt, toast, ago, til
     wireFolder(m);
   }
 
-  function instructions(p) {
-    const m = modal('Instructions', `
-      <label class="field"><textarea rows="9" maxlength="8000" id="project-instructions" aria-label="Instructions" placeholder="How should Claude and Codex work here?">${esc(p.instructions)}</textarea></label>
-      <p class="hint">Sent with every session in this project, from its next message.</p>`, {
-      okLabel: 'Save', onOk: async () => !!await save(p.id, { instructions: $('#project-instructions', m).value }),
-    });
-    m.firstElementChild.classList.add('project-editor');
+  function manage(p, tab, added = []) {
+    editProjectContext({ project: p, tab, added, api, modal, attempt, save });
   }
-
-  // added: files to put in, read already. They replace ones with the same name.
-  function knowledge(p, added = []) {
-    const merge = (list, more) => [...list.filter((s) => !more.some((a) => a.name === s.name)), ...more];
-    let sources = merge(p.sources || [], added).map((s) => ({ ...s }));
-    const m = modal('Knowledge', `
-      <div class="field"><div class="knowledge-head"><label for="project-notes">Background</label><span class="size" id="knowledge-size"></span><button class="btn small" id="import-sources">+ Add PDF or text</button></div>
-        <textarea rows="5" id="project-notes" placeholder="What an agent should know about this project…">${esc(p.notes)}</textarea>
-        <div id="project-sources"></div></div>
-      <p class="hint">Review and trim imported text below each filename. Background and extracted text can total 64 KB. They are sent to the selected model in each session in this project, from its next message.</p>`, {
-      okLabel: 'Save', onOk: async () => !!await save(p.id, { notes: $('#project-notes', m).value, sources }),
-    });
-    m.firstElementChild.classList.add('project-editor');
-    const files = $('#project-sources', m);
-    const size = () => {
-      const bytes = new TextEncoder().encode($('#project-notes', m).value.trim() + sources.map((s) => s.name + s.text).join('')).length;
-      $('#knowledge-size', m).classList.toggle('over', bytes > 65536);
-      $('#knowledge-size', m).textContent = `${(bytes / 1024).toFixed(1)} / 64 KB`;
-    };
-    const draw = () => {
-      size();
-      files.innerHTML = sources.map((s, i) => `<div class="source"><details><summary>${esc(s.name)}</summary><textarea rows="5" data-source="${i}" aria-label="Extracted text">${esc(s.text)}</textarea></details>
-        <button data-index="${i}" title="Remove file" aria-label="Remove file">×</button></div>`).join('');
-    };
-    $('#project-notes', m).oninput = size;
-    files.oninput = (e) => { sources[Number(e.target.dataset.source)].text = e.target.value; size(); };
-    files.onclick = (e) => { if (e.target.dataset.index !== undefined) { sources.splice(Number(e.target.dataset.index), 1); draw(); } };
-    $('#import-sources', m).onclick = async () => {
-      const add = $('#import-sources', m), ok = $('[data-ok]', m);
-      add.disabled = ok.disabled = true;
-      add.textContent = 'Reading…';
-      const more = await attempt(() => api.projects.import());
-      add.textContent = '+ Add PDF or text';
-      add.disabled = ok.disabled = false;
-      if (more?.length) { sources = merge(sources, more); draw(); }
-    };
-    draw();
-  }
+  const knowledge = (p, added) => manage(p, 'knowledge', added);
 
   function remove(p) {
     modal('Delete project?', `<p>Delete “${esc(p.name)}” and its saved instructions and knowledge? Saved project memories move to the Trash. Its sessions move to Recents. Files, worktrees and branches will stay on disk.</p>`, {
@@ -201,11 +161,11 @@ export function createProjects({ api, state, el, modal, attempt, toast, ago, til
   const headHtml = (p) => `<h1>${esc(p.name)}</h1>${pinButton(p)}<button class="btn small page-options" data-do="more" title="Color, name and other options" aria-haspopup="menu">${uiIcon('tune')}<span>Options</span></button>`;
 
   function aboutHtml(p) {
-    const files = (p.sources || []).length;
+    const { rules, knowledge } = projectItems(p);
     const kept = artifacts(p.id).length;
     const row = (what, icon, label, detail, action) => `<button data-do="${what}">${uiIcon(icon)}<span class="about-name">${label}</span><span class="about-detail">${esc(detail)}</span><span class="about-do">${action}</span></button>`;
-    return row('instructions', 'text', 'Instructions', '', p.instructions ? 'Edit' : 'Add')
-      + row('knowledge', 'markdown', 'Knowledge', [p.notes && 'Background', files && plural(files, 'file')].filter(Boolean).join(', '), p.notes || files ? 'Edit' : 'Add')
+    return row('instructions', 'text', 'Instructions', rules.length ? plural(rules.length, 'rule') : '', rules.length ? 'Manage' : 'Add')
+      + row('knowledge', 'markdown', 'Knowledge', knowledge.length ? plural(knowledge.length, 'source') : '', knowledge.length ? 'Manage' : 'Add')
       + row('memory', 'memory', 'Memory', '', 'View')
       + row('artifacts', 'keep', 'Artifacts', kept ? String(kept) : '', 'View')
       + row('folder', 'folder', 'Folder', p.cwd ? p.cwd.split('/').filter(Boolean).pop() || p.cwd : '', p.cwd ? 'Change' : 'Add');
@@ -253,7 +213,7 @@ export function createProjects({ api, state, el, modal, attempt, toast, ago, til
       if (!button || !p) return;
       ({
         pin: () => togglePin(p), more: () => openMenu(button, p.id, [['Session options…', sessionOptions]]),
-        instructions: () => instructions(p), knowledge: () => knowledge(p), folder: () => folder(p),
+        instructions: () => manage(p, 'rules'), knowledge: () => knowledge(p), folder: () => folder(p),
         memory: () => openMemory(p.id), artifacts: () => openArtifacts(), open: () => openSession(button.dataset.id),
         restore: () => restore(button.dataset.id),
         notes() { if (!unfolded.delete('notes:' + p.id)) unfolded.add('notes:' + p.id); paint(page); }, note: () => openNote(button.dataset.id, p.id),

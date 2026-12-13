@@ -5,12 +5,36 @@ const path = require('path');
 const { Worker } = require('worker_threads');
 const { isUtf8 } = require('buffer');
 const { isProjectColor } = require('../project-colors.mjs');
+const { projectItems, activeContext, contextUsage, RULE_LIMIT, KNOWLEDGE_LIMIT } = require('../project-context.mjs');
 const { writeFileAtomic, readJson } = require('./files');
 
-const MAX_KNOWLEDGE = 64 * 1024;
-
-function checkSize(text) {
-  if (Buffer.byteLength(text) > MAX_KNOWLEDGE) throw new Error('Project knowledge is limited to 64 KB of UTF-8 text.');
+function checkedContext(input) {
+  if (!Array.isArray(input?.rules) || !Array.isArray(input?.knowledge)) throw new Error('Invalid project context.');
+  function entry(item) {
+    if (typeof item?.name !== 'string' || !item.name.trim() || typeof item.text !== 'string' || typeof item.enabled !== 'boolean') {
+      throw new Error('Each project entry needs a name, text and an enabled state.');
+    }
+    return { name: item.name.trim(), text: item.text, enabled: item.enabled };
+  }
+  const rules = input.rules.map(r => {
+    const rule = entry(r);
+    rule.text = rule.text.trim();
+    if (!rule.text) throw new Error('Enter an instruction.');
+    return rule;
+  });
+  const knowledge = input.knowledge.map(k => {
+    const item = entry(k);
+    if (!['background', 'file', 'text'].includes(k.kind)) throw new Error('Unknown knowledge source.');
+    if (k.kind === 'file') item.name = path.basename(k.name);
+    else {
+      if (k.kind === 'background') item.name = 'Background';
+      item.text = item.text.trim();
+      if (!item.text) throw new Error('Enter reference text.');
+    }
+    return { ...item, kind: k.kind };
+  });
+  if (knowledge.filter(k => k.kind === 'background').length > 1) throw new Error('Only one Background entry is allowed.');
+  return { rules, knowledge };
 }
 
 function pdfText(file) {
@@ -59,7 +83,7 @@ async function readSources(files) {
 
 function projectContext(project) {
   if (!project) return '';
-  const { instructions, notes, sources } = project;
+  const { instructions, notes, sources } = activeContext(projectItems(project));
   const parts = [];
   if (instructions) parts.push('User instructions for this project:\n' + instructions);
   if (notes || sources.length) {
@@ -99,12 +123,19 @@ class Projects {
     if (cwd && cwd !== old?.cwd && (!path.isAbsolute(cwd) || !fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory())) {
       throw new Error('Choose an existing folder using its full path.');
     }
-    const instructions = input.instructions?.trim() || '';
-    if (instructions.length > 8000) throw new Error('Limit project instructions to 8,000 characters.');
-    const notes = input.notes?.trim() || '';
-    const sources = (input.sources || []).map(({ name, text }) => ({ name: path.basename(name), text: String(text) }));
-    checkSize(notes + sources.map((s) => s.name + s.text).join(''));
-    const project = { id: old?.id || crypto.randomUUID(), name, cwd, instructions, notes, sources, pinned: !!input.pinned, ...(old && 'order' in old ? { order: old.order } : {}) };
+    // Keep existing projects in their original format until their context is edited.
+    const context = input.context === undefined ? old?.context : checkedContext(input.context);
+    const items = context || projectItems({
+      instructions: (input.instructions ?? old?.instructions ?? '').trim(),
+      notes: (input.notes ?? old?.notes ?? '').trim(),
+      sources: (input.sources ?? old?.sources ?? []).map(({ name, text }) => ({ name: path.basename(name), text: String(text) })),
+    });
+    const used = contextUsage(items);
+    if (used.rules > RULE_LIMIT) throw new Error('Limit project instructions to 8,000 characters.');
+    if (used.knowledge > KNOWLEDGE_LIMIT) throw new Error('Project knowledge is limited to 64 KB of UTF-8 text.');
+    // Keep the legacy fields readable by installed builds. They only contain enabled content.
+    const project = { id: old?.id || crypto.randomUUID(), name, cwd, ...activeContext(items), pinned: !!input.pinned, ...(old && 'order' in old ? { order: old.order } : {}) };
+    if (context) project.context = context;
     // Omitting the preference preserves it when another field changes. Default clears it.
     const color = input.color === undefined ? old?.color : input.color;
     if (isProjectColor(color)) project.color = color;

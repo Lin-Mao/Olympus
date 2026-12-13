@@ -17,6 +17,7 @@
 .about-name { flex: none; }
 .about-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-2); }
 .about-do { flex: none; color: var(--text-2); font-size: 12.5px; }
+.page-about [data-do=instructions] .about-detail, .page-about [data-do=knowledge] .about-detail { text-align: right; font-variant-numeric: tabular-nums; }
 .page-about button:hover .about-do { color: var(--text); }
 .page-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-when, .page-state { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -29,6 +30,78 @@
 .page-options .ui-ico { width: 15px; height: 15px; }
 .project-pin .ui-ico { width: 16px; height: 16px; }
 .project-pin[aria-pressed=true] { color: var(--accent-2); }
+
+/* The project page stays single-line. Only the manager shows individual items. */
+.modal.context-editor {
+  --context-ink: light-dark(var(--project-surface, var(--accent-2)), var(--project-folder, var(--accent-2)));
+  --context-fill: var(--project-surface, var(--accent));
+  width: 640px; display: flex; flex-direction: column; padding: 0;
+  background: var(--bg); border-radius: 14px; box-shadow: 0 12px 42px #0003;
+}
+.context-editor h3 {
+  margin: 0; padding: 14px 20px; font-size: 14px; background: var(--bg-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; border-bottom: 1px solid var(--line);
+}
+.context-editor h3 svg { color: var(--context-ink); vertical-align: -3px; margin-right: 8px; }
+.context-editor .mbody { display: flex; flex-direction: column; min-height: 0; padding: 0 20px; }
+.context-tools,.context-actions,.context-tabs,.context-status { display: flex; align-items: center; gap: 8px; }
+.context-tools { justify-content: space-between; flex-wrap: wrap; flex: none; padding-block: 12px; }
+.context-tabs { gap: 4px; }
+.context-tabs button {
+  display: flex; align-items: center; gap: 6px; border-radius: 7px; padding: 6px 8px; border: 0;
+  font-size: 13px; font-weight: 550; cursor: pointer; color: var(--text-2); background: none;
+}
+.context-tabs button:hover { background: var(--bg-3); }
+.context-tabs [aria-pressed=true] { color: var(--context-ink); background: color-mix(in srgb, currentColor 10%, var(--bg)); }
+.context-tabs span { font-size: 11px; font-variant-numeric: tabular-nums; }
+.context-actions button { background: var(--bg); }
+.context-list { min-height: 0; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.context-entry { position: relative; }
+.context-entry + .context-entry { border-top: 1px solid var(--line); }
+.context-entry summary {
+  display: flex; gap: 12px; align-items: center; min-height: 62px; padding: 10px 63px 10px 13px;
+  list-style: none; cursor: pointer; color: var(--text-2);
+}
+.context-entry summary:hover { background: var(--bg-2); }
+.context-entry summary > svg { width: 14px; height: 14px; transform: rotate(-90deg); }
+.context-entry details[open] summary > svg { transform: none; }
+.context-icon {
+  display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 8px;
+  color: var(--context-ink); background: color-mix(in srgb, currentColor 9%, var(--bg));
+}
+.context-label { flex: 1; min-width: 0; }
+.context-label > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.context-label b { color: var(--text); font-weight: 550; }
+.context-label small { margin-top: 2px; font-size: 12px; }
+.context-entry.inactive .context-label b { color: var(--text-2); }
+.context-entry.inactive .context-icon { color: var(--text-2); background: var(--bg-3); }
+.context-toggle {
+  position: absolute; right: 10px; top: 13px; display: grid; place-items: center;
+  width: 40px; height: 36px; border: none; background: none; padding: 0; cursor: pointer; border-radius: 7px;
+}
+.context-toggle::before { content: ""; width: 33px; height: 19px; border-radius: 12px; background: var(--line-strong); }
+.context-toggle::after {
+  content: ""; position: absolute; width: 15px; height: 15px; border-radius: 50%;
+  background: white; box-shadow: 0 1px 3px #0003; transform: translateX(-7px);
+}
+.context-toggle[aria-checked=true]::before { background: var(--context-fill); }
+.context-toggle[aria-checked=true]::after { transform: translateX(7px); }
+.context-toggle:hover::before { outline: 2px solid color-mix(in srgb, var(--context-ink) 25%, transparent); outline-offset: 1px; }
+.context-editor :is(summary,button):focus-visible { outline: 2px solid var(--context-ink); outline-offset: -2px; }
+.context-fields { padding: 2px 14px 12px; display: grid; gap: 10px; }
+.context-fields label { min-width: 0; color: var(--text-2); font-size: 12px; }
+.context-fields :is(input,textarea) { display: block; font-size: 13px; margin-top: 4px; }
+.context-fields :is(input,textarea):focus { border-color: var(--context-ink); }
+.context-remove { display: inline-flex; align-items: center; gap: 5px; justify-self: start; border: 0; color: var(--err-text); }
+.context-remove svg { width: 14px; height: 14px; }
+.context-empty { text-align: center; font-size: 13px; padding: 12px; color: var(--text-2); }
+.context-status { padding: 10px 2px; min-height: 40px; color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.context-status [data-usage] { margin-left: auto; }
+.context-status .over { color: var(--err-text); }
+.context-status [data-undo] { background: none; color: var(--context-ink); cursor: pointer; padding: 0; border: 0; text-decoration: underline; }
+.context-editor .foot { flex: none; margin-top: 0; padding: 12px 20px; align-items: center; background: var(--bg-2); border-top: 1px solid var(--line); }
+.context-editor .foot .primary { --accent: var(--context-fill); min-width: 64px; }
+.context-scope { color: var(--text-2); font-size: 12px; margin-right: auto; }
 .project-pin[aria-pressed=true] svg { fill: currentColor; }
 @container page (max-width: 700px) {
   .page-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "composer" "about" "sessions"; grid-template-rows: none; padding: 22px 16px 32px; }

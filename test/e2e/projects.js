@@ -58,17 +58,17 @@ module.exports = async function testProjects({ js, waitFor, shot, type, projCwd,
   try {
     dialog.showOpenDialog = async () => ({ filePaths: [file, pdf], canceled: false });
     await click('#import-sources');
-    await waitFor(`${sel('#project-sources summary')}?.textContent === 'timings.md'`);
-    assert.equal(await js(`${sel('#project-sources textarea')}.value`), fs.readFileSync(file, 'utf8'));
-    assert.ok(await js(`${sel('#project-sources .source:last-child textarea')}.value.length > 20`));
-    await fill('#project-sources .source:last-child textarea', 'Edited PDF excerpt');
+    await waitFor(`${sel('[data-kind=file] summary b')}?.textContent === 'timings.md'`);
+    assert.equal(await js(`${sel('[data-kind=file] textarea')}.value`), fs.readFileSync(file, 'utf8'));
+    assert.ok(await js(`${sel('.context-entry:last-child textarea')}.value.length > 20`));
+    await fill('.context-entry:last-child textarea', 'Edited PDF excerpt');
   } finally { dialog.showOpenDialog = picker; }
   await ok();
   await saved();
-  await waitFor(`${sel('.page-about')}.textContent.includes('Background, 2 files')`);
+  await waitFor(`${sel('.page-about')}.textContent.includes('3 sources')`);
   await click('.project-page [data-do=knowledge]');
-  assert.equal(await js(`${sel('#project-sources summary')}.textContent`), 'timings.md');
-  assert.equal(await js(`${sel('#project-sources .source:last-child textarea')}.value`), 'Edited PDF excerpt');
+  assert.equal(await js(`${sel('[data-kind=file] summary b')}.textContent`), 'timings.md');
+  assert.equal(await js(`${sel('.context-entry:last-child textarea')}.value`), 'Edited PDF excerpt');
   await ok();
   await saved();
   await choose('.project-block .project-row', 'Rename…');

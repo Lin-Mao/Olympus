@@ -1,7 +1,7 @@
 // The page of a project, the page with all projects, and what the sidebar lists: the real app with
 // scripted sessions (test/fixtures/fake-session.js). Run with:
 //   npx electron test/e2e/project-page.js --out=/tmp/olympus-project-page
-const { app, nativeTheme } = require('electron');
+const { app, nativeTheme, dialog } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
@@ -209,18 +209,109 @@ async function drive(win) {
   await waitFor(`${$('#app')}.dataset.projectColor === 'blue'`);
   await doIn('instructions'); await fill('#project-instructions', 'Answer in Chinese.'); await shot('2-instructions'); await ok();
   await doIn('knowledge'); await fill('#project-notes', 'Use 64 experts.'); await ok();
-  await waitFor(`document.querySelector('.page-about').textContent.includes('Background')`);
+  await waitFor(`document.querySelector('.page-about').textContent.includes('1 source')`);
   // New session is the first entry, and puts the cursor in the message box of a page that is open already.
   await js('document.activeElement.blur()');
   await click('.project-block [data-action=menu]');
   assert.deepEqual((await texts('.ws-menu button')).slice(0, 2), ['New session', 'Project page']);
   await pick('New session');
   await waitFor(`document.activeElement === ${$('#composer [data-input]')}`);
-  assert.deepEqual((await texts('.page-about button')).slice(0, 2), ['InstructionsEdit', 'KnowledgeBackgroundEdit']);
+  assert.deepEqual((await texts('.page-about button')).slice(0, 3), ['Instructions1 ruleManage', 'Knowledge1 sourceManage', 'MemoryView']);
   assert.equal(await js(`${$('#composer [data-input]')}.value`), 'Unsent question');
   const [p] = await js('window.olympus.projects.list()');
   assert.equal(p.color, 'blue');
   assert.deepEqual([p.instructions, p.notes, p.cwd, p.pinned], ['Answer in Chinese.', 'Use 64 experts.', cwd, true]);
+
+  // Keep edits isolated until Save, including when switching between the two tabs.
+  await doIn('instructions');
+  await click('.context-toggle');
+  await click('[data-context=knowledge]');
+  await click('.context-entry summary');
+  await click('.context-remove');
+  await click('.context-editor [data-x]');
+  const context = () => js('window.olympus.projects.list().then(ps=>ps[0].context)');
+  assert.deepEqual(await context(), p.context);
+  await doIn('instructions');
+  await click('.context-entry summary');
+  await fill('.context-entry input', 'Language');
+  await click('[data-add]');
+  await fill('.context-entry:last-child input', 'Compare models');
+  await fill('.context-entry:last-child textarea', 'Report throughput and P99 latency.');
+  await click('.context-entry:last-child .context-toggle');
+  await click('[data-context=knowledge]');
+  await click('[data-add]');
+  await fill('.context-entry:last-child input', 'Hardware');
+  await fill('.context-entry:last-child textarea', '8 GPUs');
+  await click('.context-entry:last-child .context-remove');
+  await click('[data-undo]');
+  await click('[data-context=rules]');
+  assert.equal(await js(`${$('.context-entry:last-child .context-toggle')}.ariaChecked`), 'false');
+  await ok();
+  assert.deepEqual((await context()).rules.map(r => [r.name, r.enabled]), [['Language', true], ['Compare models', false]]);
+  await doIn('knowledge');
+  assert.deepEqual(await texts('.context-label b'), ['Background', 'Hardware']);
+  await shot('context-sources');
+  await click('[data-context=rules]');
+  await shot('context-rules');
+  // Theme changes should affect the selected tab and enabled switch only, without reflow.
+  const checkContextColors = async () => {
+    const palette = await js(`(() => {
+      const editor = document.querySelector('.context-editor'), saved = editor.dataset.projectColor;
+      const sample = ['', ...${JSON.stringify(Object.keys(require('../../src/project-colors.mjs').projectColors))}].map(key => {
+        if (key) editor.dataset.projectColor = key;
+        else delete editor.dataset.projectColor;
+        const track = on => getComputedStyle(editor.querySelector('[role=switch][aria-checked='+on+']'), '::before').backgroundColor;
+        const selected = editor.querySelector('[data-context][aria-pressed=true]');
+        return [track(true), track(false), getComputedStyle(selected).color, editor.offsetHeight, selected.offsetWidth];
+      });
+      editor.dataset.projectColor = saved;
+      return sample;
+    })()`);
+    const different = i => new Set(palette.map(row => row[i])).size;
+    assert.deepEqual([0, 1, 2, 3, 4].map(different), [13, 1, 13, 1, 1]);
+  };
+  await checkContextColors();
+  nativeTheme.themeSource = 'dark';
+  await waitFor('matchMedia("(prefers-color-scheme: dark)").matches');
+  await checkContextColors();
+  await click('[data-context=knowledge]');
+  await click('.context-entry summary');
+  await click('.context-entry:last-child summary');
+  win.setSize(900, 560);
+  await waitFor('innerHeight <= 560');
+  assert.ok(await js(`(() => {
+    const panel = document.querySelector('.context-editor');
+    const items = panel.querySelector('.context-list');
+    return panel.scrollHeight <= panel.clientHeight + 1 && items.scrollHeight > items.clientHeight
+      && panel.querySelector('[data-ok]').getBoundingClientRect().bottom < innerHeight;
+  })()`));
+  await shot('context-dark-narrow');
+  win.setSize(...originalSize);
+  nativeTheme.themeSource = 'light';
+  await waitFor('innerHeight > 560 && matchMedia("(prefers-color-scheme: light)").matches');
+  await click('.context-editor [data-x]');
+  assert.equal(await js(`${$('#composer [data-input]')}.value`), 'Unsent question');
+  const file = path.join(tmp, 'reference.md');
+  const originalPicker = dialog.showOpenDialog;
+  try {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+    fs.writeFileSync(file, 'original');
+    await doIn('knowledge');
+    await click('#import-sources');
+    await waitFor(`${$('.context-entry[data-kind=file] textarea')}?.value==='original'`);
+    await click('.context-entry[data-kind=file] .context-toggle');
+    await ok();
+    fs.writeFileSync(file, 'replacement');
+    await doIn('knowledge');
+    await click('#import-sources');
+    await waitFor(`${$('.context-entry[data-kind=file] textarea')}?.value==='replacement'`);
+    assert.equal(await js(`${$('.context-entry[data-kind=file] .context-toggle')}.ariaChecked`), 'false');
+    await fill('.context-entry[data-kind=file] textarea', 'Project copy');
+    await ok();
+    const files = (await context()).knowledge.filter(k => k.kind === 'file');
+    assert.deepEqual(files, [{ name: 'reference.md', text: 'Project copy', enabled: false, kind: 'file' }]);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'replacement');
+  } finally { dialog.showOpenDialog = originalPicker; }
 
   // Sessions start from the page and are listed on it.
   assert.equal(await workingFolder(), cwd);

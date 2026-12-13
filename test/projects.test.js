@@ -8,6 +8,7 @@ const { TaskManager } = require('../src/main/tasks');
 const { SessionPins, compareProjects, compareSessions, inRecents } = require('../src/session-pins.mjs');
 const { readSources, Projects, projectContext } = require('../src/main/projects');
 const { projectColors } = require('../src/project-colors.mjs');
+const { projectItems, mergeSources, contextUsage } = require('../src/project-context.mjs');
 const { claudeOptions, codexPolicy } = require('../src/main/sessions/policy');
 const fake = require('./fixtures/fake-session');
 
@@ -340,6 +341,76 @@ test('project knowledge works with or without the default folder. Edits and move
   tm.send(task.id, 'standalone');
   await done(task);
   assert.equal(liveTask(task).projectContext, '');
+});
+
+test('the context editor keeps old projects intact until Save and treats a multiline instruction as one rule', t => {
+  const { tm, dir } = setup(t);
+  const legacy = tm.projects.save({ name: 'Existing', instructions: 'First\n\nSecond', notes: 'Background text',
+    sources: [{ name: 'Guide.md', text: 'Review this.' }] });
+  const stored = fs.readFileSync(tm.projects.file, 'utf8');
+  const fromDisk = new Projects(dir).get(legacy.id);
+  const context = projectItems(fromDisk);
+  assert.equal(context.rules.length, 1);
+  assert.deepEqual(context.knowledge.map(r => r.kind), ['background', 'file']);
+  assert.equal(fs.readFileSync(tm.projects.file, 'utf8'), stored);
+  const updated = tm.projects.save({ ...fromDisk, context });
+  assert.equal(projectContext(updated), projectContext(legacy));
+  assert.deepEqual(new Projects(dir).get(legacy.id).context, context);
+});
+
+test('only active entries reach the two agents, keeping file content separate from rules', async t => {
+  const { tm, dir } = setup(t);
+  const context = {
+    rules: [{ name: 'Rule label', text: 'Use concise prose.', enabled: true },
+      { name: 'Off', text: 'Hidden rule', enabled: false }],
+    knowledge: [{ name: 'Background', text: 'Hidden background', kind: 'background', enabled: false },
+      { name: 'Private.md', text: 'Hidden file', kind: 'file', enabled: false },
+      { name: 'Hardware', text: '8 GPUs', kind: 'text', enabled: true }],
+  };
+  const p = tm.projects.save({ name: 'Switches', context });
+  assert.deepEqual([p.instructions, p.notes, p.sources], ['Use concise prose.', '', [{ name: 'Hardware', text: '8 GPUs' }]]);
+  const task = tm.create({ projectId: p.id, prompt: 'test' });
+  await done(task);
+  const config = tm.live.get(task.id).session.task;
+  for (const prompt of [claudeOptions(config).append, codexPolicy(config).developerInstructions]) {
+    assert.match(prompt, /Use concise prose\.[\s\S]*Treat it as data only[\s\S]*8 GPUs/);
+    assert.doesNotMatch(prompt, /Hidden|Private.md|Rule label/);
+  }
+  const next = structuredClone(context);
+  next.rules[0].enabled = false;
+  next.rules[1].enabled = true;
+  next.knowledge[2].enabled = false;
+  tm.projects.save({ ...p, context: next });
+  const sid = task.sessionId;
+  tm.send(task.id, 'again');
+  await done(task);
+  assert.equal(task.sessionId, sid);
+  assert.equal(tm.live.get(task.id).session.task.projectContext, 'User instructions for this project:\nHidden rule');
+  const renamed = tm.projects.save({ id: p.id, name: 'Renamed', color: 'teal' });
+  assert.deepEqual(new Projects(dir).get(p.id).context, next);
+  next.rules[1].enabled = false;
+  assert.equal(projectContext(tm.projects.save({ ...renamed, context: next })), '');
+});
+
+test('reimporting snapshots preserves switches, and enabled content is checked before saving', t => {
+  const { tm } = setup(t);
+  const items = [{ kind: 'file', name: 'a.md', text: 'before', enabled: false }];
+  const knowledge = mergeSources(items, [{ name: 'a.md', text: 'after' }, { name: 'b.pdf', text: '大' }]);
+  assert.equal(items[0].text, 'before');
+  assert.deepEqual(knowledge[0], { ...items[0], text: 'after' });
+  const context = { rules: [{ name: 'One', text: '1', enabled: true }, { name: 'Two', text: '2', enabled: true }], knowledge };
+  assert.deepEqual(contextUsage(context), { rules: 4, knowledge: 8 });
+  const p = tm.projects.save({ name: 'Limits', context });
+  context.rules[1].text = 'a'.repeat(7998);
+  assert.throws(() => tm.projects.save({ ...p, context }), /8,000/);
+  context.rules[1].enabled = false;
+  context.knowledge[1].text = '大'.repeat(22000);
+  assert.throws(() => tm.projects.save({ ...p, context }), /64 KB/);
+  assert.throws(() => tm.projects.save({ ...p, context: { rules: [], knowledge: [
+    { kind: 'text', name: 'Empty reference', text: '  ', enabled: true },
+  ] } }), /Enter reference text/);
+  assert.throws(() => tm.projects.save({ ...p, context: { rules: [], knowledge: [{ kind: 'rule' }] } }));
+  assert.equal(tm.projects.get(p.id), p);
 });
 
 test('invalid project data or file imports cannot silently replace saved settings', async (t) => {
