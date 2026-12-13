@@ -157,6 +157,35 @@ test('titles make safe file names, and the list shows plain words', () => {
   assert.equal(todosLeft('- [ ] a\n  * [ ] b\n1. [ ] c\n- [x] d\n- [ ]e\ntext - [ ] f'), 3);
 });
 
+test('Markdown table cells retain their source ranges, escaped pipes, empty slots and alignment', () => {
+  const { markdownLanguage } = require('@codemirror/lang-markdown');
+  const { Text } = require('@codemirror/state');
+  const { cells, alignment } = require('../src/renderer/note-tables.js');
+  const lines = ['Before', '', '甲 | 乙 | 丙', ':--- | :---: | ---:', '| a\\|b || c |', '|   | **你好** |  |', 'one|two|three'];
+  const doc = Text.of(lines);
+  const table = markdownLanguage.parser.parse(doc.toString()).topNode.getChild('Table');
+  const values = row => cells(row).map(c => doc.sliceString(c.from, c.to));
+  assert.deepEqual(alignment(doc, table), ['left', 'center', 'right']);
+  assert.deepEqual(values(table.getChild('TableHeader')), ['甲', '乙', '丙']);
+  const rows = table.getChildren('TableRow');
+  assert.deepEqual(rows.map(values), [['a\\|b', '', 'c'], ['', '**你好**', ''], ['one', 'two', 'three']]);
+  const gap = cells(rows[0])[1];
+  assert.equal(doc.sliceString(gap.from - 1, gap.to + 1), '||');
+});
+
+test('inserting a note table preserves surrounding text and selects just the first label', () => {
+  const { noteState, insertTable } = require('../src/renderer/note-editor.js');
+  for (const [text, at] of [['', 0], ['A\n\nB', 2], ['AB', 1], ['A\n\nB', 3]]) {
+    const view = { state: noteState(text, {}), focus() {}, dispatch(tr) { this.state = this.state.update(tr).state; } };
+    view.dispatch({ selection: { anchor: at } });
+    insertTable(view);
+    const { doc, selection } = view.state;
+    const { from, to } = selection.main;
+    assert.equal(doc.sliceString(from, to), 'Column 1');
+    assert.equal(doc.toString(), (text ? 'A\n\n' : '') + '| Column 1 | Column 2 |\n| --- | --- |\n|  |  |\n\n' + (text ? 'B' : ''));
+  }
+});
+
 test('the page allows exactly the import map it has, and every package in it exists', () => {
   const root = path.join(__dirname, '..');
   const html = fs.readFileSync(path.join(root, 'src/renderer/index.html'), 'utf8');

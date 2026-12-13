@@ -114,7 +114,7 @@
 }
 .note-project { font-size: 12px; overflow: hidden; }
 .note-paper { flex: 1; overflow-y: auto; padding: 6px max(26px, calc((100% - 720px) / 2)) 90px; cursor: text; }
-.note-title { width: 100%; margin: 0 0 12px; padding: 0; border: 0; outline: 0; background: none; color: var(--text); font: 650 24px/1.35 var(--sans); }
+.note-title { width: 100%; margin: 0 0 12px; padding: 0; border: 0; outline: 0; background: none; color: light-dark(#202841, #edf0ff); font: 650 24px/1.35 var(--sans); }
 .note-title::placeholder, .note .cm-placeholder { color: var(--text-3); }
 
 .note .cm-editor { outline: 0; font-size: 15px; }
@@ -127,11 +127,32 @@
 .note-strong { font-weight: 650; }
 .note-em { font-style: italic; }
 .note-strike { text-decoration: line-through; }
-.note .note-h { font-weight: 650; line-height: 1.5; padding-top: 7px; }
-.note-h1 { font-size: 21px; } .note-h2 { font-size: 18px; } .note-h3 { font-size: 16px; }
 .note .note-quote { border-left: 3px solid color-mix(in srgb, var(--accent-2) 60%, transparent); padding-left: 13px; color: var(--text-2); }
+/* Heading levels keep the same colors in Notes and every project. */
+.note .note-h { font-weight: 650; line-height: 1.5; padding-top: 7px; color: light-dark(#505e74, #b0bed2); }
+.note-h.note-h1 { font-size: 21px; } .note-h.note-h2 { font-size: 18px; }
+.note .note-h1 { color: light-dark(#50449e, #b6abfa); }
+.note .note-h2 { color: light-dark(#086f70, #72d0c1); }
+.note .note-h3 { font-size: 16px; color: light-dark(#355d86, #91bce6); }
+:is(.note-h, .note-h1, .note-h2) .note-code { color: var(--text); }
 .note-code { padding: 2px 5px; border-radius: 4px; background: var(--bg-3); font: 13px var(--mono); }
 .note-code * { font: inherit; }
+.note-table {
+  contain: inline-size; max-width: 100%; overflow-x: auto; cursor: default;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
+}
+.note-table table {
+  width: 100%; border-collapse: separate; border-spacing: 0; white-space: normal;
+  font-size: 14px; line-height: 1.55; font-variant-numeric: tabular-nums;
+}
+.note-table :is(th, td) {
+  min-width: 5.5em; max-width: 32em; padding: 7px 12px; vertical-align: top; cursor: text;
+  overflow-wrap: anywhere; border-right: 1px solid var(--line);
+}
+.note-table :is(th, td):last-child { border-right: 0; }
+.note-table th { font-weight: 600; background: var(--bg-2); }
+.note-table td { border-top: 1px solid var(--line); }
+.note-table :is(th, td):hover { background: color-mix(in srgb, var(--project-ink, var(--accent-2)) 8%, var(--bg)); }
 .note .note-pre { padding: 0 14px; border: solid var(--line); border-width: 0 1px; background: var(--bg-code); font: 13px/1.65 var(--mono); }
 .note .note-pre.first { border-top-width: 1px; border-radius: 8px 8px 0 0; padding-top: 5px; }
 .note .note-pre.last { border-bottom-width: 1px; border-radius: 0 0 8px 8px; }

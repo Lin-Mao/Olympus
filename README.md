@@ -93,6 +93,8 @@ Use the folder-plus button to create an optional group. Drag a note to a group o
 
 Markdown is drawn as you type: headings, bold, lists, quotes, links (⌘-click to open), code blocks and pasted pictures. `- [ ]` and `* [ ]` make to-dos you can tick. The signs show only where the cursor is, and text you did not touch is saved as it was. Notes save on their own. A new note you leave empty is not kept, and deleted ones go to the Trash.
 
+Type or paste a Markdown pipe table, or choose **••• → Insert table** in the editor to start with two columns. Click a cell to select its Markdown. **Tab** and **Shift+Tab** move between cells, and **Tab** in the last cell adds a row. Press **Esc** or move the cursor outside the table to see it formatted. Use `:---`, `:---:` or `---:` in the separator row for left, center or right alignment. Write `\|` for a literal pipe.
+
 Each note is a Markdown file named after its title in `~/Olympus/Notes`, with pictures in `assets/`. Change the folder in **Settings → Sessions**. You can edit the files with other programs. If both sides change a note at the same time, the other version is kept next to it. Notes are not locked away: an agent with access to your files could still read them.
 
 ## Run
