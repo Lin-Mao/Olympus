@@ -276,6 +276,16 @@ label.field > span { display: block; font-size: 12px; color: var(--text-2); marg
 .file-thumbs, .file-slot { display: flex; flex-wrap: wrap; gap: 8px; margin: .2em 0 1em; }
 .file-thumb { display: flex; align-items: center; gap: 12px; width: min(100%, 340px); padding: 6px; text-align: left; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-2); color: var(--text); cursor: pointer; }
 .file-thumb:hover { border-color: var(--line-strong); background: var(--bg-3); }
+.doc-link { display: inline; background: none; padding: 0; border: 0; color: var(--accent-2); cursor: pointer; text-align: inherit; overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: .18em; }
+.doc-link:hover { color: var(--text); }
+.doc-card { display: inline-flex; vertical-align: middle; margin: 3px 0; line-height: 1.5; }
+.doc-card .thumb-pic { width: min(42%, 132px); }
+.doc-card.no-picture { padding: 9px 12px; gap: 10px; }
+.doc-card.no-picture .thumb-pic { width: 36px; height: 36px; border: 0; background: var(--bg-3); }
+.doc-card.no-picture .thumb-pic .ui-ico { width: 20px; height: 20px; }
+.doc-card .art-meta { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.doc-card::after { content: ''; flex: none; width: 6px; height: 6px; margin: 0 5px 0 0; border: solid var(--text-2); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+.doc-link:focus-visible, .doc-card:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
 .thumb-pic { position: relative; flex: none; display: grid; place-items: center; width: 132px; height: 78px; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
 .thumb-pic .ui-ico { width: 24px; height: 24px; }
 .thumb-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; background: var(--bg); }

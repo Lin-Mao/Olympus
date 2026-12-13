@@ -10,32 +10,14 @@ const fs = require('fs');
 const path = require('path');
 const { writeFileAtomic } = require('./files');
 
-const KINDS = {
-  '.html': 'html', '.htm': 'html',
-  '.md': 'markdown', '.markdown': 'markdown',
-  '.svg': 'svg',
-  '.mmd': 'mermaid', '.mermaid': 'mermaid',
-  '.pdf': 'pdf',
-  '.png': 'image', '.jpg': 'image', '.jpeg': 'image', '.gif': 'image', '.webp': 'image', '.bmp': 'image', '.ico': 'image',
-  '.csv': 'csv', '.tsv': 'csv',
-  '.json': 'code', '.jsonl': 'code', '.yaml': 'code', '.yml': 'code', '.toml': 'code', '.xml': 'code',
-  '.py': 'code', '.js': 'code', '.mjs': 'code', '.cjs': 'code', '.ts': 'code', '.tsx': 'code', '.jsx': 'code',
-  '.css': 'code', '.scss': 'code', '.sh': 'code', '.bash': 'code', '.zsh': 'code', '.sql': 'code',
-  '.c': 'code', '.h': 'code', '.cc': 'code', '.cpp': 'code', '.hpp': 'code', '.cu': 'code', '.cuh': 'code',
-  '.java': 'code', '.kt': 'code', '.go': 'code', '.rs': 'code', '.rb': 'code', '.php': 'code', '.swift': 'code',
-  '.r': 'code', '.jl': 'code', '.lua': 'code', '.pl': 'code', '.scala': 'code', '.m': 'code',
-  '.tex': 'code', '.bib': 'code', '.sty': 'code', '.cls': 'code', '.ipynb': 'code', '.ini': 'code', '.cfg': 'code',
-  '.txt': 'text', '.log': 'text', '.rst': 'text',
-};
+const { kindOf } = require('../document-kind.mjs');
+
 const MAX_SNAPSHOT = 25 * 1024 * 1024;
 const MAX_VERSIONS = 50;
 const MAX_DATA = 1024 * 1024;          // logs, tables and code that a script wrote, rather than the agent
 const MAX_TOTAL = 500 * 1024 * 1024;   // all versions of one session; the latest of each file always stays
 const SKIP_DIRS = new Set(['node_modules', '__pycache__', 'attachments', 'venv', '.venv', 'dist', 'build', 'out', 'target']);
 
-function kindOf(p) {
-  return KINDS[path.extname(p || '').toLowerCase()] || null;
-}
 // These can be delivered and versioned, but only opened in the system app.
 const isOffice = file => /\.(?:docx?|xlsx?|pptx?)$/i.test(file);
 

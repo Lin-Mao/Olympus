@@ -21,6 +21,7 @@ const { SessionCards } = require('./session-cards');
 const { QuickAsk } = require('./quick-ask');
 const preview = require('./preview');
 const { Thumbs } = require('./thumbs');
+const { openDocumentLink, forgetLinks } = require('./document-links');
 const { browse, changes, fileStamp, retainTabs, releaseTabs, workspaceRoot } = require('./workspace-files');
 
 const dev = !app.isPackaged && process.argv.includes('--olympus-dev') ? require('../../scripts/dev.cjs') : null;
@@ -97,7 +98,7 @@ function createWindow({ front = app.isPackaged && !background } = {}) {
   });
   // Minimize keeps the question. Closing or replacing its renderer discards it.
   win.webContents.on('did-start-navigation', details => {
-    if (details.isMainFrame && !details.isSameDocument) quickAsk.discard();
+    if (details.isMainFrame && !details.isSameDocument) { quickAsk.discard(); forgetLinks(); }
   });
   const page = win;
   let crashedAt = 0;
@@ -111,7 +112,7 @@ function createWindow({ front = app.isPackaged && !background } = {}) {
     crashedAt = Date.now();
     if (!again) setImmediate(() => { if (!page.isDestroyed()) page.webContents.reload(); });
   });
-  win.on('closed', () => quickAsk.discard());
+  win.on('closed', () => { quickAsk.discard(); forgetLinks(); });
   preview.guardFrames(win.webContents, (url) => shell.openExternal(url));
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   // Links in agent output open in the default browser, never inside the app.
@@ -169,7 +170,7 @@ app.whenReady().then(async () => {
 
   tasks.on('task', (t) => { send('task:update', t); updateBadge(); });
   tasks.on('event', (id, ev) => send('task:event', id, ev));
-  tasks.on('removed', (id) => { send('task:removed', id); updateBadge(); });
+  tasks.on('removed', (id) => { forgetLinks(id); send('task:removed', id); updateBadge(); });
   tasks.shelf.on('update', (rows) => send('artifacts:update', rows));
   tasks.on('attention', (t, kind) => notify(t, kind));
   usage.on('update', (u) => send('usage:update', u));
@@ -287,6 +288,13 @@ app.whenReady().then(async () => {
   handle('artifacts:opened', (id) => tasks.shelf.opened(id));
 
   // Preview pane
+  handle('preview:link', (id, target) => openDocumentLink(tasks, id, target, {
+    confirm: async (message, detail, action) => (await dialog.showMessageBox(win, {
+      type: 'question', message, detail, buttons: ['Cancel', action], defaultId: 0, cancelId: 0,
+    })).response === 1,
+    open: file => shell.openPath(file),
+    reveal: file => shell.showItemInFolder(file),
+  }));
   handle('preview:versions', (id, rel) => tasks.artifactVersions(id, rel));
   handle('preview:inline', (id, kind, content) => tasks.inlineArtifact(id, kind, content));
   const thumbs = new Thumbs({ tasks, artifacts: tasks.artifacts });

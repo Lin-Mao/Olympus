@@ -17,7 +17,7 @@ import { createSteps } from './steps.js';
 import { createFind } from './find.js';
 import { showDiagrams } from './diagrams.js';
 import { showMath } from './math.js';
-import { placeThumbs, fillSlots, showPages, isPage, previewPath } from './thumbs.js';
+import { placeThumbs, fillSlots, showDocumentLinks, showPages, isPage, previewPath } from './thumbs.js';
 import { createFollow } from './follow.js';
 import { treeButton, fileList } from './worktree.js';
 import { agentIcon, agentMark, decorateIcons } from './icons.js';
@@ -1351,6 +1351,15 @@ function createChatPane(main, pane) {
   function replyNode(th, ev, live) {
     const localFile = p => previewPath(state.tasks.get(th.id)?.cwd, p);
     const node = div('ev text', `<div class="md">${renderMarkdown(ev.text, localFile)}</div>`);
+    const turn = th.turn;
+    const card = path => {
+      const file = localFile(path);
+      if (!file) return null;
+      turn.placed.add(file);
+      return fileCard(th, turn, file);
+    };
+    showDocumentLinks(node.firstElementChild, { localFile, preview: card,
+      open: (path, button) => workspace.openLink(th.id, path, button) });
     th.turn.answer = ev.text.trim();
     showMath(node.firstElementChild, (draw) => { th.follow.resize(node, draw, live ? node : null); find.refresh(); });
     showDiagrams(node.firstElementChild, {
@@ -1361,14 +1370,9 @@ function createChatPane(main, pane) {
       open: (block) => openBlock(th.id, block), get: api.preview.thumb,
       file: async (block) => ({ id: th.id, rel: (await api.preview.inline(th.id, block.kind, block.code)).rel }),
     });
-    fillSlots(node.firstElementChild, (p) => {
-      const file = localFile(p);
-      if (!file) return null;
-      th.turn.placed.add(file);
-      return fileCard(th, th.turn, file);
-    }, (p) => {
+    fillSlots(node.firstElementChild, card, (p) => {
       const chip = div('', fileChip(th, p)).firstElementChild;
-      chip.onclick = () => api.openPath(p);
+      chip.onclick = () => workspace.openLink(th.id, p, chip);
       return chip;
     });
     th.turn.replies.push(node);

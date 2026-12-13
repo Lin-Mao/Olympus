@@ -163,6 +163,7 @@ contextBridge.exposeInMainWorld('olympus', {
   models: { list: (agent, opts) => call('models:list', agent, opts) },
   pathForFile: (file) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },
   preview: {
+    link: (id, target) => call('preview:link', id, target),
     versions: (id, rel) => call('preview:versions', id, rel),
     inline: (id, kind, content) => call('preview:inline', id, kind, content),
     bytes: (id, rel, v) => call('preview:bytes', id, rel, v),

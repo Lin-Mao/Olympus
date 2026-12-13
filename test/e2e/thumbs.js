@@ -61,6 +61,7 @@ async function drive(win) {
   await waitFor(`document.querySelector('.file-thumb img')`);
   for (const n of [0, 1, 2, 3, 4]) { await js(`document.querySelectorAll('.file-thumb')[${n}].scrollIntoView({ block: 'center' })`); await waitFor(`document.querySelectorAll('.file-thumb')[${n}].querySelector('img')`); }
   let all = await cards();
+  assert.equal(await js(`document.querySelector('.ev.text .doc-link[data-local-path="./notes.md"]').textContent`), 'notes');
   // The diagram inserted inline has no duplicate card. The extra CSV stays in Changes.
   assert.deepEqual(all.map((c) => c.name), ['usage.html', 'notes.md', 'plot.png', 'shown.html', 'Page']);
   assert.equal(all[0].after, 'Compare projects in usage.html, which is new.');

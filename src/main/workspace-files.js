@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { resolveInside, kindOf } = require('./artifacts');
+const { linkedRoot } = require('./document-links');
 
 function workspaceRoot(tasks, id) {
   if (/^project-[0-9a-f-]{36}$/.test(id)) {
@@ -88,6 +89,7 @@ function retainTabs(tasks, id, paths) {
 function releaseTabs(id) { retained.delete(id); }
 
 function previewRoot(tasks, id, rel) {
+  if (id.startsWith('linked-')) return linkedRoot(tasks, id, rel);
   const root = workspaceRoot(tasks, id);
   if (root) return root;
   const keep = retained.get(id);
