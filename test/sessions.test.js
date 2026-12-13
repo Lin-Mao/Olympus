@@ -713,3 +713,36 @@ test('claude: a turn without a message is announced once, and "in this conversat
   s.respond(request.id, { decision: 'always' });
   assert.equal((await answer).updatedPermissions[0].destination, 'session');
 });
+
+test('codex: closed paths use permission profiles, or the plain sandbox with a Codex that lacks them', async () => {
+  const task = { agent: 'codex', cwd: '/w', autonomy: 'edits', addDirs: ['/more'], closedPaths: ['/home/Notes'] };
+  const run = async (rpcs) => {
+    const args = [], events = [];
+    let used;
+    const s = new CodexSession(task, { bin: 'codex', env: {}, rpcFactory: (_, o) => { args.push(o.args); return (used = rpcs.shift()); } });
+    s.on('event', (e) => events.push(e.text));
+    s.on('exit', () => events.push('exit'));
+    await s.start();
+    await s.send('go');
+    const of = (m) => used.calls.find((c) => c[0] === m)[1];
+    return { args, events, start: of('thread/start'), turn: of('turn/start') };
+  };
+  const able = new FakeRpc();
+  const call = able.call;
+  able.call = async function (m, p) { return m === 'permissionProfile/list' ? { data: ['olympus_read', 'olympus_write'].map((id) => ({ id, allowed: true })) } : call.call(this, m, p); };
+  let r = await run([able]);
+  assert.ok(r.args[0].some((a) => a.includes('"/home/Notes"="deny"')));
+  assert.deepEqual([r.start.permissions, r.start.sandbox, r.turn.permissions, r.turn.sandboxPolicy], ['olympus_write', undefined, 'olympus_write', undefined]);
+  assert.deepEqual(r.start.runtimeWorkspaceRoots, ['/w', '/more']);
+  assert.deepEqual(r.events, []);
+
+  // It does not know profiles, or does not start with them.
+  const broken = new FakeRpc();
+  broken.initialize = async function () { this.emit('exit', { error: 'x' }); throw new Error('unknown config: permissions'); };
+  for (const rpcs of [[new FakeRpc()], [broken, new FakeRpc()]]) {
+    r = await run(rpcs);
+    assert.deepEqual([r.start.sandbox, r.turn.sandboxPolicy.type, r.turn.permissions], ['workspace-write', 'workspaceWrite', undefined]);
+    assert.equal(r.events.length, 1);
+    assert.match(r.events[0], /notes folder/);
+  }
+});

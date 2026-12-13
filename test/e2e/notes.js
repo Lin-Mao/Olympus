@@ -63,6 +63,22 @@ app.once('browser-window-created', (_e, win) => {
     assert.deepEqual([title, aria, fill], [label, label, pinned ? color : 'none']);
     if (box === PAGE) assert.equal(listFill, pinned ? color : null);
   }
+  // Who may read a note is seen and changed on the note.
+  async function checkLink() {
+    const pick = async (entry, value) => {
+      await click(TAB + ' [data-more]');
+      await js(`all('.ws-menu button').find(b => b.textContent === '${entry}').click()`);
+      await wait("$('.modal [data-project]')");
+      if (value === '') await shot('link');
+      await js(`const s = $('.modal [data-project]'); if (${JSON.stringify(value)} !== undefined) s.value = ${JSON.stringify(value)}; $('.modal [data-ok]').click()`);
+      await wait("!$('.modal')");
+    };
+    await shot('linked');
+    await pick('Change project…', '');
+    await wait(`$('${TAB} .note-project').textContent === ''`);
+    await pick('Link to project…');   // offers the project you are in
+    await wait(`$('${TAB} .note-project').textContent === 'AWS Sonic IRAI can read'`);
+  }
   const lines = box => js(`return all('${box} .cm-line').map(l => l.textContent)`);
   const add = async (kind, group = '#primary-group') => { await click(`${group} [data-ws=new]`); await wait(`$('.add-menu [data-add=${kind}]')`); await click(`.add-menu [data-add=${kind}]`); };
 
@@ -406,7 +422,8 @@ app.once('browser-window-created', (_e, win) => {
     await until(() => files().includes('Untitled.md') && read('Untitled.md') === 'Try without communication');
     await js(`const t = $('${TAB} .note-title'); t.focus(); t.value = 'Control group'; t.blur()`);
     await wait("$('.ws-tab.active .ws-pick').textContent === 'Control group'");
-    assert.equal(await js(`return $('${TAB} .note-project').textContent`), 'AWS Sonic IR');
+    assert.equal(await js(`return $('${TAB} .note-project').textContent`), 'AWS Sonic IRAI can read');
+    await checkLink();
     await click(TAB + ' [data-pin]');
     await checkPin(TAB, true);
 

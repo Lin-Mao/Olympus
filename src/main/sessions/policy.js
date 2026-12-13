@@ -15,6 +15,8 @@ const SESSION_PROMPT = [
 const BACKGROUND_PROMPT = 'When the user asks to run something in the background, start the command, leave it running in its session and end your turn with a short note. '
   + 'Do not wait or poll for it, and do not detach it with & or nohup. Olympus sends you the result when it finishes, also after your turn.';
 
+const PROFILES = { read: 'olympus_read', write: 'olympus_write' };   // Codex permission profiles
+
 function normalizeLevel(level, fallback = 'ask') {
   return LEVELS.includes(level) ? level : fallback;
 }
@@ -40,13 +42,39 @@ function claudeOptions(task) {
   };
 }
 
+// Nobody reads the notes folder directly, only linked notes through the tool. These rules hold for
+// Claude's file tools and the shell commands it knows, such as cat. A script can still open a file.
+function claudeDeny(task) {
+  const pattern = (p) => '/' + p.replace(/[\\*?[\]{}!#]/g, '\\$&');
+  return (task.closedPaths || []).flatMap((p) => [`Read(${pattern(p)})`, `Edit(${pattern(p)})`]);
+}
+
+// The same as the two sandboxes below, without the closed paths. Codex enforces this for every command in its sandbox.
+function codexProfiles(task) {
+  if (!task.closedPaths?.length) return [];
+  // With one of these in it, Codex reads a path as a pattern, which does not cover what is inside a folder.
+  const paths = task.closedPaths.flatMap((p) => {
+    const exact = p.replace(/[[*?{]/g, '[$&]');
+    return exact === p ? [p] : [exact, `${exact}/**`];
+  });
+  const closed = `{${paths.map((p) => `${JSON.stringify(p)}="deny"`).join(',')}}`;
+  return [
+    `default_permissions="${PROFILES.read}"`,
+    `permissions.${PROFILES.read}={extends=":read-only",filesystem=${closed},network={enabled=true}}`,
+    `permissions.${PROFILES.write}={extends=":workspace",filesystem=${closed}}`,
+  ].flatMap((c) => ['-c', c]);
+}
+
 function claudePermissionMode(task) { return claudeOptions(task).permissionMode; }
 
 // Codex app-server thread and turn settings.
 function codexPolicy(task) {
   const level = normalizeLevel(task.autonomy);
   const write = { type: 'workspaceWrite', writableRoots: task.addDirs || [], networkAccess: false };
-  const base = { developerInstructions: level === 'read' ? instructions(task) : `${instructions(task)}\n\n${BACKGROUND_PROMPT}` };
+  const base = {
+    developerInstructions: level === 'read' ? instructions(task) : `${instructions(task)}\n\n${BACKGROUND_PROMPT}`,
+    profile: level === 'full' ? null : PROFILES[level === 'read' ? 'read' : 'write'],   // in place of the sandbox, see codexProfiles
+  };
   switch (level) {
     case 'read': return { ...base, approvalPolicy: 'never', sandbox: 'read-only', sandboxPolicy: { type: 'readOnly', networkAccess: true }, approvalsReviewer: 'user' };
     case 'full': return { ...base, approvalPolicy: 'never', sandbox: 'danger-full-access', sandboxPolicy: { type: 'dangerFullAccess' }, approvalsReviewer: 'user' };
@@ -56,4 +84,4 @@ function codexPolicy(task) {
   }
 }
 
-module.exports = { normalizeLevel, claudeOptions, claudePermissionMode, codexPolicy };
+module.exports = { normalizeLevel, claudeOptions, claudePermissionMode, claudeDeny, codexPolicy, codexProfiles, PROFILES };

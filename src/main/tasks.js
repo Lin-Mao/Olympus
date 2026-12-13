@@ -214,7 +214,7 @@ function validReads(reads, input) {
 
 class TaskManager extends EventEmitter {
   // trashItem(path): move a folder to the Trash (Electron's shell.trashItem); without it, uploads are deleted.
-  constructor(dataDir, settings, { sessionFactory, suggestTitle, trashItem, activity } = {}) {
+  constructor(dataDir, settings, { sessionFactory, suggestTitle, trashItem, activity, notes } = {}) {
     super();
     this.activity = activity;
     this.dir = path.join(dataDir, 'tasks');
@@ -228,6 +228,7 @@ class TaskManager extends EventEmitter {
     this.createSession = sessionFactory || createSession;
     this.suggestTitle = suggestTitle;
     this.trashItem = trashItem || null;
+    this.notes = notes || (() => null);   // what agents may read of them, see readNotes()
     this.tasks = new Map();     // id -> record
     this.pins = new SessionPins();
     this.live = new Map();      // id -> { session, idleTimer }
@@ -893,6 +894,24 @@ class TaskManager extends EventEmitter {
     return found.text;
   }
 
+  // args: { id?, offset? } from the model. Only notes linked to this session's project, see Notes.forProject().
+  readNotes(task, entry, { id, offset } = {}) {
+    if (!this.turnInfo.has(task.id) || this.live.get(task.id) !== entry || task.projectId !== entry.projectId) return null;
+    if (id !== undefined && typeof id !== 'string') return null;
+    if (offset !== undefined && !(Number.isInteger(offset) && offset >= 0)) return null;
+    let found;
+    try { found = this.notes()?.forProject(task.projectId, { id, offset }); }
+    catch { return null; }   // never a local filesystem error for the model
+    if (!found) return null;
+    // Say which note was read, not what is in it.
+    if (found.title !== undefined && !offset) {
+      const step = `note-${crypto.randomUUID()}`;
+      this.appendEvent(task, { kind: 'tool', id: step, name: 'Note', summary: found.title });
+      this.appendEvent(task, { kind: 'tool_result', id: step, text: '', isError: false });
+    }
+    return found.text;
+  }
+
   // ---------- artifacts ----------
 
   // Watch tool calls that write files, and file changes Codex reports, and version what they produce.
@@ -1009,11 +1028,12 @@ class TaskManager extends EventEmitter {
       catch { prefs = null; }
     }
     turn.memoryEnabled = prefs?.enabled && task.autonomy !== 'read';
+    const closedPaths = this.notes()?.closedTo([task.cwd, ...task.addDirs]) || [];
     const memoryInstructions = turn.memoryEnabled && prefs.suggest ? suggestionRules : managedMemory ? referenceRules : '';
     // Restarting would end the commands it left running, so new instructions wait until those are done.
     // Another project's session always gets a process of its own.
     if (cur && !cur.session.closed && cur.managedMemory === managedMemory && cur.projectId === task.projectId &&
-        (cur.session.background || (cur.context === context && cur.memoryInstructions === memoryInstructions))) return cur.session;
+        (cur.session.background || (cur.context === context && cur.memoryInstructions === memoryInstructions && `${cur.closedPaths}` === `${closedPaths}`))) return cur.session;
     if (cur) this.closeSession(task.id);
     const env = await getEnv();
     const s = this.settings.get();
@@ -1021,12 +1041,13 @@ class TaskManager extends EventEmitter {
     if (this.turnInfo.get(task.id) !== turn) return;
     this.ensureFolder(task);
     const shelfContext = this.shelf.context(task);
-    const entry = { context, shelfContext, managedMemory, memoryInstructions, projectId: task.projectId, seen: new Map(), idleTimer: null, closing: false };
+    const entry = { context, shelfContext, managedMemory, memoryInstructions, closedPaths, projectId: task.projectId, seen: new Map(), idleTimer: null, closing: false };
     // Told by an earlier process of this conversation. Entries that are gone since are withdrawn.
     if (task.delivered && task.sessionId) entry.prior = new Map(Object.entries(task.delivered));
-    const session = this.createSession({ ...task, projectContext: context, shelfContext, managedMemory, memoryInstructions }, {
+    const session = this.createSession({ ...task, projectContext: context, shelfContext, managedMemory, memoryInstructions, closedPaths }, {
       env, bins, claudeExecutable: s.claudeUseInstalled ? bins.claude : null,
       readMemory: managedMemory ? args => this.readIndexedMemory(task, entry, args) : undefined,
+      readNotes: this.notes() ? args => this.readNotes(task, entry, args) : undefined,
     });
     entry.session = session;
     this.live.set(task.id, entry);
@@ -1283,7 +1304,7 @@ class TaskManager extends EventEmitter {
     const entry = this.live.get(id);
     if (restart) this.closeSession(id);
     else if (entry) {
-      try { await entry.session.setAutonomy({ ...t, autonomy: level, projectContext: entry.context, shelfContext: entry.shelfContext, managedMemory: entry.managedMemory, memoryInstructions: entry.memoryInstructions }); }
+      try { await entry.session.setAutonomy({ ...t, autonomy: level, projectContext: entry.context, shelfContext: entry.shelfContext, managedMemory: entry.managedMemory, memoryInstructions: entry.memoryInstructions, closedPaths: entry.closedPaths }); }
       catch (err) { if (!BUSY.has(t.status)) this.closeSession(id); throw err; }
     }
     t.autonomy = level;

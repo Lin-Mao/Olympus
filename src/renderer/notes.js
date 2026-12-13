@@ -1,5 +1,6 @@
 // Notes: the page with all of them, and the same note as a tab in a project. Both show one document,
 // so it does not matter where you write. Files and what is known about them: src/main/notes.js.
+import { esc } from './md.js';
 import { uiIcon } from './preview.js';
 import { createNoteList, noteLabels } from './note-list.js';
 import { createNoteTabs } from './note-tabs.js';
@@ -195,7 +196,8 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
       if (!row) return;
       const group = state.noteGroups.find(g => g.id === row.groupId);
       const meta = $('.note-project');
-      const labels = noteLabels(group?.name, project(row.projectId));
+      const from = project(row.projectId);
+      const labels = noteLabels(group?.name, from) + (from ? '<span class="note-ai" title="Sessions in this project can read this note. They cannot change it.">AI can read</span>' : '');
       if (meta.snapshot !== labels) { meta.innerHTML = labels; meta.snapshot = labels; }
       pin.setAttribute('aria-pressed', row.pinned);
       pin.title = pinLabel(row.pinned);
@@ -263,10 +265,24 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
     return self;
   }
 
+  // The project whose sessions may read the note.
+  function link(id) {
+    const row = state.notes.get(id);
+    const now = project(row.projectId);
+    const start = now?.id || (state.projects.some((p) => p.id === state.projectId) ? state.projectId : state.projects[0]?.id);
+    modal('Link to project', `<p>AI sessions in that project can read this note. They cannot change it. Other sessions cannot read it.</p>
+      <label class="field"><span>Project</span><select data-project><option value="">None, only for you</option>${
+      state.projects.map((p) => `<option value="${esc(p.id)}" ${p.id === start ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>`, {
+      okLabel: 'Save', focus: '[data-project]',
+      onOk: async (box) => !!await attempt(() => api.notes.link(id, box.querySelector('[data-project]').value || null).then(() => true)),
+    });
+  }
+
   function entries(id) {
     const row = state.notes.get(id);
     return [
       [pinLabel(row.pinned), () => attempt(() => api.notes.pin(id, !row.pinned))],
+      [project(row.projectId) ? 'Change project…' : 'Link to project…', () => link(id)],
       ['Show in Finder', () => api.reveal(row.path)],
       ['Open in default app', () => api.openPath(row.path)],
       ['Move to Trash', () => remove(id)],
@@ -276,7 +292,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
   // ---------- the page ----------
 
   el.innerHTML = `<aside class="notes-side"></aside><main class="notes-main"></main>
-    <div class="notes-empty" hidden><p>Ideas, to-dos, things to come back to.</p><p class="muted">Only for you: notes are never sent to an agent.</p><button class="btn primary" data-new>New note</button></div>`;
+    <div class="notes-empty" hidden><p>Ideas, to-dos, things to come back to.</p><p class="muted">Only for you. Link a note to a project to let its AI sessions read it.</p><button class="btn primary" data-new>New note</button></div>`;
   const page = createView(el.querySelector('.notes-main'), { page: true });
   const bar = document.createElement('div');
   bar.className = 'note-tabs';

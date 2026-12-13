@@ -11,7 +11,7 @@ const sectionId = row => row.pinned ? PINNED.id : row.groupId || LOOSE.id;
 
 export function noteLabels(group, project) {
   const home = group ? `<span class="note-home" title="Group · ${esc(group)}">${uiIcon('folder')}<span>${esc(group)}</span></span>` : '';
-  const source = project ? `<span class="note-source" title="Project · ${esc(project.name)}"
+  const source = project ? `<span class="note-source" title="Project · ${esc(project.name)}. Its sessions can read this note."
     data-project-color="${esc(project.color)}"><span>${esc(project.name)}</span></span>` : '';
   return home + source;
 }

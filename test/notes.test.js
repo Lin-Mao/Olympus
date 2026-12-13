@@ -165,3 +165,29 @@ test('the page allows exactly the import map it has, and every package in it exi
   assert.ok(html.includes(`script-src 'self' 'sha256-${hash}';`), `put 'sha256-${hash}' in the policy`);
   for (const file of Object.values(JSON.parse(map).imports)) assert.ok(fs.existsSync(path.join(root, 'src/renderer', file)), file);
 });
+
+test('agents read only notes linked to their project, and the folder is closed to them', () => {
+  const { notes, root, dir } = setup();
+  const mine = notes.create('p1', 'Mine'), loose = notes.create(null, 'Loose'), other = notes.create('p2', 'Other');
+  for (const id of [mine, loose, other]) notes.write(id, `text ${'x'.repeat(30000)} end`);
+  notes.create('p1', 'Still empty');
+  const list = (project) => JSON.parse(notes.forProject(project).text).notes.map((n) => n.title);
+  assert.deepEqual(list('p1'), ['Mine']);
+  assert.equal(notes.forProject('p1', { id: loose }), null);
+  assert.equal(notes.forProject('p1', { id: other }), null);
+  for (const nobody of [null, undefined, 'gone']) assert.equal(notes.forProject(nobody), null);
+  const first = JSON.parse(notes.forProject('p1', { id: mine }).text);
+  const rest = JSON.parse(notes.forProject('p1', { id: mine, offset: first.offset }).text);
+  assert.equal(first.text + rest.text, notes.read(mine).text);
+  assert.equal(rest.offset, undefined);
+
+  notes.link(mine, null);
+  notes.link(loose, 'p1');
+  assert.deepEqual(list('p1'), ['Loose']);
+  assert.equal(notes.forProject('p1', { id: mine }), null);
+  assert.throws(() => notes.link(mine, 'gone'), /no longer exists/);
+
+  const closed = notes.closedTo([root]);
+  assert.ok(closed.includes(dir) && closed.includes(path.join(root, 'notes.json')));
+  assert.deepEqual(notes.closedTo([path.join(dir)]), [], 'a folder you chose for the session yourself');
+});

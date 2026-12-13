@@ -88,6 +88,7 @@ contextBridge.exposeInMainWorld('olympus', {
     write: (id, text, base) => call('notes:write', id, text, base),
     flush: (id, text, base) => ipcRenderer.sendSync('notes:flush', id, text, base),
     rename: (id, title) => call('notes:rename', id, title),
+    link: (id, projectId) => call('notes:link', id, projectId),
     pin: (id, pinned) => call('notes:pin', id, pinned),
     remove: (id) => call('notes:remove', id),
     leave: (id) => call('notes:leave', id),
