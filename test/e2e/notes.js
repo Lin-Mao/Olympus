@@ -51,6 +51,35 @@ app.once('browser-window-created', (_e, win) => {
   };
   const row = title => `all('.note-row').find(r => r.querySelector('b').textContent === ${JSON.stringify(title)})`;
   const PAGE = '.notes-main', TAB = '.ws-group.open .note-pane:not([hidden])';
+  async function checkNoteWidth(box, expectedGutter) {
+    const metrics = await js(`
+      const paper = $('${box} .note-paper');
+      const elements = paper.querySelectorAll('.note-title, .cm-content, .note-pre');
+      const title = elements[0].getBoundingClientRect();
+      return {
+        gutter: parseFloat(getComputedStyle(paper).paddingLeft),
+        withinLimit: title.width <= 960,
+        aligned: [...elements].every(el => {
+          const r = el.getBoundingClientRect();
+          return Math.abs(r.left - title.left) < 1 && Math.abs(r.width - title.width) < 1;
+        }),
+        overflow: paper.scrollWidth > paper.clientWidth + 1
+      };
+    `);
+    assert.deepEqual(metrics, { gutter: expectedGutter, withinLimit: true, aligned: true, overflow: false });
+  }
+  async function checkPageWidths() {
+    try {
+      for (const [width, gutter] of [[1400, 26], [1512, 28], [1880, 120], [1920, 140], [2560, 460]]) {
+        await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 0, mobile: false });
+        await wait(`innerWidth === ${width} && $('.notes-main .note-pre')`);
+        await js('await new Promise(resolve => requestAnimationFrame(resolve))');
+        await checkNoteWidth(PAGE, gutter);
+      }
+    } finally {
+      await cdp('Emulation.clearDeviceMetricsOverride');
+    }
+  }
   async function checkPin(box, pinned) {
     const selector = box + ' [data-pin]';
     await wait(`$('${selector}')?.getAttribute('aria-pressed') === '${pinned}'`);
@@ -341,6 +370,7 @@ app.once('browser-window-created', (_e, win) => {
       const blob = await new Promise(r => c.toBlob(r)); const data = new DataTransfer(); data.items.add(new File([blob], 'x.png', { type: 'image/png' }));
       $('${PAGE} .cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));`);
     await wait(`$('${PAGE} .note-picture img')?.naturalWidth === 240`);
+    await checkPageWidths();
     assert.match(read('读书 list.md') + '![](assets/image-', /!\[\]\(assets\/image-/);
     assert.equal(fs.readdirSync(path.join(folder, 'assets')).length, 1);
     nativeTheme.themeSource = 'light';
@@ -420,6 +450,7 @@ app.once('browser-window-created', (_e, win) => {
     await js("all('#primary-group .ws-tab').find(t => t.textContent.trim() === 'Control group').querySelector('.ws-pick').click()");
     await wait("$('#primary-group .note-pane:not([hidden])')");
     await js("const t = $('#primary-group .note-text .cm-content'); t.focus()");
+    await checkNoteWidth(TAB, 26);
     await shot('4-split');
 
     // The same note on the page and in the tab is one document.
