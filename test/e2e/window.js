@@ -2,7 +2,7 @@
 // Fake agents, a plain shell and temporary data; nothing takes the keyboard.
 process.env.OLYMPUS_BACKGROUND = '1';
 process.env.SHELL = '/bin/sh';
-const { app, dialog } = require('electron');
+const { app, dialog, powerMonitor } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -37,10 +37,31 @@ async function wait(condition) {
 }
 const screen = "all('.term-holder:not([hidden]) .xterm-rows > div').map(r => r.textContent).join('\\n')";
 
+const mac = process.platform === 'darwin';
+const cup = mode => wait(`$('#keep-awake:not([hidden])')?.dataset.mode === '${mode}' && $('#keep-awake').ariaPressed === '${mode !== 'off'}'`);
+async function checkKeepAwake() {
+  if (!mac) return assert.equal(await js("return $('#keep-awake').hidden"), true);
+  await cup('off');
+  const click = () => js("$('#keep-awake').click()");
+  await click();
+  await cup(powerMonitor.isOnBatteryPower() ? 'paused' : 'active');
+  powerMonitor.emit('on-battery');
+  await cup('paused');
+  assert.match(await js("return $('#keep-awake').title"), /battery/);
+  powerMonitor.emit('on-ac');
+  await cup('active');
+  await click();
+  await cup('off');
+  await click();
+  powerMonitor.emit('on-battery');
+  await cup('paused');
+}
+
 async function run() {
   await wait("$('#composer textarea')");
   const task = await js("return api.tasks.create({ title: 'Long job', prompt: 'approve this', agent: 'claude', autonomy: 'ask' })");
   await wait("$('#sb-waiting').textContent");
+  await checkKeepAwake();
 
   // A row you are pressing stays there while sessions report.
   assert.ok(await js(`const row = $('[data-session="${task.id}"]');
@@ -56,6 +77,11 @@ async function run() {
   app.emit('activate');
   assert.equal(opened, 2);
   await wait(`$('[data-session="${term.id}"]')`);
+  if (mac) {
+    await cup('paused');
+    powerMonitor.emit('on-ac');
+    await cup('active');
+  }
   await wait(`$('[data-session="${task.id}"] .state-waiting')`);
   await js(`$('[data-session="${term.id}"] .session-open').click()`);
   await wait(screen + ".includes('marker-42')");
@@ -71,6 +97,7 @@ async function run() {
   await js(`$('[data-session="${term.id}"] .session-open').click()`);
   await wait(screen + ".includes('again-2')");
   assert.equal(opened, 2, 'the same window came back');
+  if (mac) await cup('active');
 
   // Quitting asks first, once, and says what it would stop. A shell at its prompt does not count.
   const asked = [];
@@ -82,6 +109,7 @@ async function run() {
   assert.match(asked[0], /stops 1 session:\n\n• Long job\n/);
   answer(0);
   await sleep(200);
+  if (mac) await cup('active');
   await js(`api.terms.write('${term.id}', "/bin/sh -c 'sleep 30; true'\\n")`);
   await sleep(500);
   app.quit();

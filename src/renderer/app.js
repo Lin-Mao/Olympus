@@ -2163,6 +2163,22 @@ function renderAttention() {
   $('#sb-waiting').textContent = n ? `${n} waiting for you` : '';
 }
 
+const awakeButton = $('#keep-awake');
+function renderKeepAwake(mode) {
+  const detail = {
+    off: 'Off. Click to prevent automatic sleep while plugged in.',
+    active: 'On while plugged in. The screen can still lock and turn off.',
+    paused: 'Paused on battery. Resumes when plugged in.',
+  }[mode];
+  awakeButton.dataset.mode = mode;
+  awakeButton.setAttribute('aria-pressed', String(mode !== 'off'));
+  awakeButton.setAttribute('aria-description', detail);
+  awakeButton.title = 'Keep Awake · ' + detail;
+  awakeButton.hidden = false;
+}
+api.keepAwake.onUpdate(renderKeepAwake);
+awakeButton.onclick = () => attempt(api.keepAwake.toggle);
+
 // Clicking a system notification opens that conversation, also when that had to open a window first.
 let booted = false, openLater = null;
 function openFromOutside(id) {
@@ -2184,6 +2200,7 @@ function setShelf(rows) { state.shelf = new Map(rows.map((a) => [a.id, a])); }
   setTimeout(() => { picker.load("claude"); picker.load("codex"); }, 4000);
   state.settings = await attempt(() => api.settings.get()) || {};
   state.info = await attempt(() => api.info()) || {};
+  if (state.info.keepAwake) renderKeepAwake(state.info.keepAwake);
   if (state.info.platform !== 'darwin') {
     $('#new-session').title = 'New session outside a project (Ctrl+N)';
   }

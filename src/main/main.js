@@ -19,6 +19,7 @@ const { registerMemory } = require('./memory-ipc');
 const { Notes } = require('./notes');
 const { SessionCards } = require('./session-cards');
 const { QuickAsk } = require('./quick-ask');
+const { createKeepAwake } = require('./keep-awake');
 const preview = require('./preview');
 const { Thumbs } = require('./thumbs');
 const { openDocumentLink, forgetLinks } = require('./document-links');
@@ -183,13 +184,24 @@ app.whenReady().then(async () => {
   handle('live:watch', (on) => live.watch(on));
 
   // App
+  let keepAwake;
+  if (process.platform === 'darwin') {
+    const { powerMonitor, powerSaveBlocker } = require('electron');
+    keepAwake = createKeepAwake({
+      powerMonitor, powerSaveBlocker,
+      changed: mode => send('keep-awake:update', mode),
+      problem: text => send('app:problem', text),
+    });
+    handle('keep-awake:toggle', keepAwake.toggle);
+    app.once('will-quit', keepAwake.dispose);
+  }
   handle('profile:get', (since) => ({
     name: path.basename(app.getPath('home')), ...activity.snapshot(since),
   }));
   handle('app:info', async () => {
     const env = await getEnv();
     const bins = await resolveAgents(settings.get());
-    return { agents: bins, sources: history.sources(env), dataDir, platform: process.platform, problems };
+    return { agents: bins, sources: history.sources(env), dataDir, platform: process.platform, problems, keepAwake: keepAwake?.mode() };
   });
   handle('settings:get', () => settings.get());
   handle('settings:set', (patch) => {

@@ -50,6 +50,10 @@ contextBridge.exposeInMainWorld('olympus', {
     save: () => call('quick:save'),
   },
   info: () => call('app:info'),
+  keepAwake: {
+    toggle: () => call('keep-awake:toggle'),
+    onUpdate: fn => on('keep-awake:update', fn),
+  },
   memory: {
     pendingCounts: () => call('memory:pendingCounts'),
     list: scope => call('memory:list', scope),

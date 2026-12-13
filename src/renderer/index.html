@@ -69,7 +69,19 @@
       <main class="main" id="settings-main"></main>
     </section>
   </div>
-  <footer id="statusbar"><div id="usage"></div><div class="sb-spacer"></div><div id="sb-waiting"></div></footer>
+  <footer id="statusbar">
+    <div id="usage"></div><div class="sb-spacer"></div><div id="sb-waiting"></div>
+    <button id="keep-awake" type="button" hidden aria-label="Keep Awake" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path class="steam" d="M5.4 5.4c1.1-1.2-1-2.1 0-3.3M9.7 5.4c1.1-1.2-1-2.1 0-3.3M14 5.4c1.1-1.2-1-2.1 0-3.3"/>
+        <g>
+          <path d="M16.7 8.5H19a3.3 3.3 0 1 1 0 6.6h-2.5"/>
+          <path class="cup" d="M2.7 8.5h14v6a6 6 0 0 1-6 6h-2a6 6 0 0 1-6-6z"/>
+          <path class="pause" stroke-width="2.4" d="M7.8 12v4.4m3.8-4.4v4.4"/>
+        </g>
+      </svg>
+    </button>
+  </footer>
   <div id="toast"></div>
 
   <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>

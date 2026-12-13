@@ -22,6 +22,8 @@ Sending a message moves it to the top of the conversation and leaves room below 
 
 Olympus uses the sign-ins you already have, so it runs on your existing subscriptions. It cannot read chats from the Claude or ChatGPT apps; those live on their servers.
 
+On macOS, click the coffee cup at the lower right to turn on **Keep Awake**. While plugged in, your Mac can lock and turn off the display without going to sleep from inactivity. A pause symbol means you're on battery. Plugging back in resumes Keep Awake unless you turned it off. Closing the window keeps your choice. Quitting Olympus releases it, and the next launch starts with it off. Closing the lid, choosing Sleep or losing your network connection can still interrupt a task.
+
 ## Projects and sessions
 
 Click the pencil icon in the sidebar’s top bar for a standalone **New session** (⌘N or Ctrl+N), or open a project's page to start there. The lightning bubble opens **Quick Ask**. The sidebar toggle stays at the left edge of the workspace when the sidebar is closed. **Notes**, **Live** and **Settings** are at the bottom of the sidebar.
