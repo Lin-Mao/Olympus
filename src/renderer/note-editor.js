@@ -7,6 +7,8 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { syntaxTree, syntaxHighlighting, HighlightStyle, LanguageDescription, LanguageSupport, StreamLanguage } from '@codemirror/language';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { tags as t } from '@lezer/highlight';
+import { tableEditing } from './note-tables.js';
+export { insertTable } from './note-tables.js';
 
 // Languages of code blocks, each loaded when a note uses it: [names, file, export].
 const LANGUAGES = [
@@ -90,8 +92,15 @@ function draw(view, loadImage) {
   const near = (from, to) => view.hasFocus && state.selection.ranges.some((r) => r.from <= to && r.to >= from);
   const enter = (n) => {
     const { name, from, to } = n;
+    // The table widget renders inline marks. Leave them intact in the editable source.
+    if (name === 'Table' && n.node.parent?.name === 'Document') return false;
     const parent = n.node.parent;
     if (/^ATXHeading\d$/.test(name)) line(from, `note-h note-h${name.at(-1)}`);
+    else if (name === 'SetextHeading1' || name === 'SetextHeading2') {
+      // Color the heading text but leave the underline and its original spacing alone.
+      const underline = doc.lineAt(to).number;
+      for (let i = doc.lineAt(from).number; i < underline; i++) line(doc.line(i).from, `note-h${name.at(-1)}`);
+    }
     else if (name === 'Blockquote') for (let l = doc.lineAt(from); ; l = doc.line(l.number + 1)) { line(l.from, 'note-quote'); if (l.to >= to) break; }
     else if (name === 'HeaderMark' || name === 'QuoteMark') {
       if (parent.name.startsWith('Setext')) return;   // the line of dashes under a title
@@ -182,7 +191,7 @@ export function noteState(text, { change, image, pasted }) {
   }
   return EditorState.create({ doc: text, extensions: [
     history(), drawSelection(), EditorView.lineWrapping, placeholder('Write something…'), pictures, endFence, live(image), syntaxHighlighting(colors),
-    keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
+    tableEditing, keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
     markdown({ base: markdownLanguage, codeLanguages: LANGUAGES }),
     EditorView.updateListener.of(u => change(u.view, u.state,
       u.docChanged && !u.transactions.some(tr => tr.annotation(outside)),
