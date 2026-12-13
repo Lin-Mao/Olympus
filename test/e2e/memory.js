@@ -331,12 +331,13 @@ app.once('browser-window-created', (_e, win) => {
     await click('[data-view-memory]');
     await dialogOpen();
     assert.equal(await js(el('.mem-where') + '.textContent'), 'Olympus');
-    assert.equal(await js(el('.mem-drop') + '.textContent'), 'Dismiss');
+    assert.deepEqual(await js("[...document.querySelectorAll('.mem-dialog .foot button')].map(b => b.textContent)"), ['Don’t save', 'Save']);
+    assert.equal(await js(el('.mem-dialog > .mem-x') + '.title'), 'Close and decide later');
     // A line of its own above the message box, as wide as it.
     assert.ok(await js(`(() => { const a = ${el('.mem-notice')}.getBoundingClientRect(), b = ${el('#composer')}.getBoundingClientRect(); return a.bottom <= b.top && a.left === b.left && a.right === b.right; })()`));
     nativeTheme.themeSource = 'light';
     await shot('review-dialog');
-    // Later changes nothing: the line stays, and so does what was being typed.
+    // Closing changes nothing: the line stays, and so does what was being typed.
     await click('.mem-dialog [data-x]');
     const back = async () => {
       await wait('!' + el('.modal-back') + ' && document.activeElement === ' + el('#composer [data-input]'));
