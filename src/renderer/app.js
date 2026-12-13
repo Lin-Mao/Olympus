@@ -4,7 +4,7 @@ import { createProjects } from './projects.js';
 import { createNotes } from './notes.js';
 import { createOutside } from './outside.js';
 import { isBusy } from '../session-pins.mjs';
-import { mountMemory, memoryDialog, saveSelection, unfinishedMemory } from './memory-ui.js';
+import { mountMemory, memoryDialog, chatMemory, saveSelection, unfinishedMemory } from './memory-ui.js';
 import { mountProfile } from './profile.js';
 import { createLive, lasted } from './live.js';
 import { turnMarks } from './turn-marks.js';
@@ -99,13 +99,13 @@ const AUTONOMY = {
   full: { label: 'Full access', hint: 'No permission checks and no sandbox. Use only for work you trust in folders you can afford to lose.' },
 };
 
-function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false } = {}) {
+function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false, focus = 'textarea, input', onClose } = {}) {
   const back = document.createElement('div');
   back.className = 'modal-back';
   back.innerHTML = `<div class="modal"><h3>${esc(title)}</h3><div class="mbody">${bodyHtml}</div>
     <div class="foot"><button class="btn ghost" data-x>Cancel</button><button class="btn ${danger ? 'danger' : 'primary'}" data-ok>${esc(okLabel)}</button></div></div>`;
   document.body.appendChild(back);
-  const close = () => back.remove();
+  const close = () => { back.remove(); onClose?.(); };
   // Pressed and let go beside the dialog. Selecting text can end there too.
   let beside = false;
   back.addEventListener('mousedown', (e) => { beside = e.target === back; });
@@ -117,7 +117,7 @@ function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false } = {}) {
     try { if ((await onOk?.(back)) !== false) close(); }
     finally { ok.disabled = false; }
   };
-  const first = $('textarea, input', back);
+  const first = $(focus, back);
   if (first) setTimeout(() => first.focus(), 30);
   back.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return;   // Escape drops half-typed Chinese, not the dialog
@@ -906,7 +906,11 @@ function createChatPane(main, pane) {
         <button data-view-memory>${pending ? 'Review' : 'View'}</button>
         ${pending ? '' : '<button data-undo-memory>Undo</button>'}
         <button data-hide-memory aria-label="Dismiss">×</button>`;
-      $('[data-view-memory]', box).onclick = () => { hide(); openMemory(notice.scope, pending); };
+      // In a dialog over the chat. Closed without a decision, the line stays; handled, it goes (onChange).
+      $('[data-view-memory]', box).onclick = () => attempt(() => chatMemory({
+        task: session, notice, modal, toast, place: library.project(notice.scope)?.name || 'Personal',
+        closed: () => { if (!$('.modal-back')) draftField()?.focus({ preventScroll: true }); },
+      }));
       $('[data-hide-memory]', box).onclick = hide;
       if (!pending) $('[data-undo-memory]', box).onclick = async () => {
         const changed = await attempt(() => api.memory.change(notice.scope, notice.stamp, { op: 'undo' }));
@@ -1849,7 +1853,7 @@ const settingsIcons = {
   Sessions: '<path d="M6 16 3 19V6q0-3 3-3h10q3 0 3 3v7q0 3-3 3zm4 4h8l3 2V9"/>',
 };
 
-let manager, requestedScope, requestedReview, countsRevision = 0;
+let manager, requestedScope, countsRevision = 0;
 async function refreshMemoryCounts() {
   const revision = ++countsRevision;
   const counts = await api.memory.pendingCounts().catch(() => ({}));
@@ -1867,9 +1871,8 @@ function paintMemoryCount() {
     badge.setAttribute('aria-label', total + ' suggestions to review');
   }
 }
-function openMemory(scope, review = false) {
+function openMemory(scope) {
   requestedScope = scope || 'user';
-  requestedReview = review;
   settingsTab = 'Memory';
   setView('settings');
 }
@@ -1897,21 +1900,26 @@ function renderProjectMemory(findPending = false) {
   const pending = findPending && [current, ...state.projects.map(p => p.id), 'user'].find(id => state.memoryCounts?.[id]);
   manager = mountMemory(area, {
     state, toast, ago, editProject:p => newSession(p.id), openSession:openMemorySource,
-    initial:requestedScope || pending || unfinishedMemory() || current, review:requestedReview,
+    initial:requestedScope || pending || unfinishedMemory() || current,
   });
   requestedScope = null;
-  requestedReview = false;
 }
 
 api.memory.onChange(scope => {
   if (state.view === 'settings') refreshMemoryCounts();
   if (state.view === 'settings' && settingsTab === 'Memory') manager?.changed(scope);
-  for (const [key, notice] of state.memoryNotices) if (notice.scope === scope) {
+  const drop = (key, notice) => {
+    if (state.memoryNotices.get(key) !== notice) return;
     state.memoryNotices.delete(key);
     for (const list of $$('.chat-timeline')) if (list.dataset.memoryTask === key) {
       const box = $('.mem-notice', list.closest('main'));
       if (box) box.hidden = true;
     }
+  };
+  for (const [key, notice] of state.memoryNotices) if (notice.scope === scope) {
+    if (notice.result !== 'pending') { drop(key, notice); continue; }   // it can no longer be undone
+    // Another chat's suggestion is still waiting when this one was handled.
+    api.memory.list(scope).then((doc) => { if (!doc.pending.some((p) => p.sources.some((s) => s.task === key))) drop(key, notice); }, () => {});
   }
   for (const b of $$('.mem-trigger')) if (scope === 'user' || scope === b.dataset.scope) b.classList.add('has-update');
 });

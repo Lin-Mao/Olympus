@@ -225,6 +225,11 @@
 #settings-Memory #mm-browser .panel .review-item input {accent-color:var(--purple)}
 #mm-main[inert]{opacity:.6}
 .mem-dialog {width:min(520px,94vw)}
+.mem-dialog .mem-where{margin:0 0 10px;font-size:12px;color:var(--text-2)}
+.mem-dialog .mem-title{margin:0 0 10px;font-weight:600}
+.mem-dialog .mem-old{padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg-3);color:var(--text-2);white-space:pre-wrap;overflow-wrap:anywhere}
+.mem-dialog [data-memory-error]:empty{display:none}
+.mem-drop{margin-right:auto}
 .mem-dialog .mbody,.modal:has([data-memory-text]) .mbody{max-height:62vh;overflow:auto;padding-right:4px}
 .memory-affected{max-height:120px;overflow:auto;padding-left:17px;color:var(--text-2)}
 #settings-Memory #mm-browser .empty .graphic{display:block;margin-inline:auto}

@@ -105,7 +105,7 @@ function resizeList(split) {
 let unfinished = null;
 export const unfinishedMemory = () => unfinished?.scope;
 
-export function mountMemory(area, { state, toast, ago, editProject, openSession, initial, review: jumpToReview }) {
+export function mountMemory(area, { state, toast, ago, editProject, openSession, initial, }) {
   const main = area.querySelector('#mm-main');
   const q = s => area.querySelector(s);
   const reviewIds = new Set();
@@ -599,7 +599,7 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
     } else main.innerHTML = reviewPanel();
   }
 
-  async function load(target = scope, reviewFirst = false) {
+  async function load(target = scope) {
     scope = target === 'user' || state.projects.some(p => p.id === target) ? target : 'user';
     const run = ++serial;
     term = '';
@@ -614,11 +614,11 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
       const latest = await api.memory.list(scope);
       if (run !== serial || !area.isConnected) return;
       adopt(latest);
-      reading = reviewFirst && pending().length > 0;
+      reading = false;
       dirty = false;
       // Still the version you were changing: go on where you left it.
       const kept = unfinished?.scope === scope && unfinished.editing;
-      if (kept && !reviewFirst && (!kept.id || doc.items.find(m => m.id === kept.id)?.rev === kept.rev)) {
+      if (kept && (!kept.id || doc.items.find(m => m.id === kept.id)?.rev === kept.rev)) {
         editing = kept;
         panel = 'editor';
       }
@@ -943,7 +943,7 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
       render();
     }
   };
-  load(scope, jumpToReview);
+  load(scope);
   return {
     get scope() {
       return scope;
@@ -1024,6 +1024,88 @@ export function memoryDialog({ task, choices, draft, modal, apply, manage, toast
     preview();
   };
   preview();
+}
+
+// What a chat offered to remember or has just saved, looked at without leaving the chat. Settings is for
+// managing memories. notice: { result, scope }. place: the scope's name. closed(): after each dialog.
+export async function chatMemory({ task, notice, modal, toast, place, closed }) {
+  const { scope } = notice;
+  const pending = notice.result === 'pending';
+  const mine = doc => (pending ? doc.pending.filter(p => p.action === 'edit') : doc.items.filter(m => !m.arch))
+    .filter(m => m.sources.some(s => s.task === task.id)).slice(0, pending ? undefined : 1);
+  const find = (doc, id) => {
+    const m = mine(doc).find(x => x.id === id);
+    if (!m) throw Error('This memory was changed or handled elsewhere.');
+    return m;
+  };
+  const first = await api.memory.list(scope);
+  const total = mine(first).length;
+  if (!total) throw Error(pending ? 'This suggestion was already reviewed.' : 'This memory was removed or archived.');
+
+  function show(doc, n) {
+    const m = mine(doc)[0];
+    const old = pending ? m.ids.map(id => doc.items.find(x => x.id === id)).filter(Boolean) : [];
+    const access = { Both: 'Claude and Codex', Claude: 'Claude', Codex: 'Codex' };
+    const back = modal(
+      (pending ? 'Review memory' : 'Saved memory') + (total > 1 ? ` · ${n} of ${total}` : ''),
+      `<p class="mem-where">${esc(place)}${scope === 'user' ? ' · used in all your projects' : ''}</p>
+      <p class="mem-title">${esc(m.heading)}</p>
+      ${old.map(x => `<label class="field"><span>Now</span><div class="mem-old">${esc(x.content)}</div></label>`).join('')}
+      <label class="field"><span>${old.length ? 'New' : 'Memory'}</span><textarea data-memory-text rows="4" maxlength="2400">${esc(m.content)}</textarea></label>
+      ${old.length ? '' : `<label class="field"><span>Available to</span><select data-agent>${Object.entries(access).map(([id, label]) => `<option value="${id}" ${m.allowed === id ? 'selected' : ''}>${label}</option>`).join('')}</select></label>`}
+      <p class="danger" data-memory-error role="alert">${m.stale ? 'The saved memory changed since this was suggested, so it cannot be replaced.' : ''}</p>`,
+      { okLabel: pending ? 'Save' : 'Save changes', focus: '[data-ok]', onClose: closed, onOk: () => run(keep) }
+    );
+    back.firstElementChild.classList.add('mem-dialog');
+    const $ = s => back.querySelector(s);
+    const run = async work => {
+      try {
+        const next = await work();
+        if (next && mine(next).length) setTimeout(() => show(next, n + 1));
+        return true;
+      } catch (err) {
+        $('[data-memory-error]').textContent = err.message;
+        return false;
+      }
+    };
+    async function keep() {
+      let now = await api.memory.list(scope);
+      const latest = find(now, m.id);
+      const content = $('[data-memory-text]').value.trim();
+      const allowed = $('[data-agent]')?.value || latest.allowed;
+      const changed = content !== latest.content || allowed !== latest.allowed;
+      if (!pending) {
+        const { heading, type, core } = latest;
+        if (changed) await api.memory.change(scope, now.stamp, { op: 'update', id: m.id, heading, type, core, content, allowed });
+        if (changed) toast('Memory updated');
+        return null;
+      }
+      if (changed) now = await api.memory.change(scope, now.stamp, { op: 'rewrite', id: m.id, content, ...(allowed !== latest.allowed ? { allowed } : {}) });
+      now = await api.memory.change(scope, now.stamp, { op: 'review', ids: [m.id], accept: true });
+      toast('Memory saved');
+      return now;
+    }
+    $('[data-x]').textContent = pending ? 'Later' : 'Close';
+    $('[data-ok]').disabled = !!m.stale;
+    if (!pending) return;
+    const drop = document.createElement('button');
+    drop.className = 'btn ghost mem-drop';
+    drop.textContent = 'Don’t save';
+    drop.onclick = async () => {
+      drop.disabled = true;
+      const done = await run(async () => {
+        const now = await api.memory.list(scope);
+        find(now, m.id);
+        const after = await api.memory.change(scope, now.stamp, { op: 'review', ids: [m.id], accept: false });
+        toast('Suggestion dismissed');
+        return after;
+      });
+      drop.disabled = false;
+      if (done) $('[data-x]').click();
+    };
+    $('.foot').prepend(drop);
+  }
+  show(first, 1);
 }
 
 export function saveSelection({ task, text, seq, modal, toast, project }) {

@@ -317,7 +317,7 @@ app.once('browser-window-created', (_e, win) => {
     const personal = await js("window.olympus.memory.list('user')");
     assert.deepEqual([personal.pending.length, personal.items.length], [1, 0]);
     assert.equal((await research()).pending.length, 5);
-    // A chat's Review link must open its suggestion, even with other scopes pending.
+    // A chat's suggestion is reviewed in a dialog over the chat, which is never left.
     await switchTo(0);
     await wait(el(task));
     const fake = require('../fixtures/fake-session');
@@ -326,7 +326,24 @@ app.once('browser-window-created', (_e, win) => {
     const reply = fake.created.at(-1).turn;
     reply.replyText = '好的。\n<olympus-memory>{"heading":"论文阅读 APP：恢复阅读位置","content":"重新打开论文时，回到上次阅读的页码和缩放比例。独立窗口中的阅读位置单独保存。"}</olympus-memory>';
     await wait(el('[data-view-memory]') + '?.textContent === "Review"');
+    await js(`(() => { const f = ${el('#composer [data-input]')}; f.value = 'half a question'; f.dispatchEvent(new Event('input')); f.focus(); f.setSelectionRange(4, 4); })()`);
+    const dialogOpen = () => wait(el('.mem-dialog [data-memory-text]') + '?.value.startsWith("重新打开论文") && document.activeElement === ' + el('.mem-dialog [data-ok]'));
     await click('[data-view-memory]');
+    await dialogOpen();
+    assert.equal(await js(el('.mem-where') + '.textContent'), 'Olympus');
+    nativeTheme.themeSource = 'light';
+    await shot('review-dialog');
+    // Later changes nothing: the line stays, and so does what was being typed.
+    await click('.mem-dialog [data-x]');
+    const back = async () => {
+      await wait('!' + el('.modal-back') + ' && document.activeElement === ' + el('#composer [data-input]'));
+      assert.ok(await exists('#view-chat.active'));
+      assert.deepEqual(await js(`[${el('#composer [data-input]')}.value, ${el('#composer [data-input]')}.selectionStart]`), ['half a question', 4]);
+    };
+    await back();
+    assert.equal(await js(el('.mem-notice') + '.hidden'), false);
+    // Settings still lists it, with its source.
+    await settings();
     await waitUI('.inline-review .source');
     await badge(7);
     assert.ok(await js(el('#mm-main .bottom') + '.getBoundingClientRect().bottom <= ' + el('#settings-main') + '.getBoundingClientRect().bottom'));
@@ -338,6 +355,55 @@ app.once('browser-window-created', (_e, win) => {
     await shot('review-chat');
     await action('source');
     await wait(el('#chat-timeline [data-memory-jump]'));
+    // Edited and saved from the chat: the line goes, and nothing else moves.
+    await click('[data-view-memory]');
+    await dialogOpen();
+    await js(`(() => { ${el('.mem-dialog [data-memory-text]')}.value = '重新打开论文时，回到上次阅读的页码。'; ${el('.mem-dialog [data-agent]')}.value = 'Both'; })()`);
+    await click('.mem-dialog [data-ok]');
+    await back();
+    await wait(el('.mem-notice') + '.hidden');
+    const own = await js(`window.olympus.memory.list('${projects[0].id}')`);
+    assert.deepEqual([own.pending.length, own.items[0].content, own.items[0].allowed], [0, '重新打开论文时，回到上次阅读的页码。', 'Both']);
+    // Two at once come one after the other, and a credential is refused in place.
+    const offer = async (heading, content) => {
+      await js(`(() => { const f = ${el('#composer [data-input]')}; f.value = ''; f.dispatchEvent(new Event('input')); })()`);
+      await type(task, 'slow ' + heading, true);
+      await wait(el('#chat-timeline .working'));
+      fake.created.at(-1).turn.replyText = `好。\n<olympus-memory>${JSON.stringify({ heading, content })}</olympus-memory>`;
+      await wait('!' + el('#chat-timeline .working'));
+    };
+    await offer('第一条', '先做第一件事');
+    await offer('第二条', '再做第二件事');
+    await wait('!' + el('.mem-notice') + '.hidden');
+    await click('[data-view-memory]');
+    await wait(el('.modal h3') + '?.textContent === "Review memory · 1 of 2"');
+    await js(el('.mem-dialog [data-memory-text]') + '.value = "password: hunter2"');
+    await click('.mem-dialog [data-ok]');
+    await wait(el('[data-memory-error]') + '.textContent.includes("credentials")');
+    await click('.mem-drop');
+    await wait(el('.modal h3') + '?.textContent === "Review memory · 2 of 2"');
+    await click('.mem-dialog [data-ok]');
+    await wait('!' + el('.modal-back') + ' && ' + el('.mem-notice') + '.hidden');
+    const after = await js(`window.olympus.memory.list('${projects[0].id}')`);
+    assert.deepEqual([after.pending.length, after.items.filter(m => /第.条/.test(m.heading)).map(m => m.heading)], [0, ['第一条']]);
+    // New wording for a saved entry is shown beside the old one.
+    await offer('第一条', '先做第一件事，再写测试');
+    await wait('!' + el('.mem-notice') + '.hidden');
+    await click('[data-view-memory]');
+    await wait(el('.mem-old') + '?.textContent === "先做第一件事" && !' + el('.mem-dialog [data-agent]'));
+    nativeTheme.themeSource = 'dark';
+    await wait("!document.querySelector('#toast.show')");
+    await shot('review-update-dark');
+    nativeTheme.themeSource = 'light';
+    await click('.mem-dialog [data-ok]');
+    await wait(el('.mem-notice') + '.hidden');
+    // Saved on request: View shows it here too.
+    await type(task, '记住：图表用浅色背景', true);
+    await wait(el('[data-view-memory]') + '?.textContent === "View" && !' + el('.mem-notice') + '.hidden');
+    await click('[data-view-memory]');
+    await wait(el('.modal h3') + '?.textContent === "Saved memory" && ' + el('.mem-dialog [data-memory-text]') + '.value === "图表用浅色背景"');
+    await click('.mem-dialog [data-x]');
+    assert.ok(await exists('#view-chat.active'));
     assert.deepEqual(errors, []);
     console.log('Memory settings, versions, provider filtering, review, undo, context, selection and reload passed.');
   }
