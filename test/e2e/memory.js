@@ -334,6 +334,8 @@ app.once('browser-window-created', (_e, win) => {
     assert.deepEqual(await js("[...document.querySelectorAll('.mem-dialog .foot button')].map(b => b.textContent)"), ['Dismiss', 'Later', 'Save']);
     nativeTheme.themeSource = 'light';
     await shot('review-dialog');
+    // The notice is a tab above the message box, as wide as it and tucked behind it.
+    assert.ok(await js(`(() => { const n = ${el('.mem-notice')}, a = n.getBoundingClientRect(), c = ${el('#composer')}, b = c.getBoundingClientRect(), t = n.querySelector('span').getBoundingClientRect(); return a.left === b.left && a.right === b.right && a.top < b.top && a.bottom > b.top && t.bottom < b.top; })()`));
     // Later changes nothing: the line stays, and so does what was being typed.
     await click('.mem-dialog [data-x]');
     const back = async () => {

@@ -88,6 +88,7 @@
   & .ev.user .bubble { --bubble: var(--project-side); --bubble-line: var(--project-line); }
   & .composer2 { background: var(--project-panel); border-color: var(--project-folder); }
   & .composer2:focus-within { border-color: var(--project-ink); }
+  & .mem-notice { background: color-mix(in srgb, var(--project-folder) 13%, var(--project-panel)); border-color: var(--project-folder); }
   & .composer-settings { border-color: var(--project-line); }
   & .send-btn { --accent: var(--project-bar); }
 }

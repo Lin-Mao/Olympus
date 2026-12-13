@@ -1085,7 +1085,7 @@ export async function chatMemory({ task, notice, modal, toast, place, closed }) 
       toast('Memory saved');
       return now;
     }
-    // Later, like Escape, decides nothing: the suggestion stays in the line in the message box and in Settings.
+    // Later, like Escape, decides nothing: the suggestion stays in the tab above the message box and in Settings.
     $('[data-x]').textContent = pending ? 'Later' : 'Close';
     $('[data-ok]').disabled = !!m.stale;
     if (!pending) return;
