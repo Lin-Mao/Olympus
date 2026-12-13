@@ -301,8 +301,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
   el.querySelector('.note-bar').prepend(bar);
   const tabs = createNoteTabs({ bar, state, project, select: selectTab, close });
   const list = createNoteList({
-    api, state, el, modal, attempt, ago, project, beside, entries, add, select, current: () => tabs.current,
-    isKept: tabs.isKept,
+    api, state, el, modal, attempt, ago, project, beside, entries, add, select, tabs,
   });
 
   async function select(id, focus, keep = false) {
@@ -328,7 +327,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
     const active = id === tabs.current;
     tabs.remove(id);
     if (active) selectTab(tabs.current);
-    else tabs.draw();
+    else { tabs.draw(); list.markTabs(); }
   }
   async function add(groupId = list.selectedGroup()) {
     const id = await create(null, groupId);

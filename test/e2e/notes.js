@@ -70,10 +70,11 @@ app.once('browser-window-created', (_e, win) => {
   }
   async function checkPageWidths() {
     try {
-      for (const [width, gutter] of [[1400, 26], [1512, 28], [1880, 120], [1920, 140], [2560, 460]]) {
+      for (const [width, gutter] of [[1400, 26], [1512, 38], [1880, 140], [1920, 160], [2560, 480]]) {
         await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 0, mobile: false });
         await wait(`innerWidth === ${width} && $('.notes-main .note-pre')`);
         await js('await new Promise(resolve => requestAnimationFrame(resolve))');
+        assert.equal(await js("return $('.notes-side').offsetWidth"), 340);
         await checkNoteWidth(PAGE, gutter);
       }
     } finally {
@@ -86,7 +87,7 @@ app.once('browser-window-created', (_e, win) => {
     const label = pinned ? 'Unpin' : 'Pin to top';
     const [title, aria, fill, color, listFill] = await js(`
       const button = $('${selector}'), icon = getComputedStyle(button.querySelector('svg'));
-      const mark = $('.note-row.on .note-top svg');
+      const mark = $('.note-row.on .note-pin');
       return [button.title, button.ariaLabel, icon.fill, icon.color, mark && getComputedStyle(mark).fill];
     `);
     assert.deepEqual([title, aria, fill], [label, label, pinned ? color : 'none']);
@@ -196,15 +197,17 @@ app.once('browser-window-created', (_e, win) => {
     await type('Do not include this excerpt');
     await until(() => read('Work Tasks.md') === 'Do not include this excerpt');
     await wait(`${section('Follow up')}.querySelector('.note-row b')?.textContent==='Work Tasks'`);
-    const layout = () => js(`return all('.note-row').map(r => {
+    const metrics = await js(`return all('.note-row').map(r => {
       const rect = r.getBoundingClientRect();
-      return [rect.height, r.querySelector('b').getBoundingClientRect().top - rect.top,
-        r.querySelector('.note-top span').getBoundingClientRect().top - rect.top,
-        r.nextElementSibling.getBoundingClientRect().top - rect.top];
+      const center = el => { const b = el.getBoundingClientRect(); return b.top + b.height/2 - rect.top; };
+      return { height: rect.height, label: !!r.querySelector('.note-meta').textContent,
+        centers: [center(r.querySelector('b')), center(r.querySelector('.note-top span')), center(r.nextElementSibling)] };
     })`);
-    const metrics = await layout();
-    assert.ok(metrics.length >= 3 && metrics[0][0] === 42);
-    for (const m of metrics) assert.deepEqual(m, metrics[0]);
+    assert.deepEqual([...new Set(metrics.map(m => m.height))].sort(), [30, 42]);
+    for (const m of metrics) {
+      assert.equal(m.height, m.label ? 42 : 30);
+      assert.ok(m.centers.every(c => Math.abs(c - (m.label ? 13 : 15)) < 1), JSON.stringify(m));
+    }
     assert.equal(await js(`return ${row('Work Tasks')}.querySelector('.note-meta').textContent`), '');
     await shot('groups');
     await js(`${section('Follow up')}.querySelector('.note-fold').click()`);
@@ -232,6 +235,16 @@ app.once('browser-window-created', (_e, win) => {
 
   async function checkNoteTabs() {
     const tabs = () => js("return all('.note-tab').map(t=>t.querySelector('.note-pick span').textContent)");
+    const checkMarkers = async () => {
+      // Compare visible sidebar rows with real Notes tabs, including the temporary one.
+      await wait(`all('.note-row').every(r => {
+        const tab = all('.note-tab').find(t => t.dataset.tabNote === r.dataset.note);
+        const marker = getComputedStyle(r.querySelector('.note-in-tab'));
+        const background = !!tab && !tab.classList.contains('active');
+        return (marker.display !== 'none') === background && (!background || marker.fill === 'none')
+          && (!tab || r.classList.contains('on') === tab.classList.contains('active'));
+      })`);
+    };
     const shown = name => wait(`$('.notes-main .note-title').value===${JSON.stringify(name)} && !$('.notes-main').hidden`);
     const open = async name => { await js(`${row(name)}.click()`); await shown(name); };
     const double = async target => js(`const b=${target}; b.click(); await new Promise(done=>setTimeout(done,60));
@@ -258,6 +271,7 @@ app.once('browser-window-created', (_e, win) => {
     await open('投稿计划');
     await open('消融实验');
     assert.deepEqual(await tabs(), ['Control group','消融实验']);
+    await checkMarkers();
     assert.equal(await js("return getComputedStyle($('.note-tab.temporary .note-pick span')).fontStyle"), 'italic');
     await js("$('.notes-main .note-box').dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}))");
     await until(() => read('消融实验.md').includes('[x]'));
@@ -279,12 +293,28 @@ app.once('browser-window-created', (_e, win) => {
     await sleep(100);
     assert.ok(await js("return Math.abs($('.notes-main .note-paper').scrollTop - 450)<5"), 'reading position after leaving Notes');
     assert.deepEqual(await tabs(), ['Control group','消融实验','投稿计划']);
+    await checkMarkers();
+    assert.ok(await js(`return ${row('投稿计划')}.classList.contains('also-open')`));
     await click('.note-tab.temporary .note-pick');
     await shown('投稿计划');
+    await checkMarkers();
+    // Hover a resting row in the background renderer, without moving the pointer.
+    const resting = '.note-item:has(.note-row:not(.on,.also-open))';
+    const rowStyle = () => js(`const r = $('${resting} .note-row'), rect = r.getBoundingClientRect();
+      return [getComputedStyle(r).boxShadow, rect.top, rect.height, rect.width]`);
+    const { root } = await cdp('DOM.getDocument');
+    const { nodeId } = await cdp('DOM.querySelector', { nodeId: root.nodeId, selector: resting });
+    const [shadow, ...layout] = await rowStyle();
+    assert.notEqual(shadow, 'none');
+    await cdp('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['hover'] });
     await shot('tabs-light');
+    const [raised, ...after] = await rowStyle();
+    assert.notEqual(raised, shadow);
+    assert.deepEqual(after, layout);
     nativeTheme.themeSource='dark';
     await wait("matchMedia('(prefers-color-scheme: dark)').matches");
     await shot('tabs-dark');
+    await cdp('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
     nativeTheme.themeSource='light';
     const size = win.getSize();
     win.setSize(900, 600);
@@ -301,6 +331,8 @@ app.once('browser-window-created', (_e, win) => {
     assert.ok(await js("return all('.note-tabs *').every(e => getComputedStyle(e).webkitAppRegion === 'none')"), 'Only the visible strip excludes window dragging');
     await click('.note-tab:nth-child(3) .note-close');
     await shown('投稿计划');
+    await checkMarkers();
+    assert.ok(await js(`return !${row('读书')}.classList.contains('also-open')`));
     win.setSize(...size);
     await wait('innerWidth>900');
     await js("$('.notes-main .cm-content').focus()");
@@ -318,6 +350,7 @@ app.once('browser-window-created', (_e, win) => {
     await click('[data-view=notes]');
     await wait("all('.note-tab').length===3");
     assert.deepEqual(await tabs(), kept);
+    await checkMarkers();
     await open('读书');
     await click('.notes-main [data-more]');
     await js("all('.ws-menu button').find(b=>b.textContent==='Keep Open').click()");
@@ -553,7 +586,7 @@ app.once('browser-window-created', (_e, win) => {
     await js("for (const t of await api.terms.list()) if (!t.exited) api.terms.write(t.id, 'exit\\n')");
     await wait("(await api.terms.list()).every(t => t.exited)");
     assert.deepEqual(errors, []);
-    console.log('Notes, groups, 42px rows, project colors, preview and kept tabs, terminals, outside edits, pictures, Chinese input and recovery passed.');
+    console.log('Notes, groups, 30/42px rows, project colors, tab markers, preview and kept tabs, terminals, outside edits, pictures, Chinese input and recovery passed.');
   }
   wc.once('did-finish-load', () => run().then(() => app.exit(0), async err => { console.error(err); console.error('PAGE', errors); await shot('failure').catch(() => {}); app.exit(1); }));
 });

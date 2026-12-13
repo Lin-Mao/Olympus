@@ -152,5 +152,8 @@ export function createNoteTabs({ bar, state, project, select, close }) {
     draw();
   };
   bar.ondragend = endDrag;
-  return { open, retain, remove, reconcile, draw, isKept, get current() { return current; } };
+  return { open, retain, remove, reconcile, draw, isKept,
+    get current() { return current; },
+    get openIds() { return new Set(order()); },
+  };
 }

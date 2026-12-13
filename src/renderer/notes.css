@@ -1,6 +1,6 @@
 /* Notes: the page with all of them, and one note, also as a tab (notes.js, note-editor.js). */
 #view-notes { position: relative; }
-.notes-side { width: clamp(300px,28vw,380px); flex: none; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--bg-2); }
+.notes-side { width: clamp(300px,28vw,340px); flex: none; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--bg-2); }
 .notes-side header { display: flex; align-items: center; gap: 6px; height: var(--workspace-bar-height); flex: none; padding: 0 10px; -webkit-app-region: drag; }
 .notes-side header > * { -webkit-app-region: no-drag; }
 .notes-side .library-search { flex: 1; min-width: 0; margin: 0; padding: 5px 9px; }
@@ -10,7 +10,7 @@
 .notes-list { flex: 1; overflow-y: auto; padding: 8px 9px 16px; }
 .notes-side button:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; }
 .note-group { position: relative; }
-.note-group + .note-group { margin-top: 6px; }
+.note-group + .note-group { margin-top: 12px; }
 .note-group-head { position: relative; height: 26px; display: flex; align-items: center; }
 .note-fold { display: flex; align-items: center; gap: 8px; width: 100%; height: 100%; border: 0; border-radius: 6px; padding: 0 9px 0 7px; background: none; cursor: pointer; font-weight: 600; }
 .note-fold .ui-ico { color: var(--accent-2); }
@@ -25,14 +25,39 @@
 .note-before::before,.note-after::after { content: ''; position: absolute; left: 4px; right: 4px; height: 2px; background: var(--accent-2); border-radius: 2px; pointer-events: none; }
 .note-before::before { top: -4px; }
 .note-after::after { bottom: -4px; }
-.note-group .note-item { margin-left: 18px; }
-.note-item { position: relative; }
-/* Reserve the second line even when empty. Title, time and menu stay aligned. */
-.note-row { display: grid; grid-template-rows: 17px 15px; gap: 1px; width: 100%; height: 42px; padding: 4px 10px 5px; border: 0; border-radius: 6px; background: none; text-align: left; cursor: pointer; }
+.note-group .note-item { margin-left: 16px; }
+.note-group-head + .note-item { margin-top: 3px; }
+.note-item + .note-item { margin-top: 4px; }
+.note-item { position: relative; --note-blue: light-dark(#53748f,#a4c3dd); }
+.note-row {
+  position: relative; display: grid; align-content: center; grid-template-rows: 17px; gap: 1px;
+  width: 100%; height: 30px; padding: 0 8px 0 11px; border: 0; border-radius: 7px;
+  background: light-dark(var(--bg),#24282f); text-align: left; cursor: pointer;
+  box-shadow: 0 1px 2px light-dark(#22344e12,#05070d38), 0 0 0 .6px light-dark(#263b5010,#ffffff10);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .note-row { transition: background-color .14s ease, box-shadow .14s ease; }
+}
+/* Reserve a second line only for visible group or project labels. */
+.note-meta:empty { display: none; }
+.note-row:has(.note-meta:not(:empty)) { height: 42px; grid-template-rows: 17px 15px; }
 .note-row[draggable=true] { cursor: grab; }
-.note-item:hover .note-row { background: var(--bg-3); }
-.note-item .note-row.on { background: var(--bg-4); }
-.note-item .note-options { position: absolute; top: 1px; right: 3px; width: 24px; height: 24px; color: var(--text-2); opacity: .65; }
+.note-row.also-open { background: light-dark(#edf2f6,#2b343f); }
+.note-row.also-open b { font-weight: 510; }
+.note-row:not(.also-open) .note-in-tab { display: none; }
+.note-top .note-in-tab { width: 14px; height: 14px; color: var(--note-blue); }
+.note-item:is(:hover,:focus-within) .note-row:not(.on) {
+  background: light-dark(var(--bg),#303640);
+  box-shadow: 0 2px 5px light-dark(#1c304513,#0003), 0 1px 1px light-dark(#283b5010,#0002),
+    0 0 0 1px color-mix(in srgb, var(--note-blue) 20%, transparent);
+}
+.note-row.on {
+  background: light-dark(#e1ebf4,#304358); color: light-dark(#233e55,#e2f1ff);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-blue) 19%, transparent);
+}
+.note-row.on::before { content: ''; position: absolute; inset: 7px auto 7px 3px; width: 3px; border-radius: 2px; background: var(--note-blue); }
+.note-item .note-options { position: absolute; top: 3px; right: 3px; width: 24px; height: 24px; color: var(--text-2); opacity: .65; }
+.note-row:has(.note-meta:not(:empty)) + .note-options { top: 1px; }
 .note-item:is(:hover,:focus-within,:has(.on)) .note-options { opacity: 1; }
 .note-top { display: flex; align-items: center; min-width: 0; gap: 7px; padding-right: 24px; line-height: 17px; }
 .note-top svg { flex: none; width: 12px; height: 12px; }
@@ -108,7 +133,7 @@
 }
 .note-bar .spacer { flex: 1; }
 .note-bar .icon-btn { width: 28px; height: 28px; }
-.note-bar [data-pin][aria-pressed=true] svg, .note-top svg, .note-group[data-group=pinned] .note-fold svg {
+.note-bar [data-pin][aria-pressed=true] svg, .note-top .note-pin, .note-group[data-group=pinned] .note-fold svg {
   color: var(--project-ink, var(--accent-2));
   fill: currentColor;
 }
