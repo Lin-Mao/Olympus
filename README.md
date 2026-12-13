@@ -8,7 +8,7 @@ A local desktop workspace for Claude Code and Codex, built around long-running c
 - **Document tabs** support HTML, Markdown with LaTeX and Mermaid, PDF, SVG, images, CSV tables and highlighted code. The same viewer opens HTML, SVG and Mermaid blocks from chat. Select supported text and choose *Quote* to quote it into a draft. Versioned session files keep their snapshot menu and PDF export.
 - **Attachments** can be dropped into the conversation, pasted, or added with ＋. Click an image thumbnail before sending to zoom in or use the arrow keys to check other images. Esc returns to the draft. Right-click an image to copy it, before or after sending, or press ⌘C while it is open. Pasted text over 2,000 characters or 40 lines is attached as a file. **Insert as text** puts it back in the message. Attachments are kept with the session as read-only copies (`tasks/<id>/uploads/` in Olympus's data folder), never written into the work folder, so a project or repository only ever gets the agent's own changes. The agent is given their full paths and read access. Deleting a session moves its uploads to the Trash.
 - **Terminals**: a shell as a tab beside chats and files, in the folder of the tab you are in. Run `claude` or `codex` in it when you want their own interface.
-- **Notes** (⌘2): ideas, to-dos and things to come back to, for you only. They are never sent to an agent.
+- **Notes** (⌘2): ideas, to-dos and things to come back to, for you. AI sessions read only the notes you link to their project.
 - **Live**: every open Claude Code and Codex session on this computer, in Olympus or any terminal: which need you, which are running a tool or waiting on the model, and the last hour as colored blocks.
 - **Session cards**: each session keeps a one-line summary of your last request and one of the result, shown in Live and in the sidebar's tooltips.
 - **Search**: find what was said in any session from the sidebar, including sessions the CLIs saved on disk (`~/.claude/projects`, `~/.codex/sessions`).
@@ -95,7 +95,11 @@ Markdown is drawn as you type: headings, bold, lists, quotes, links (⌘-click t
 
 Type or paste a Markdown pipe table, or choose **••• → Insert table** in the editor to start with two columns. Click a cell to select its Markdown. **Tab** and **Shift+Tab** move between cells, and **Tab** in the last cell adds a row. Press **Esc** or move the cursor outside the table to see it formatted. Use `:---`, `:---:` or `---:` in the separator row for left, center or right alignment. Write `\|` for a literal pipe.
 
-Each note is a Markdown file named after its title in `~/Olympus/Notes`, with pictures in `assets/`. Change the folder in **Settings → Sessions**. You can edit the files with other programs. If both sides change a note at the same time, the other version is kept next to it. Notes are not locked away: an agent with access to your files could still read them.
+Each note is a Markdown file named after its title in `~/Olympus/Notes`, with pictures in `assets/`. Change the folder in **Settings → Sessions**. You can edit the files with other programs. If both sides change a note at the same time, the other version is kept next to it.
+
+A session can read the notes linked to its project, and no others. It cannot change any. A note you start in a project is linked to it. Use **•••** → **Link to project…** or **Change project…** to change that, or choose **None, only for you**. Olympus checks the link each time a session reads a note, and the conversation lists the notes it read. Unlinking does not take back what was already read. Pictures are not passed on. Codex sessions started before this feature cannot read linked notes, start a new one.
+
+The notes folder itself is closed to sessions. Codex enforces this for its commands, except with Full access. Claude Code refuses it for its file tools and common commands, but a script it writes could still open a file. Agents you run outside Olympus, or in a terminal, are not limited. Do not keep passwords in notes. If you choose the notes folder as a session's folder, that session can read it.
 
 ## Run
 
@@ -213,6 +217,7 @@ npx electron test/e2e/diagrams.js --out=/tmp/d   # diagrams in replies: drawing,
 npx electron test/e2e/find.js --out=/tmp/f   # ⌘F in a conversation: folded replies, live updates, split view
 npx electron test/e2e/follow.js --out=/tmp/w   # where a conversation scrolls as you send, read and get answers
 npx electron test/e2e/run.js --out=/tmp/x   # drives the whole app, saves screenshots
+node test/e2e/notes-access.js               # what Claude Code and Codex can read of your notes, offline
 npx electron test/e2e/notes.js --out=/tmp/n  # notes on their page and as tabs, the menu of the plus, terminals as tabs
 npx electron test/e2e/workspace.js --out=/tmp/workspace  # tabs, file tree, pinning and session switching
 npx electron test/e2e/window.js  # closing, crashing and reopening the window while sessions and terminals go on, and quitting

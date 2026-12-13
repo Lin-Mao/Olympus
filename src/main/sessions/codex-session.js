@@ -6,7 +6,8 @@ const { EventEmitter } = require('events');
 const fs = require('fs');
 const crypto = require('crypto');
 const { CodexRpc } = require('./codex-rpc');
-const { codexPolicy } = require('./policy');
+const notesTool = require('./notes-tool');
+const { codexPolicy, codexProfiles, PROFILES } = require('./policy');
 const { clip } = require('../parsers');
 
 // The command itself, without the shell it is run with.
@@ -103,10 +104,11 @@ class CodexMapper {
 }
 
 class CodexSession extends EventEmitter {
-  constructor(task, { bin, env, rpcFactory, readMemory } = {}) {
+  constructor(task, { bin, env, rpcFactory, readMemory, readNotes } = {}) {
     super();
     this.task = task;
     this.readMemory = task.managedMemory && readMemory;
+    this.readNotes = readNotes;
     this.bin = bin;
     this.env = env;
     this.rpcFactory = rpcFactory || ((b, o) => new CodexRpc(b, o));
@@ -160,36 +162,64 @@ class CodexSession extends EventEmitter {
     if (missed.length && !this.closed) this.tellFinished(missed);
   }
 
-  async start() {
-    if (!this.bin) throw new Error('Could not find the codex CLI. Install Codex, or set its path in Settings.');
-    const rpc = this.rpc = this.rpcFactory(this.bin, { cwd: this.task.cwd, env: this.env, args: ['app-server', ...providerArgs(this.task.managedMemory)] });
+  async connect(args) {
+    let ready = false;
+    const rpc = this.rpc = this.rpcFactory(this.bin, { cwd: this.task.cwd, env: this.env, args: ['app-server', ...providerArgs(this.task.managedMemory), ...args] });
     rpc.on('notification', (m, p) => this.onNotification(m, p));
     rpc.on('request', (m, p, id) => this.onRequest(m, p, id));
     rpc.on('exit', ({ error }) => {
+      if (!ready) return;   // start() says what went wrong
       this.closed = true;
       this.cancelPending();
       if (this.turnActive) { this.turnActive = false; this.emit('turnEnd', { isError: true, text: error }); }
       this.emit('exit', { error });
     });
     await rpc.initialize({ experimentalApi: true });   // memory lookups, and stopping commands
+    ready = true;
+    return rpc;
+  }
+
+  // Codex ignores what it does not know, so ask before relying on it.
+  async hasProfiles() {
+    try {
+      const { data } = await this.rpc.call('permissionProfile/list', { cwd: this.task.cwd }, 10000);
+      return Object.values(PROFILES).every((id) => data.some((p) => p.id === id && p.allowed));
+    } catch { return false; }
+  }
+
+  async start() {
+    if (!this.bin) throw new Error('Could not find the codex CLI. Install Codex, or set its path in Settings.');
+    const profiles = codexProfiles(this.task);
+    let rpc;
+    try { rpc = await this.connect(profiles); } catch (err) {
+      if (!profiles.length || this.closed || !/permission|config/i.test(err.message)) throw err;
+      rpc = await this.connect([]);   // an older Codex
+    }
+    this.profiles = profiles.length > 0 && await this.hasProfiles();
+    if (profiles.length && !this.profiles && !this.task.sessionId) {
+      this.emit('event', { kind: 'note', text: 'This Codex version cannot keep your notes folder closed to the agent. Update Codex.', keep: true });
+    }
     const p = codexPolicy(this.task);
     const params = {
-      cwd: this.task.cwd, approvalPolicy: p.approvalPolicy, sandbox: p.sandbox, approvalsReviewer: p.approvalsReviewer,
+      cwd: this.task.cwd, approvalPolicy: p.approvalPolicy, ...(this.profiles && p.profile ? { permissions: p.profile } : { sandbox: p.sandbox }),
+      // A profile takes the folders you added from here, a sandbox policy has its own list.
+      ...(this.profiles ? { runtimeWorkspaceRoots: [this.task.cwd, ...(this.task.addDirs || [])] } : {}), approvalsReviewer: p.approvalsReviewer,
       developerInstructions: p.developerInstructions,
     };
     if (this.task.model) params.model = this.task.model;
     this.resuming = !!this.task.sessionId;
+    const tools = [...(this.readMemory ? [codexTool] : []), ...(this.readNotes ? [notesTool.codexTool] : [])];
     let r;
     if (this.resuming) {
       // app-server restores the original dynamic tools from the rollout.
       r = await rpc.call('thread/resume', { ...params, threadId: this.task.sessionId, excludeTurns: true }, 30000);
-    } else if (this.readMemory) {
+    } else if (tools.length) {
       try {
-        r = await rpc.call('thread/start', { ...params, dynamicTools: [codexTool] }, 30000);
+        r = await rpc.call('thread/start', { ...params, dynamicTools: tools }, 30000);
       } catch (err) {
         // Retry only an explicit rejection of the optional tool schema.
         if (![-32600, -32602].includes(err.code) || !/dynamic.?tools?|experimentalApi/i.test(err.message)) throw err;
-        this.emit('event', { kind: 'note', text: 'This Codex version supports automatic and selected memories only.' });
+        this.emit('event', { kind: 'note', text: 'This Codex version supports automatic and selected memories only, and cannot read linked notes.' });
         r = await rpc.call('thread/start', params, 30000);
       }
     } else r = await rpc.call('thread/start', params, 30000);
@@ -222,7 +252,7 @@ class CodexSession extends EventEmitter {
     this.total = null;
     const params = {
       threadId: this.threadId, input: [{ type: 'text', text, text_elements: [] }],
-      approvalPolicy: p.approvalPolicy, sandboxPolicy: p.sandboxPolicy, approvalsReviewer: p.approvalsReviewer,
+      approvalPolicy: p.approvalPolicy, ...(this.profiles && p.profile ? { permissions: p.profile } : { sandboxPolicy: p.sandboxPolicy }), approvalsReviewer: p.approvalsReviewer,
     };
     if (this.task.model) params.model = this.task.model;
     // Applies to this turn and the ones after it; null goes back to the model's default.
@@ -322,10 +352,12 @@ class CodexSession extends EventEmitter {
     let request = null;
     switch (method) {
       case 'item/tool/call': {
-        const valid = this.readMemory && !this.closed && this.turnActive && this.turnId && params.turnId === this.turnId &&
-          params.threadId === this.threadId && params.tool === codexTool.name && params.namespace == null;
-        const text = valid && this.readMemory(params.arguments);
-        this.rpc.reply(rpcId, { success: !!text, contentItems: [{ type: 'inputText', text: text || unavailable }] });
+        const notes = params.tool === notesTool.codexTool.name;
+        const read = notes ? this.readNotes : params.tool === codexTool.name && this.readMemory;
+        const valid = read && !this.closed && this.turnActive && this.turnId && params.turnId === this.turnId &&
+          params.threadId === this.threadId && params.namespace == null;
+        const text = valid && read(params.arguments);
+        this.rpc.reply(rpcId, { success: !!text, contentItems: [{ type: 'inputText', text: text || (notes ? notesTool.unavailable : unavailable) }] });
         return;
       }
       case 'item/commandExecution/requestApproval':

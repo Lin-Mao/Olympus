@@ -59,6 +59,7 @@ export function describe(ev) {
       return { type: 'run', label: said || brief || 'Ran a command', code: !said, input: command };
     }
     case 'Read': return { type: 'read', label: `Read ${base(summary)}`, ...file };
+    case 'Note': return { type: 'note', label: `Read your note “${summary}”`, input: summary };
     case 'Write': return { type: 'edit', label: `Wrote ${base(summary)}`, ...file };
     case 'Edit': case 'MultiEdit': case 'NotebookEdit': return { type: 'edit', label: `Edited ${base(summary)}`, ...file };
     case 'Grep': case 'Glob': return { type: 'search', label: `Searched for “${detail?.pattern || summary}”`, input };
@@ -83,6 +84,7 @@ export function summarize(steps) {
     edit: () => `edited ${plural(files('edit'), 'file')}`,
     run: (n) => `ran ${plural(n, 'command')}`,
     read: () => `read ${plural(files('read'), 'file')}`,
+    note: (n) => `read ${plural(n, 'note')}`,
     search: (n) => `searched ${n === 1 ? 'files' : `files ${n} times`}`,
     web: (n) => `looked up ${plural(n, 'web page')}`,
     agent: (n) => `asked ${plural(n, 'agent')}`,

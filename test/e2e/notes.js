@@ -51,6 +51,35 @@ app.once('browser-window-created', (_e, win) => {
   };
   const row = title => `all('.note-row').find(r => r.querySelector('b').textContent === ${JSON.stringify(title)})`;
   const PAGE = '.notes-main', TAB = '.ws-group.open .note-pane:not([hidden])';
+  async function checkNoteWidth(box, expectedGutter) {
+    const metrics = await js(`
+      const paper = $('${box} .note-paper');
+      const elements = paper.querySelectorAll('.note-title, .cm-content, .note-pre');
+      const title = elements[0].getBoundingClientRect();
+      return {
+        gutter: parseFloat(getComputedStyle(paper).paddingLeft),
+        withinLimit: title.width <= 960,
+        aligned: [...elements].every(el => {
+          const r = el.getBoundingClientRect();
+          return Math.abs(r.left - title.left) < 1 && Math.abs(r.width - title.width) < 1;
+        }),
+        overflow: paper.scrollWidth > paper.clientWidth + 1
+      };
+    `);
+    assert.deepEqual(metrics, { gutter: expectedGutter, withinLimit: true, aligned: true, overflow: false });
+  }
+  async function checkPageWidths() {
+    try {
+      for (const [width, gutter] of [[1400, 26], [1512, 28], [1880, 120], [1920, 140], [2560, 460]]) {
+        await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 0, mobile: false });
+        await wait(`innerWidth === ${width} && $('.notes-main .note-pre')`);
+        await js('await new Promise(resolve => requestAnimationFrame(resolve))');
+        await checkNoteWidth(PAGE, gutter);
+      }
+    } finally {
+      await cdp('Emulation.clearDeviceMetricsOverride');
+    }
+  }
   async function checkPin(box, pinned) {
     const selector = box + ' [data-pin]';
     await wait(`$('${selector}')?.getAttribute('aria-pressed') === '${pinned}'`);
@@ -62,6 +91,22 @@ app.once('browser-window-created', (_e, win) => {
     `);
     assert.deepEqual([title, aria, fill], [label, label, pinned ? color : 'none']);
     if (box === PAGE) assert.equal(listFill, pinned ? color : null);
+  }
+  // Who may read a note is seen and changed on the note.
+  async function checkLink() {
+    const pick = async (entry, value) => {
+      await click(TAB + ' [data-more]');
+      await js(`all('.ws-menu button').find(b => b.textContent === '${entry}').click()`);
+      await wait("$('.modal [data-project]')");
+      if (value === '') await shot('link');
+      await js(`const s = $('.modal [data-project]'); if (${JSON.stringify(value)} !== undefined) s.value = ${JSON.stringify(value)}; $('.modal [data-ok]').click()`);
+      await wait("!$('.modal')");
+    };
+    await shot('linked');
+    await pick('Change project…', '');
+    await wait(`$('${TAB} .note-project').textContent === ''`);
+    await pick('Link to project…');   // offers the project you are in
+    await wait(`$('${TAB} .note-project').textContent === 'AWS Sonic IR'`);
   }
   const lines = box => js(`return all('${box} .cm-line').map(l => l.textContent)`);
   const add = async (kind, group = '#primary-group') => { await click(`${group} [data-ws=new]`); await wait(`$('.add-menu [data-add=${kind}]')`); await click(`.add-menu [data-add=${kind}]`); };
@@ -492,6 +537,7 @@ app.once('browser-window-created', (_e, win) => {
       const blob = await new Promise(r => c.toBlob(r)); const data = new DataTransfer(); data.items.add(new File([blob], 'x.png', { type: 'image/png' }));
       $('${PAGE} .cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));`);
     await wait(`$('${PAGE} .note-picture img')?.naturalWidth === 240`);
+    await checkPageWidths();
     assert.match(read('读书 list.md') + '![](assets/image-', /!\[\]\(assets\/image-/);
     assert.equal(fs.readdirSync(path.join(folder, 'assets')).length, 1);
     nativeTheme.themeSource = 'light';
@@ -556,6 +602,7 @@ app.once('browser-window-created', (_e, win) => {
     await js(`const t = $('${TAB} .note-title'); t.focus(); t.value = 'Control group'; t.blur()`);
     await wait("$('.ws-tab.active .ws-pick').textContent === 'Control group'");
     assert.equal(await js(`return $('${TAB} .note-project').textContent`), 'AWS Sonic IR');
+    await checkLink();
     await click(TAB + ' [data-pin]');
     await checkPin(TAB, true);
 
@@ -571,6 +618,7 @@ app.once('browser-window-created', (_e, win) => {
     await js("all('#primary-group .ws-tab').find(t => t.textContent.trim() === 'Control group').querySelector('.ws-pick').click()");
     await wait("$('#primary-group .note-pane:not([hidden])')");
     await js("const t = $('#primary-group .note-text .cm-content'); t.focus()");
+    await checkNoteWidth(TAB, 26);
     await shot('4-split');
 
     // The same note on the page and in the tab is one document.
@@ -652,6 +700,9 @@ app.once('browser-window-created', (_e, win) => {
     await checkNoteTabs();
     await checkTables();
     await checkHeadingColors();
+    // Let the test shell's native exit callback finish before Electron tears down Node.
+    await js("for (const t of await api.terms.list()) if (!t.exited) api.terms.write(t.id, 'exit\\n')");
+    await wait("(await api.terms.list()).every(t => t.exited)");
     assert.deepEqual(errors, []);
     console.log('Notes, groups, 42px rows, project colors, preview and kept tabs, terminals, outside edits, pictures, Chinese input and recovery passed.');
   }

@@ -145,7 +145,7 @@ app.whenReady().then(async () => {
   const dataDir = app.getPath('userData');
   settings = new Settings(dataDir, dev?.defaults);
   activity = new ActivityStore(dataDir);
-  tasks = new TaskManager(dataDir, settings, { activity, trashItem: (p) => shell.trashItem(p) });
+  tasks = new TaskManager(dataDir, settings, { activity, notes: () => notes, trashItem: (p) => shell.trashItem(p) });
   const drafts = new DraftStore(dataDir, tasks);
   handle('drafts:list', () => drafts.list());
   handle('drafts:read', id => drafts.read(id));
@@ -245,6 +245,7 @@ app.whenReady().then(async () => {
   handle('notes:moveToGroup', (id, groupId) => notes.moveToGroup(id, groupId));
   handle('notes:write', (id, text, base) => notes.write(id, text, base));
   handle('notes:rename', (id, title) => notes.rename(id, title));
+  handle('notes:link', (id, projectId) => notes.link(id, projectId));
   handle('notes:pin', (id, pinned) => notes.pin(id, pinned));
   handle('notes:remove', (id) => notes.remove(id));
   handle('notes:leave', (id) => notes.leave(id));

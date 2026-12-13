@@ -1,6 +1,6 @@
 // Notes the user writes for themselves: one Markdown file each, all in one folder. The files are the
-// notes. They can be edited, added or deleted with any other program, and nothing here is sent to an
-// agent. Project, pin and optional group IDs stay in notes.json. The ordered group list is
+// notes. They can be edited, added or deleted with any other program. Agents never change a note and
+// read only those linked to the project they work in, see forProject(). Project, pin and optional group IDs stay in notes.json. The ordered group list is
 // separate so empty groups survive and the existing array of notes stays backward compatible.
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
@@ -12,6 +12,7 @@ const { writeFileAtomic, readJson } = require('./files');
 const MAX_BYTES = 4 * 1024 * 1024;
 const IMAGES = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' };
 const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+const PAGE = 24000;   // characters of a note an agent gets at a time
 const MAX_IMAGE = 25 * 1024 * 1024;
 const hash = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 24);
 const same = (a, b) => a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase();
@@ -209,6 +210,46 @@ class Notes extends EventEmitter {
       this.emit('update');
     }
     return n.name;
+  }
+
+  // projectId: the project whose sessions may read the note, or null for nobody.
+  link(id, projectId) {
+    const n = this.must(id);
+    if (projectId !== null && !this.hasProject(projectId)) throw new Error('This project no longer exists.');
+    const previous = n.projectId;
+    n.projectId = projectId;
+    try { this.save(); }
+    catch (err) { n.projectId = previous; throw err; }
+    this.emit('update');
+  }
+
+  // ---------- for agents ----------
+
+  // What a session of this project may read. Asked again for every call, so a note that was unlinked,
+  // moved to another project or deleted is out of reach at once.
+  forProject(projectId, { id, offset = 0 } = {}) {
+    if (!projectId || !this.hasProject(projectId)) return null;
+    const rows = this.scan().filter(({ n }) => n.projectId === projectId && !n.fresh);
+    if (id === undefined) {
+      const notes = rows.sort((a, b) => b.st.mtimeMs - a.st.mtimeMs).slice(0, 200)
+        .map(({ n, st }) => ({ id: n.id, title: n.name, updated: new Date(st.mtimeMs).toISOString() }));
+      return { text: JSON.stringify({ notes }) };
+    }
+    const found = rows.find(({ n }) => n.id === id);
+    if (!found) return null;
+    const { text } = this.text(found.n, found.st);
+    const end = offset + PAGE;
+    return { title: found.n.name, text: JSON.stringify({ id, title: found.n.name, text: text.slice(offset, end), ...(end < text.length ? { offset: end } : {}) }) };
+  }
+
+  // Closed to agents: the folder, and the list with the titles. Not when you chose the folder itself, or
+  // one inside it, for a session.
+  closedTo(folders) {
+    const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+    const root = real(this.dir);
+    const inside = (p) => { const r = path.relative(root, real(p)); return !r.startsWith('..') && !path.isAbsolute(r); };
+    if (folders.some(inside)) return [];
+    return [...new Set([this.dir, this.file, `${this.file}.bak`].flatMap((p) => [path.resolve(p), real(p)]))];
   }
 
   pin(id, pinned) {

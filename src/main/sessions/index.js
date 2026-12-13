@@ -5,8 +5,8 @@ const { CodexSession } = require('./codex-session');
 // (the module exports `createSession(task, ctx)`).
 function createSession(task, ctx) {
   if (process.env.OLYMPUS_SESSION_FACTORY) return require(process.env.OLYMPUS_SESSION_FACTORY).createSession(task, ctx);
-  if (task.agent === 'codex') return new CodexSession(task, { bin: ctx.bins.codex, env: ctx.env, readMemory: ctx.readMemory });
-  return new ClaudeSession(task, { env: ctx.env, executable: ctx.claudeExecutable, readMemory: ctx.readMemory });
+  if (task.agent === 'codex') return new CodexSession(task, { bin: ctx.bins.codex, env: ctx.env, readMemory: ctx.readMemory, readNotes: ctx.readNotes });
+  return new ClaudeSession(task, { env: ctx.env, executable: ctx.claudeExecutable, readMemory: ctx.readMemory, readNotes: ctx.readNotes });
 }
 
 module.exports = { createSession };
