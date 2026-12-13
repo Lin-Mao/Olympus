@@ -89,7 +89,7 @@ body:not(.in-workspace) #rail [data-ws=rail] {display:none}
 @container group (max-width:570px) {
   .chat-head h1 {flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .ws-group .chat-head,.ws-group .chat-facts,.ws-group .chat-timeline,.session-start {padding-inline:12px}
-  .composer2 {margin-inline:9px}
+  .composer2,.mem-notice {margin-inline:9px}
   .ws-head {padding-inline:5px;gap:2px}
   .ws-head > .icon-btn {width:22px}
   .session-welcome h2 {font-size:22px}

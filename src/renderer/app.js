@@ -817,8 +817,8 @@ function createChatPane(main, pane) {
 
   function composerHtml() {
     return `
+      <div class="mem-notice" role="status" hidden></div>
       <div class="composer2" id="composer">
-        <div class="mem-notice" hidden></div>
         <div class="pending"></div>
         <div class="att-chips"></div>
         <div class="extra-folders"></div>
@@ -907,7 +907,7 @@ function createChatPane(main, pane) {
     const paintNotice = () => {
       const notice = state.memoryNotices.get(key);
       if (!notice) return;
-      const box = $('.mem-notice', root);
+      const box = root.previousElementSibling;   // a line of its own above the message box
       const pending = notice.result === 'pending';
       const hide = () => { box.hidden = true; state.memoryNotices.delete(key); };
       box.hidden = false;

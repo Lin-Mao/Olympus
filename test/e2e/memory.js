@@ -331,6 +331,9 @@ app.once('browser-window-created', (_e, win) => {
     await click('[data-view-memory]');
     await dialogOpen();
     assert.equal(await js(el('.mem-where') + '.textContent'), 'Olympus');
+    assert.equal(await js(el('.mem-drop') + '.textContent'), 'Dismiss');
+    // A line of its own above the message box, as wide as it.
+    assert.ok(await js(`(() => { const a = ${el('.mem-notice')}.getBoundingClientRect(), b = ${el('#composer')}.getBoundingClientRect(); return a.bottom <= b.top && a.left === b.left && a.right === b.right; })()`));
     nativeTheme.themeSource = 'light';
     await shot('review-dialog');
     // Later changes nothing: the line stays, and so does what was being typed.

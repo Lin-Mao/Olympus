@@ -413,7 +413,7 @@ export function mountMemory(area, { state, toast, ago, editProject, openSession,
       ${sourceBlocks(c)}
       <div class="f review-actions">
         ${!c.stale && c.action === 'edit' ? btn('revise', icon('edit') + 'Edit', 'ghost', attrs) : ''}
-        ${btn('dismiss', 'Ignore', 'box', attrs)}
+        ${btn('dismiss', 'Dismiss', 'box', attrs)}
         ${c.stale ? '' : btn('accept', icon('check') + accept, 'action', attrs)}
       </div></div>`;
   }
@@ -1090,7 +1090,7 @@ export async function chatMemory({ task, notice, modal, toast, place, closed }) 
     if (!pending) return;
     const drop = document.createElement('button');
     drop.className = 'btn ghost mem-drop';
-    drop.textContent = 'Don’t save';
+    drop.textContent = 'Dismiss';
     drop.onclick = async () => {
       drop.disabled = true;
       const done = await run(async () => {
