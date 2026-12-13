@@ -71,7 +71,8 @@
 .note-tabs > .note-tab { -webkit-app-region: initial; }
 .note-tabs:not([hidden]) ~ .note-project { max-width: 22%; margin-left: auto; }
 .note-tabs:not([hidden]) ~ .spacer { flex: none; width: 6px; }
-.note-tab { display: flex; align-items: center; position: relative; height: 32px; min-width: min(76px, 100%); max-width: min(188px, 100%); padding-right: 4px; color: var(--text-2); border: 1px solid transparent; border-radius: 7px; }
+/* A short title is never cut. Long ones give way down to a readable part, then the tabs scroll. */
+.note-tab { display: flex; flex: 0 1 auto; align-items: center; position: relative; height: 32px; min-width: calc-size(max-content, min(size, var(--note-tab-min, 170px), 100%)); width: calc-size(max-content, min(size, 240px)); max-width: 100%; padding-right: 4px; color: var(--text-2); border: 1px solid transparent; border-radius: 7px; }
 .note-tab:hover { background: var(--bg-3); }
 .note-tab.active { color: var(--text); border-color: var(--line-strong); background: var(--bg); }
 .note-tab button { background: none; border: 0; padding: 0; display: flex; align-items: center; }
@@ -84,13 +85,17 @@
 .note-close .ui-ico { width: 13px; height: 13px; }
 .note-tab .note-close:hover { background: var(--bg-4); color: var(--text); }
 .note-tab:not(.active,:hover,:focus-within) .note-close { opacity: 0; }
+/* A thin line halfway between two titles, over the room of the hidden close button. None beside a tab
+   that has an outline or a background of its own. */
+.note-tab + .note-tab .note-pick::before { content: ''; position: absolute; left: -12px; top: 8px; bottom: 8px; width: 1px; background: var(--line-strong); }
+.note-tab:is(.active,:hover,:focus-within,.before) .note-pick::before,.note-tab:is(.active,:hover,:focus-within) + .note-tab .note-pick::before { display: none; }
 .note-tab.before::before,.note-tab.after::after { content: ''; position: absolute; top: 2px; bottom: 2px; width: 2px; background: var(--accent-2); }
 .note-tab.before::before { left: 0; }
 .note-tab.after::after { right: 0; }
 @container notes-editor (max-width: 680px) {
-  .note-tab { flex-basis: 150px; min-width: min(66px, 100%); }
-  .note-tab.active { min-width: min(86px, 100%); }
+  .note-tab { --note-tab-min: 120px; }
   .note-tab .note-pick { padding: 0 3px 0 6px; gap: 4px; font-size: 12px; }
+  .note-tab + .note-tab .note-pick::before { left: -3px; }
   .note-tab:not(.active) .note-close { position: absolute; right: 4px; }
   .note-tab:not(.active):is(:hover,:focus-within) .note-pick { padding-right: 24px; }
   .note-tab:not(.active,:hover,:focus-within) .note-close { pointer-events: none; }
