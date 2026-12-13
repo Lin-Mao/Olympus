@@ -2,6 +2,7 @@
 const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
 const { LineBuffer } = require('../parsers');
+const { version } = require('../../../package.json');
 
 class CodexRpc extends EventEmitter {
   constructor(bin, { cwd, env, args = ['app-server'] } = {}) {
@@ -70,7 +71,7 @@ class CodexRpc extends EventEmitter {
   replyError(id, message, code = -32601) { this.write({ id, error: { code, message } }); }
 
   async initialize(capabilities) {
-    await this.call('initialize', { clientInfo: { name: 'olympus', title: 'Olympus', version: '0.2.0' }, capabilities }, 20000);
+    await this.call('initialize', { clientInfo: { name: 'olympus', title: 'Olympus', version }, capabilities }, 20000);
     this.notify('initialized', {});
   }
 
