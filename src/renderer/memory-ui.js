@@ -1085,7 +1085,7 @@ export async function chatMemory({ task, notice, modal, toast, place, closed }) 
       toast('Memory saved');
       return now;
     }
-    // Closing decides nothing: a suggestion stays in the line above the message box and in Settings.
+    // Closing decides nothing: a suggestion stays in the line in the message box and in Settings.
     const x = $('[data-x]');
     x.className = 'icon-btn mem-x';
     x.textContent = '×';

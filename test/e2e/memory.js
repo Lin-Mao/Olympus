@@ -333,8 +333,6 @@ app.once('browser-window-created', (_e, win) => {
     assert.equal(await js(el('.mem-where') + '.textContent'), 'Olympus');
     assert.deepEqual(await js("[...document.querySelectorAll('.mem-dialog .foot button')].map(b => b.textContent)"), ['Don’t save', 'Save']);
     assert.equal(await js(el('.mem-dialog > .mem-x') + '.title'), 'Close and decide later');
-    // A line of its own above the message box, as wide as it.
-    assert.ok(await js(`(() => { const a = ${el('.mem-notice')}.getBoundingClientRect(), b = ${el('#composer')}.getBoundingClientRect(); return a.bottom <= b.top && a.left === b.left && a.right === b.right; })()`));
     nativeTheme.themeSource = 'light';
     await shot('review-dialog');
     // Closing changes nothing: the line stays, and so does what was being typed.
