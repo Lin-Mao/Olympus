@@ -8,6 +8,9 @@ import { syntaxTree, syntaxHighlighting, HighlightStyle, LanguageDescription, La
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { tags as t } from '@lezer/highlight';
 import { tableEditing } from './note-tables.js';
+import { artifactId } from './artifact-ref.mjs';
+import { ArtifactLink, artifactWidget, insertArtifact, noteArtifacts } from './note-artifacts.js';
+export { insertArtifact };
 export { insertTable } from './note-tables.js';
 
 // Languages of code blocks, each loaded when a note uses it: [names, file, export].
@@ -136,6 +139,8 @@ function draw(view, loadImage) {
         if (!/^[a-z][\w+.-]*:/i.test(url) && !near(from, to)) put(from, to, Decoration.replace({ widget: new Picture(decodeURI2(url), text, loadImage) }));
         return false;
       }
+      const ref = artifactWidget(view, from, to, url);
+      if (ref) { put(from, to, Decoration.replace({ widget: ref })); return false; }
       add(from, to, Decoration.mark({ class: 'note-link', attributes: { 'data-url': url, title: `${url}\n⌘ click to open` } }), 'link');
       if (text && !near(from, to)) { put(from, from + 1); put(from + 1 + text.length, to); }
     } else if (name === 'URL' && parent.name !== 'Link' && parent.name !== 'Image') {
@@ -158,7 +163,12 @@ const live = (loadImage) => ViewPlugin.fromClass(class {
       this.decorations = draw(u.view, loadImage);
     }
   }
-}, { decorations: (v) => v.decorations });
+}, {
+  decorations: v => v.decorations,
+  provide: plugin => EditorView.atomicRanges.of(view => view.plugin(plugin).decorations.update({
+    filter: (_from, _to, value) => value.spec.widget instanceof ArtifactLink,
+  })),
+});
 
 const colors = HighlightStyle.define([
   { tag: t.strong, class: 'note-strong' }, { tag: t.emphasis, class: 'note-em' }, { tag: t.strikethrough, class: 'note-strike' },
@@ -171,9 +181,15 @@ const outside = Annotation.define();   // a change that comes from the file, not
 
 // Checkbox changes save normally but don't promote a preview tab.
 // The note owns an image paste even if the editor switches tabs before it finishes.
-export function noteState(text, { change, image, pasted }) {
+export function noteState(text, { change, image, pasted, artifacts }) {
   const pictures = EditorView.domEventHandlers({
-    paste: (e, view) => keep(e, e.clipboardData, view.state.selection.main.from, view.state.selection.main.to),
+    paste: (e, view) => {
+      const id = artifactId(e.clipboardData?.getData('text/plain').trim());
+      if (!id) return keep(e, e.clipboardData, view.state.selection.main.from, view.state.selection.main.to);
+      e.preventDefault();
+      insertArtifact(view, id, view.state.selection.main);
+      return true;
+    },
     drop: (e, view) => { const at = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.doc.length; return keep(e, e.dataTransfer, at, at); },
     mousedown: (e) => {
       const url = (e.metaKey || e.ctrlKey) && e.target.closest?.('.note-link')?.dataset.url;
@@ -191,7 +207,7 @@ export function noteState(text, { change, image, pasted }) {
   }
   return EditorState.create({ doc: text, extensions: [
     history(), drawSelection(), EditorView.lineWrapping, placeholder('Write something…'), pictures, endFence, live(image), syntaxHighlighting(colors),
-    tableEditing, keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
+    noteArtifacts.of(artifacts), tableEditing, keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
     markdown({ base: markdownLanguage, codeLanguages: LANGUAGES }),
     EditorView.updateListener.of(u => change(u.view, u.state,
       u.docChanged && !u.transactions.some(tr => tr.annotation(outside)),

@@ -2,6 +2,8 @@ import { createLibrary } from './library.js';
 import { mountQuickAsk } from './quick-ask.js';
 import { createProjects } from './projects.js';
 import { createNotes } from './notes.js';
+import { createArtifactLibrary } from './artifact-library.js';
+import { artifactMime } from './artifact-ref.mjs';
 import { createOutside } from './outside.js';
 import { isBusy } from '../session-pins.mjs';
 import { mountMemory, memoryDialog, chatMemory, saveSelection, unfinishedMemory } from './memory-ui.js';
@@ -138,8 +140,8 @@ const library = createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
 });
 const projects = createProjects({
   api, state, el: $('#projects-main'), modal, attempt, toast, ago, tilde, openSession, openMemory, openPage: newSession,
-  changed() { projectsChanged(); library.render(); notes.projectsChanged(); },
-  colorChanged() { library.render(); notes.projectsChanged(); },
+  changed() { projectsChanged(); library.render(); notes.projectsChanged(); artifacts.refresh(); },
+  colorChanged() { library.render(); notes.projectsChanged(); artifacts.refresh(); },
   openArtifacts: () => workspace.showArtifacts(), openNote: (id, project) => workspace.openNote(id, { project }), sessionOptions: () => sessionOptions(state.newConv),
 });
 const draftStorage = createDraftStorage({ api, state, toast, library });
@@ -151,6 +153,7 @@ function currentProject() {
 
 function setView(v) {
   const before = state.view;
+  if (v !== before) artifacts.close();
   if (before === 'chat' && v !== 'chat') draftStorage.flush(workspace.activeChat());
   if (v !== 'chat') $('.token-details:popover-open')?.hidePopover();
   if ((v === 'live') !== (state.view === 'live')) attempt(() => api.live.watch(v === 'live'));
@@ -163,6 +166,7 @@ function setView(v) {
   if (v === 'projects') projects.showAll();
   if (before === 'notes' && v !== 'notes') notes.exit();
   if (v === 'notes') notes.enter();
+  if (v === 'artifacts') artifacts.enter();
   if (v === 'settings') renderSettings();
   live.render();
 }
@@ -373,8 +377,16 @@ function sessionOptions(nc) {
 }
 
 $$('.rail-btn').forEach((b) => { b.onclick = () => setView(b.dataset.view); });
+// Keep the drag alive while the user switches from the shelf to the Notes page.
+const notesButton = $('.rail-btn[data-view=notes]');
+notesButton.ondragover = e => {
+  if (!e.dataTransfer.types.includes(artifactMime)) return;
+  e.preventDefault();
+  if (state.view !== 'notes') setView('notes');
+};
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.target.closest?.('.modal-back, #model-pop') || $('.image-preview[open], #quick-ask[open]')) return;
+  if (e.key === 'Escape' && !$('.pv-menu.open') && artifacts.close()) { e.preventDefault(); return; }
   const tokenDetails = e.key === 'Escape' && $('.token-details:popover-open');
   if (tokenDetails) {
     e.preventDefault();
@@ -395,6 +407,8 @@ document.addEventListener('keydown', (e) => {
   if (!(state.info?.platform === 'darwin' ? e.metaKey : e.metaKey || e.ctrlKey) || $('.modal-back')) return;
   if (state.view === 'chat' && workspace.shortcut(e)) return;
   if (e.key === '2') { e.preventDefault(); setView(state.view === 'notes' ? 'chat' : 'notes'); return; }
+  if (e.key === '3') { e.preventDefault(); setView(state.view === 'artifacts' ? 'chat' : 'artifacts'); return; }
+  if (state.view === 'artifacts' && e.key.toLowerCase() === 'f') { e.preventDefault(); artifacts.find(); return; }
   if (state.view === 'notes' && !e.shiftKey && ['n', 'f'].includes(e.key.toLowerCase())) { e.preventDefault(); if (e.key.toLowerCase() === 'n') notes.add(); else notes.find(); return; }
   const view = { 5: 'live', ',': 'settings' }[e.key];
   if (view) { e.preventDefault(); setView(view); }
@@ -501,13 +515,18 @@ const stopsWork = (t) => !t?.background || confirm(`This stops what the session 
 const sending = new Set();
 const justSent = new Set();    // conversations whose next message should be scrolled to (follow.js)
 function draftKey(pid) { return 'new:' + (pid || ''); }
+const artifacts = createArtifactLibrary({
+  api, state, el: $('#view-artifacts'), ago, menu, attempt, toast, workspace: () => workspace, openSession, setShelf,
+});
 const notes = createNotes({
+  artifacts,
   api, state, el: $('#view-notes'), toast, attempt, ago, modal,
   project: library.project, inTab: (id) => workspace.hasNote(id),
   beside: (id) => workspace.openNote(id, { beside: true }), show: () => setView('notes'),
   changed: () => { workspace.othersChanged(); projects.refresh(); },
 });
 const workspace = createWorkspace({
+  artifacts, setShelf,
   api, state, library, toast, attempt, createChatPane, setView, loadEvents, modal, ago, projects: () => projects, notes: () => notes,
   terminals: { open: openTerminal, close: closeTerm, mount: mountTerm, fit: fitTerm, focus: (id) => state.terms.get(id)?.term.focus(), canContinue, continue: continueInTerminal },
   draft: pid => state.newSessions.get(pid) || makeDraft(pid), resetEmptyDraft,
@@ -2192,7 +2211,10 @@ api.onOpen(({ id }) => { if (booted) openFromOutside(id); else openLater = id; }
 // Boot
 // =====================================================================
 
-function setShelf(rows) { state.shelf = new Map(rows.map((a) => [a.id, a])); }
+function setShelf(rows) {
+  state.shelf = new Map(rows.map(a => [a.id, a]));
+  artifacts.refresh();
+}
 
 (async function boot() {
   decorateIcons();

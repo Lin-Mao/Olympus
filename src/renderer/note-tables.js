@@ -3,6 +3,7 @@
 import { StateEffect, StateField } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, keymap } from '@codemirror/view';
 import { syntaxTree } from '@codemirror/language';
+import { artifactWidget } from './note-artifacts.js';
 
 export function cells(row) {
   const result = [];
@@ -32,7 +33,8 @@ export function alignment(doc, table) {
 const marks = { StrongEmphasis: 'strong', Emphasis: 'em', Strikethrough: 's' };
 
 // Use text nodes for everything else, including HTML and external images.
-function inline(parent, doc, cell) {
+function inline(parent, view, cell) {
+  const doc = view.state.doc;
   let pos = cell.from;
   for (let n = cell.firstChild; n; n = n.nextSibling) {
     parent.append(doc.sliceString(pos, n.from));
@@ -41,7 +43,7 @@ function inline(parent, doc, cell) {
     if (n.name === 'EmphasisMark' || n.name === 'StrikethroughMark') continue;
     if (marks[n.name]) {
       const span = document.createElement(marks[n.name]);
-      inline(span, doc, n);
+      inline(span, view, n);
       parent.append(span);
     } else if (n.name === 'Escape') parent.append(text.slice(1));
     else if (n.name === 'InlineCode') {
@@ -54,6 +56,8 @@ function inline(parent, doc, cell) {
       const link = document.createElement('span');
       link.className = 'note-link';
       link.dataset.url = doc.sliceString(dest.from, dest.to).replace(/^<|>$/g, '');
+      const ref = artifactWidget(view, n.from, n.to, link.dataset.url);
+      if (ref) { parent.append(ref.toDOM(view)); continue; }
       link.title = link.dataset.url + '\n⌘ click to open';
       link.textContent = n === dest ? text : text.slice(1, text.lastIndexOf(']('));
       parent.append(link);
@@ -90,9 +94,9 @@ class TablePreview extends WidgetType {
         // Cover the remainder once, even in a very wide, sparse table.
         if (!contents[i]) td.colSpan = align.length - i;
         td.style.textAlign = side;
-        inline(td, doc, cell);
+        inline(td, view, cell);
         td.onmousedown = e => {
-          if (e.button || e.metaKey || e.ctrlKey) return;
+          if (e.button || e.metaKey || e.ctrlKey || e.target.closest('.note-ref')) return;
           e.preventDefault();
           view.focus();
           view.dispatch({ selection: { anchor: cell.from, head: cell.to }, scrollIntoView: true });

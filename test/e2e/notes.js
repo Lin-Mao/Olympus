@@ -531,7 +531,7 @@ app.once('browser-window-created', (_e, win) => {
     wc.debugger.attach('1.3');
     await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });   // the window itself never takes focus
     await wait("$('#composer textarea')");
-    assert.deepEqual(await js("return all('.library-foot .rail-btn').map(b => b.textContent.trim())").then(x => x.filter(n => n !== 'History')), ['Notes', 'Live', 'Settings']);
+    assert.deepEqual(await js("return all('.library-foot .rail-btn').map(b => b.textContent.trim())"), ['Notes', 'Artifacts', 'Live', 'Settings']);
 
     // ---------- the page ----------
     await press('2', 'Digit2', 4);

@@ -26,7 +26,7 @@ On macOS, click the coffee cup at the lower right to turn on **Keep Awake**. Whi
 
 ## Projects and sessions
 
-Click the pencil icon in the sidebar’s top bar for a standalone **New session** (⌘N or Ctrl+N), or open a project's page to start there. The lightning bubble opens **Quick Ask**. The sidebar toggle stays at the left edge of the workspace when the sidebar is closed. **Notes**, **Live** and **Settings** are at the bottom of the sidebar.
+Click the pencil icon in the sidebar’s top bar for a standalone **New session** (⌘N or Ctrl+N), or open a project's page to start there. The lightning bubble opens **Quick Ask**. The sidebar toggle stays at the left edge of the workspace when the sidebar is closed. **Notes**, **Artifacts**, **Live** and **Settings** are at the bottom of the sidebar.
 
 **Search sessions** (⌘K or Ctrl+K) looks in titles, project names and what you and the agents said, not in command output. A result opens the conversation at the first match, with the others in its find bar. The button in the search box adds sessions run outside Olympus, which you can read but not continue here; their header leads to the project they belong to. With no words typed it lists the latest of them. Esc ends the search. Nothing is sent to a model.
 
@@ -84,6 +84,14 @@ The branch button at the top of a worktree session shows what is left to do: **f
 Click it to **Review changes**: whether it can be merged, and each changed file, which opens to its differences. New, untracked files are listed by name. Confirm a local merge only after reviewing the files. **Commit & merge** includes all listed changes. **Discard** moves the checkout to Trash and keeps the conversation for reference. Unmerged branches are retained. Once everything is merged, **Clean up** does the same to free disk space. Deleting a conversation leaves its worktree on disk.
 
 Read-only sessions can run alongside writers. Scheduling compares real paths across projects in this app instance. A folder counts as busy while a session works in it, in a folder above it or in one inside it. Git worktrees are separate copies, wherever they are kept. Terminals, other programs, ports and databases can still overlap.
+
+### Artifacts
+
+Open **Artifacts** (⌘3 or Ctrl+3) to search saved documents across all projects, including **No project**. Select a file to preview it, browse its saved versions, or return to its source session. The Artifacts tab in the workspace still lists only that project's documents.
+
+In a note, choose **••• → Insert Artifact…**. The picker starts in the linked project when there is one. Switch to **All projects** to choose another document. You can also drag a document into a note or use **Copy Link** and paste it. A link on its own line becomes a compact card. A link within a sentence stays inline.
+
+Click a reference to view the latest document beside the note, or over it on narrow screens. The note stores a local Markdown link with the artifact ID. Inserting a reference neither attaches the document to a chat nor grants an agent access to it. Removing the link leaves the artifact and its versions intact. Removing the artifact from the library leaves an unavailable link in the note.
 
 ### Notes
 
@@ -222,6 +230,7 @@ npx electron test/e2e/find.js --out=/tmp/f   # ⌘F in a conversation: folded re
 npx electron test/e2e/follow.js --out=/tmp/w   # where a conversation scrolls as you send, read and get answers
 npx electron test/e2e/run.js --out=/tmp/x   # drives the whole app, saves screenshots
 node test/e2e/notes-access.js               # what Claude Code and Codex can read of your notes, offline
+OLYMPUS_BACKGROUND=1 npx electron test/e2e/artifact-links.js  # global library, references, version history and unlinking
 npx electron test/e2e/notes.js --out=/tmp/n  # notes on their page and as tabs, the menu of the plus, terminals as tabs
 npx electron test/e2e/workspace.js --out=/tmp/workspace  # tabs, file tree, pinning and session switching
 npx electron test/e2e/window.js  # closing, crashing and reopening the window while sessions and terminals go on, and quitting
