@@ -124,10 +124,6 @@ export function mountQuickAsk({ api, state, toast, draftChanged }) {
       else if (error.textContent) indicate('error');
       else if (unread) indicate('unread');
       else indicate(answered || field.value.trim() ? 'read' : 'empty');
-      if (dialog.open) {
-        field.style.height = 'auto';
-        field.style.height = Math.min(field.scrollHeight, 120) + 'px';
-      }
     }
     function dismiss() {
       if (dialog.open) hide();

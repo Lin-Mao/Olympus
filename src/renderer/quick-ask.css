@@ -14,7 +14,7 @@
   box-shadow: 0 0 0 1.5px var(--project-bar, var(--bg-2));
 }
 #quick-ask {
-  width: min(524px, 92vw); max-height: 86vh; padding: 0; overflow: hidden;
+  width: clamp(560px, 260px + 30vw, 720px); max-width: 92vw; max-height: 86vh; padding: 0; overflow: hidden;
   border-radius: 16px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--text);
   box-shadow: 0 23px 75px #17182f30, 0 5px 18px #22243820; font-size: 14px;
 }
@@ -60,6 +60,7 @@
 .quick-compose:focus-within { border-color: var(--accent-2); }
 .quick-compose textarea {
   flex: 1; min-width: 0; background: none; resize: none; border: 0; padding: 0;
+  field-sizing: content; max-height: 120px;
   font: inherit; line-height: 1.55; color: var(--text); outline: 0;
 }
 .quick-compose textarea::placeholder { color: var(--text-2); }

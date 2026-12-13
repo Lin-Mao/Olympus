@@ -48,6 +48,32 @@ app.once('browser-window-created', (_e, win) => {
     const img = await wc.capturePage();
     fs.writeFileSync(path.join(dir, name + '.png'), img.resize({ width: 1040 }).toPNG());
   };
+  async function checkWidths() {
+    // Reflow the same draft without typing again or resizing the actual window.
+    wc.debugger.attach('1.3');
+    try {
+      const heights = {};
+      await js("type('#quick-ask textarea', '问'.repeat(70))");
+      for (const [width, expected] of [[900, 560], [1200, 620], [1400, 680], [1512, 714], [1600, 720], [1920, 720], [500, 460]]) {
+        await wc.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 0, mobile: false });
+        await wait(`innerWidth === ${width}`);
+        const layout = await js(`const rect = ask.getBoundingClientRect(), field = ask.querySelector('textarea');
+          return { width: rect.width, center: rect.left + rect.width / 2, height: field.clientHeight,
+            fits: ask.scrollWidth <= ask.clientWidth && field.scrollHeight <= field.clientHeight + 1 };`);
+        assert.equal(Math.round(layout.width), expected);
+        assert.ok(Math.abs(layout.center - width / 2) < 1);
+        assert.ok(layout.fits);
+        heights[width] = layout.height;
+      }
+      assert.ok(heights[900] > heights[1400], 'widening the panel removes the extra line');
+      await js("type('#quick-ask textarea', '问'.repeat(500))");
+      assert.equal(await js("return ask.querySelector('textarea').clientHeight"), 120);
+    } finally {
+      await wc.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
+      wc.debugger.detach();
+      await js("type('#quick-ask textarea', '')");
+    }
+  }
   async function run() {
     await wait("$('#composer textarea')");
     nativeTheme.themeSource = 'light';
@@ -101,6 +127,7 @@ app.once('browser-window-created', (_e, win) => {
     await js("$('#quick-open').click()");
     assert.doesNotMatch(await js("return ask.innerText"), /discarded example|Temporary · No project/);
     nativeTheme.themeSource = 'light';
+    await checkWidths();
     await shot('answer');
     await ask('what about lift?');
     await wait("ask.querySelectorAll('.md').length===2");
