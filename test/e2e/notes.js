@@ -549,6 +549,9 @@ app.once('browser-window-created', (_e, win) => {
     await until(() => read('Control group.md').endsWith('last words'), 'flushed');
     await checkGroups();
     await checkNoteTabs();
+    // Let the test shell's native exit callback finish before Electron tears down Node.
+    await js("for (const t of await api.terms.list()) if (!t.exited) api.terms.write(t.id, 'exit\\n')");
+    await wait("(await api.terms.list()).every(t => t.exited)");
     assert.deepEqual(errors, []);
     console.log('Notes, groups, 42px rows, project colors, preview and kept tabs, terminals, outside edits, pictures, Chinese input and recovery passed.');
   }
