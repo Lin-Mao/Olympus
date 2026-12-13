@@ -4,12 +4,13 @@ import { esc } from './md.js';
 import { uiIcon } from './preview.js';
 import { createNoteList, noteLabels } from './note-list.js';
 import { createNoteTabs } from './note-tabs.js';
+import { artifactMime } from './artifact-ref.mjs';
 
 const SAVE_MS = 400;
 const LAST = 'olympus.notes.last';
 const pinLabel = pinned => pinned ? 'Unpin' : 'Pin to top';
 
-export function createNotes({ api, state, el, toast, attempt, ago, project, modal, beside, inTab, show, changed }) {
+export function createNotes({ api, state, el, toast, attempt, ago, project, modal, beside, inTab, show, changed, artifacts }) {
   const docs = new Map();      // id -> { id, title, state, base, dirty, saving, timer, view }
   const views = new Set();
   const pictures = new Map();  // path -> data: URL
@@ -70,7 +71,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
     if (!note) return null;
     const doc = { id, title: note.title, base: note.hash, dirty: false, saving: null, view: null, pasting: 0 };
     doc.state = editor.noteState(note.text, {
-      image, pasted: (files, from, to) => pasteImages(doc, files, from, to),
+      image, artifacts, pasted: (files, from, to) => pasteImages(doc, files, from, to),
       change(view, next, typed, checkbox) {
         if (view !== doc.view) return;   // a hidden view still has older text
         doc.state = next;
@@ -179,10 +180,13 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
       ${page ? `<button class="btn small ghost" data-beside title="Open beside chat" aria-label="Open beside chat">${uiIcon('panes')}<span>Open beside chat</span></button>` : ''}
       <button class="icon-btn" data-pin>${uiIcon('pin')}</button>
       <button class="icon-btn" data-more title="More" aria-label="More">${uiIcon('more')}</button></div>
-      <div class="note-paper"><input class="note-title" aria-label="Title" autocomplete="off" spellcheck="false"><div class="note-text"></div></div>`;
+      <div class="note-body"><div class="note-column"><div class="note-paper">
+        <input class="note-title" aria-label="Title" autocomplete="off" spellcheck="false"><div class="note-text"></div>
+      </div></div></div>`;
     const $ = (s) => box.querySelector(s);
     const title = $('.note-title');
     const paper = $('.note-paper');
+    const body = $('.note-body');
     if (page) {
       paper.id = 'notes-paper';
       paper.onscroll = () => { if (doc && paper.clientHeight) doc.pageTop = paper.scrollTop; };
@@ -206,19 +210,21 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
       if (document.activeElement !== title) title.value = untitled ? '' : doc.title;
     }
     async function showNote(id, focus) {
+      if (!page && id && state.view !== 'chat') return;
       if (wanted === id && doc?.id === id) {
         // It was open somewhere else meanwhile.
         if (doc.view !== view) { doc.view = view; view.setState(doc.state); }
         paint(); if (focus) focusText();
         return;
       }
+      artifacts.close(body);
       wanted = id;
       focusNext = !!focus;
       if (doc?.view === view) doc.view = null;
       if (document.activeElement === title) title.blur();   // saves the title of the note before
       doc = null;
       const next = id && await load(id);
-      if (wanted !== id) return;
+      if (wanted !== id || (!page && id && state.view !== 'chat')) return;
       $('.note-paper').hidden = $('.note-bar').hidden = !next;
       if (!next) return;
       doc = next;
@@ -258,7 +264,33 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
     };
     pin.onclick = () => attempt(() => api.notes.pin(doc.id, !state.notes.get(doc.id)?.pinned));
     if (page) $('[data-beside]').onclick = () => beside(doc.id);
-    $('[data-more]').onclick = (e) => list.noteMenu(e, doc.id, false, page, () => editor.insertTable(view));
+    $('[data-more]').onclick = e => {
+      const target = doc;
+      if (!target) return;
+      list.noteMenu(e, target.id, false, page, () => editor.insertTable(view), () => {
+        if (doc !== target) return;
+        artifacts.choose(body, state.notes.get(doc.id)?.projectId, id => {
+          if (doc === target) editor.insertArtifact(view, id);
+        });
+      });
+    };
+    paper.addEventListener('dragover', e => {
+      if (!e.dataTransfer.types.includes(artifactMime)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'copy';
+    }, true);
+    paper.addEventListener('drop', e => {
+      const id = e.dataTransfer.getData(artifactMime);
+      if (!id || !doc) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!state.shelf.has(id)) return toast('This document is no longer in Artifacts.');
+      const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+      artifacts.close(body);
+      if (pos == null) view.dispatch({ selection: { anchor: view.state.doc.length } });
+      editor.insertArtifact(view, id, pos == null ? null : { from: pos, to: pos });
+    }, true);
     const self = { show: showNote, paint, focus: focusText, get id() { return doc?.id; } };
     views.add(self);
     return self;

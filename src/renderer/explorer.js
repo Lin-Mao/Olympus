@@ -1,4 +1,5 @@
 import { esc } from './md.js';
+import { artifactMime } from './artifact-ref.mjs';
 import { uiIcon, kindIcon, fileOnDisk } from './preview.js';
 
 const VIEWS = ['files', 'changes', 'artifacts'];
@@ -185,6 +186,7 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
     box.ondragstart = e => {
       const f = file(e);
       if (!f || f.folder) return;
+      if (f.artifact) e.dataTransfer.setData(artifactMime, f.artifact.id);
       drag(f); e.dataTransfer.setData('application/x-olympus-file', f.rel); e.dataTransfer.effectAllowed = 'copy';
     };
     if (!query && !changes) timer = setTimeout(refresh, 3500);
@@ -214,7 +216,7 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
   $('[data-ws=files]').onclick = toggle;
   $('[data-options]').onclick = e => {
     const { w } = context();
-    menu(e, [['Refresh', refresh], [w.tree.hidden ? 'Hide hidden and build files' : 'Show hidden and build files', () => {
+    menu(e, [...(w.tree.kept ? [['All Artifacts', shelf.showAll]] : []), ['Refresh', refresh], [w.tree.hidden ? 'Hide hidden and build files' : 'Show hidden and build files', () => {
       w.tree.hidden = !w.tree.hidden; save(); render();
     }]]);
   };

@@ -86,7 +86,7 @@ const FINDER = navigator.platform.startsWith('Mac') ? 'Show in Finder' : 'Show i
 const HAS_SOURCE = new Set(['html', 'markdown', 'svg', 'mermaid', 'csv']);
 
 // One isolated document viewer per group. Reading position belongs to its tab.
-export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, save, focus, primary, kept, keep, menu, copy }) {
+export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, save, focus, primary, kept, keep, menu, copy, prefix = primary ? 'left-' : '' }) {
   let item = null;
   let id = null;
   let askBtn = null;
@@ -131,7 +131,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
     }
     if (!el.childElementCount) el.innerHTML = `
       <div class="pv">
-        <div class="pv-bar" id="${primary ? 'left-pv-bar' : 'pv-bar'}"></div>
+        <div class="pv-bar" id="${prefix}pv-bar"></div>
         <div class="pv-note" hidden></div>
         <div class="pv-frame"></div>
       </div>`;
@@ -182,7 +182,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
     const t = getTask(id);
     const vs = s.versions || [];
     const latest = vs[vs.length - 1];
-    const onDisk = !isInline(it) && !id.startsWith('linked-') && t;
+    const onDisk = !isInline(it) && !id.startsWith('linked-') && t && !t.missing;
     // The note is about the latest version of this file, so it goes away with either.
     const updated = !s.v && updatedRel === it.rel;
     bar.innerHTML = `
@@ -196,7 +196,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
       <span class="pv-updated ${updated ? 'show' : ''}" role="status">Updated</span>
       <span class="spacer"></span>
       <button class="icon-btn" data-reload title="Reload" aria-label="Reload">${uiIcon('reload')}</button>
-      ${onDisk && !isUpload(it.rel) ? `<button class="icon-btn pv-keep" data-keep aria-pressed="${!!kept(it)}" title="${kept(it) ? 'In Artifacts. Click to remove' : 'Add to Artifacts'}" aria-label="Keep in Artifacts">${uiIcon('keep')}</button>` : ''}
+      ${onDisk && keep && !isUpload(it.rel) ? `<button class="icon-btn pv-keep" data-keep aria-pressed="${!!kept(it)}" title="${kept(it) ? 'In Artifacts. Click to remove' : 'Add to Artifacts'}" aria-label="Keep in Artifacts">${uiIcon('keep')}</button>` : ''}
       ${it.kind === 'image' ? `<button class="icon-btn" data-copy title="Copy image" aria-label="Copy image">${uiIcon('copy')}</button>` : ''}
       ${onDisk ? `<button class="icon-btn" data-ext title="Open in its default app" aria-label="Open in its default app">${uiIcon('external')}</button>` : ''}
       <span class="pv-more">
@@ -208,7 +208,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
       </span>`;
     $$('[data-view]').forEach((b) => { b.onclick = () => { s.source = b.dataset.view === 'code'; render(); }; });
     $$('[data-menu]').forEach((b) => { b.onclick = () => openMenu(b); });
-    $$('[data-ver]').forEach((b) => { b.onclick = () => { const n = Number(b.dataset.ver); s.v = n === latest.n ? null : n; render(); }; });
+    $$('[data-ver]').forEach((b) => { b.onclick = () => { const n = Number(b.dataset.ver); s.v = n === latest.n && !t?.missing ? null : n; render(); }; });
     $('[data-reload]').onclick = () => { s.bust = Date.now(); render(); };
     $('[data-pdf]').onclick = async () => {
       closeMenus();
@@ -223,7 +223,10 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
     }
     const note = $('.pv-note');
     note.hidden = !s.v;
-    if (s.v) {
+    if (t?.missing) {
+      note.hidden = false;
+      note.textContent = 'Original file missing. Showing a saved version.';
+    } else if (s.v) {
       note.innerHTML = `<span>You are looking at an earlier version.</span><button>Back to latest</button>`;
       note.querySelector('button').onclick = () => { s.v = null; render(); };
     }
@@ -274,7 +277,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
       pdfs.delete(it);
       if (cached.dataset.url === url) {
         for (const f of box.querySelectorAll('iframe:not([hidden])')) f.remove();
-        cached.id = primary ? 'left-pv-iframe' : 'pv-iframe';
+        cached.id = prefix + 'pv-iframe';
         cached.hidden = false;
         box.classList.remove('busy');
         return;
@@ -283,7 +286,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
     }
     const frame = document.createElement('iframe');
     frame.reader = it;
-    frame.id = primary ? 'left-pv-iframe' : 'pv-iframe';
+    frame.id = prefix + 'pv-iframe';
     frame.onfocus = focus;
     frame.title = it.title || it.rel;
     frame.dataset.url = url;
@@ -328,7 +331,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
     } else if (e.data.olympus === 'selection') {
       hideAsk();
       const text = String(e.data.text || '').trim();
-      if (!text || !e.data.rect) return;
+      if (!onAsk || !text || !e.data.rect) return;
       const fr = frame.getBoundingClientRect();
       const r = e.data.rect;
       if (![r.x, r.y, r.w, r.h].every(Number.isFinite) || !fr.width || !fr.height) return;

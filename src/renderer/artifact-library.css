@@ -1,0 +1,59 @@
+/* The full library and the picker in Notes use the same compact catalogue. */
+#view-artifacts { position: relative; container: art-page / inline-size; }
+#view-artifacts [hidden], .note-body [hidden] { display: none !important; }
+.art-index { width: clamp(290px, 27vw, 360px); min-width: 0; flex: none; display: flex; flex-direction: column; background: var(--bg-2); border-right: 1px solid var(--line); }
+.art-index header, .art-reader header { height: var(--workspace-bar-height); padding: 0 12px 0 16px; display: flex; align-items: center; gap: 6px; flex: none; min-width: 0; }
+#view-artifacts header { -webkit-app-region: drag; }
+.art-index header strong { font-weight: 600; font-size: 15px; }
+.art-index .icon-btn, .art-reader header .icon-btn { flex: none; width: 28px; height: 28px; -webkit-app-region: no-drag; }
+.art-count { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.art-filters { display: flex; gap: 6px; padding: 0 10px 9px; align-items: center; }
+.art-filters .library-search { margin: 0; padding: 5px 8px; min-width: 0; flex: 1; height: 31px; }
+.art-filters .library-search svg { width: 15px; flex: none; }
+.art-filters .library-search input { min-width: 0; }
+.art-filters .input { width: 39%; padding: 4px 6px; font-size: 12px; height: 31px; text-overflow: ellipsis; }
+.art-rows { flex: 1; overflow-y: auto; padding: 0 7px 12px; }
+.art-row { position: relative; }
+.art-select { width: 100%; border: 0; border-radius: 8px; display: flex; align-items: center; text-align: left; background: none; gap: 10px; padding: 9px 32px 9px 10px; cursor: grab; }
+.art-row:hover .art-select, .art-row:focus-within .art-select { background: var(--bg-3); }
+.art-select[aria-current=true] { background: var(--bg-4); }
+.art-row [data-options] { position: absolute; right: 3px; top: calc(50% - 14px); }
+.art-info { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
+.art-info .art-name { font: 500 13.5px/19px var(--sans); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.art-info .art-meta { display: flex; align-items: center; gap: 8px; white-space: nowrap; font: 11.5px/16px var(--sans); color: var(--text-2); overflow: hidden; }
+.art-info .missing { color: var(--needs-text); }
+.art-placeholder,.art-message { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--text-2); padding: 24px; text-align: center; }
+.art-placeholder .ui-ico { width: 28px; height: 28px; color: var(--text-3); }
+.art-reader { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex: 1; background: var(--bg-2); }
+.art-reader header { border-bottom: 1px solid var(--line); }
+.art-preview { min-height: 0; min-width: 0; flex: 1; }
+@container art-page (max-width: 680px) {
+  #view-artifacts > .art-index { width: 100%; }
+  #view-artifacts > .art-placeholder { display: none; }
+  #view-artifacts > .art-reader { position: absolute; inset: 0; z-index: 2; }
+}
+
+/* Keep the same note editor mounted when a document opens, including on small screens. */
+.note-body { position: relative; container: note-body / inline-size; flex: 1; min-height: 0; display: flex; }
+.note-column { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.note-body > .art-picker,.note-body > .art-reader { border-right: none; border-left: 1px solid var(--line); }
+.note-body > .art-picker { width: min(340px, 48%); }
+.note-body > .art-picker .art-select { padding-right: 10px; }
+.note-body > .art-reader { flex: 0 0 50%; }
+@container note-body (max-width: 719px) {
+  .note-body > .art-reader,.note-body > .art-picker { position: absolute; inset: 0; width: auto; border: 0; z-index: 4; }
+  .note-body > .art-picker .art-select { cursor: pointer; }
+}
+.note-ref { display: inline-flex; max-width: 100%; align-items: center; vertical-align: middle; cursor: default; }
+.note-ref button { display: inline-flex; align-items: center; border: 0; background: none; padding: 0; cursor: pointer; }
+.note-ref button:disabled { color: var(--text-2); cursor: default; }
+.ref-card { width: min(100%, 396px); border-radius: 10px; border: 1px solid var(--line); background: var(--bg-2); margin: 5px 0; }
+.ref-card:hover,.ref-card:focus-within { border-color: var(--line-strong); }
+.ref-card .ref-open { flex: 1; min-width: 0; padding: 9px 8px 9px 11px; text-align: left; gap: 10px; }
+.ref-card .ref-open > .ui-ico { width: 14px; color: var(--text-2); }
+.ref-card .ref-unlink { width: 22px; height: 22px; margin-right: 6px; flex: none; justify-content: center; font-size: 16px; color: var(--text-2); border-radius: 5px; }
+.ref-card:not(:hover,:focus-within) .ref-unlink { opacity: 0; }
+.ref-card .ref-unlink:hover { background: var(--bg-4); }
+.ref-inline .ref-open { font: inherit; gap: 3px; color: var(--codex); overflow-wrap: anywhere; }
+.ref-inline .ui-ico { width: 14px; height: 14px; }
+.ref-inline button:hover { text-decoration: underline; }

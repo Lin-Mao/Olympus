@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="preview.css">
   <link rel="stylesheet" href="workspace.css">
   <link rel="stylesheet" href="notes.css">
+  <link rel="stylesheet" href="artifact-library.css">
   <link rel="stylesheet" href="project-colors.css">
 </head>
 <body>
@@ -34,6 +35,8 @@
       <div class="library-foot">
         <button class="rail-btn" data-view="notes" title="Notes (⌘2)">
           <svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Zm0 0v6h6M8 13h8M8 17h5"/></svg>Notes</button>
+        <button class="rail-btn" data-view="artifacts" title="All artifacts (⌘3)">
+          <svg viewBox="0 0 24 24"><path d="M6 4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21l-6-4-6 4Z"/></svg>Artifacts</button>
         <button class="rail-btn" data-view="live" title="What every session is doing (⌘5)">
           <svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Live</button>
         <button class="rail-btn" data-view="settings" title="Settings (⌘,)">
@@ -55,6 +58,7 @@
 
     <!-- Notes -->
     <section class="view" id="view-notes"></section>
+    <section class="view" id="view-artifacts" aria-label="All artifacts"></section>
 
     <!-- Live -->
     <section class="view" id="view-live">

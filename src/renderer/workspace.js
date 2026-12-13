@@ -41,7 +41,7 @@ export function menu(e, entries, prepare) {
 // What the plus adds, all of them tabs of the same rank.
 const ADD = { session: ['chat', 'New session'], terminal: ['terminal', 'Terminal'], note: ['note', 'Note'] };
 
-export function createWorkspace({ api, state, library, toast, attempt, createChatPane, setView, loadEvents, draft, resetEmptyDraft, modal, ago, projects, terminals, notes }) {
+export function createWorkspace({ api, state, library, toast, attempt, createChatPane, setView, loadEvents, draft, resetEmptyDraft, modal, ago, projects, terminals, notes, artifacts, setShelf }) {
   const spaces = new Map();
   const detached = new Map();
   const links = new Map();   // granted documents in this window only
@@ -57,7 +57,8 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   const pathOf = f => source(f.scope)?.cwd ? fileOnDisk(source(f.scope), f.rel) : f.path;
   const shelf = {
     here: () => [...state.shelf.values()].filter(a => projectOf(a) === pid),
-    load: async () => { state.shelf = new Map((await api.artifacts.list()).map(a => [a.id, a])); },
+    load: async () => setShelf(await api.artifacts.list()),
+    showAll: () => setView('artifacts'),
     open: openArtifact,
     menu: artifactMenu,
     chatEntry(id, rel) {
@@ -68,7 +69,8 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     entry(f, owner) {
       if (sessionOnly(f.rel) || f.upload) return [];
       const a = keptAt(pathOf(f));
-      return [a ? ['Remove from Artifacts', () => unkeep(a)] : ['Add to Artifacts', () => addKept(f, owner)]];
+      return a ? [['Copy Link', () => artifacts.copyLink(a.id)], ['Remove from Artifacts', () => unkeep(a)]]
+        : [['Add to Artifacts', () => addKept(f, owner)]];
     },
   };
   function bookmark(button, id, rel) {
@@ -121,6 +123,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       ...(a.missing ? [] : [['Add to chat', () => attach({ ...a, scope: a.id, name })]]),
       [t ? 'Move to another session…' : 'Choose a session…', () => moveArtifact(a)],
       ...(a.missing ? [] : [['Open in default app', () => api.openPath(a.path)], ['Show in Finder', () => api.reveal(a.path)]]),
+      ['Copy Link', () => artifacts.copyLink(a.id)],
       ['Copy path', () => navigator.clipboard.writeText(a.path)],
       ['Remove from Artifacts', () => unkeep(a)],
     ];
@@ -866,6 +869,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     const quick = $('#quick-ask[open]');
     if (quick && input.key === 'w') quick.requestClose();
     if (!w || quick || input.key === 'n' || $('.modal-back, #model-pop, .image-preview[open]')) return;
+    if (input.key === 'w' && (artifacts.close() || state.view === 'artifacts')) return;
     if (state.view !== 'chat') {
       if (input.key === 'w' && state.view === 'notes') { notes().close(); return; }
       if (input.key === 'w') { window.close(); return; }
@@ -937,7 +941,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
 
   return {
     start, select, closeChat, project, started, render, taskUpdate, fromChat, openLink, fileMenu, bookmark, copy, shelfChanged, forget, projectsChanged, shortcut, toggleFiles, showArtifacts,
-    openNote, openTerm, othersChanged, hasNote, resume,
+    openNote, openTerm, othersChanged, hasNote, resume, moveArtifact, unkeep,
     keep, showRail() { w.left = true; layout(); save(); }, activeChat: () => w?.current()?.chat,
     refreshFiles: explorer.refresh,
     // Escape closes it before it stops the agent. True when there was one to close.
