@@ -1085,24 +1085,21 @@ export async function chatMemory({ task, notice, modal, toast, place, closed }) 
       toast('Memory saved');
       return now;
     }
-    // Closing decides nothing: a suggestion stays in the line in the message box and in Settings.
-    const x = $('[data-x]');
-    x.className = 'icon-btn mem-x';
-    x.textContent = '×';
-    x.title = x.ariaLabel = pending ? 'Close and decide later' : 'Close';
-    back.firstElementChild.append(x);
+    // Later, like Escape, decides nothing: the suggestion stays in the line in the message box and in Settings.
+    $('[data-x]').textContent = pending ? 'Later' : 'Close';
     $('[data-ok]').disabled = !!m.stale;
     if (!pending) return;
     const drop = document.createElement('button');
     drop.className = 'btn ghost mem-drop';
-    drop.textContent = 'Don’t save';
+    drop.textContent = 'Dismiss';
+    drop.title = 'Do not save it or suggest it again';
     drop.onclick = async () => {
       drop.disabled = true;
       const done = await run(async () => {
         const now = await api.memory.list(scope);
         find(now, m.id);
         const after = await api.memory.change(scope, now.stamp, { op: 'review', ids: [m.id], accept: false });
-        toast('Not saved');
+        toast('Suggestion dismissed');
         return after;
       });
       drop.disabled = false;

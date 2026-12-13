@@ -331,11 +331,10 @@ app.once('browser-window-created', (_e, win) => {
     await click('[data-view-memory]');
     await dialogOpen();
     assert.equal(await js(el('.mem-where') + '.textContent'), 'Olympus');
-    assert.deepEqual(await js("[...document.querySelectorAll('.mem-dialog .foot button')].map(b => b.textContent)"), ['Don’t save', 'Save']);
-    assert.equal(await js(el('.mem-dialog > .mem-x') + '.title'), 'Close and decide later');
+    assert.deepEqual(await js("[...document.querySelectorAll('.mem-dialog .foot button')].map(b => b.textContent)"), ['Dismiss', 'Later', 'Save']);
     nativeTheme.themeSource = 'light';
     await shot('review-dialog');
-    // Closing changes nothing: the line stays, and so does what was being typed.
+    // Later changes nothing: the line stays, and so does what was being typed.
     await click('.mem-dialog [data-x]');
     const back = async () => {
       await wait('!' + el('.modal-back') + ' && document.activeElement === ' + el('#composer [data-input]'));
