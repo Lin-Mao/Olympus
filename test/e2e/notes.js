@@ -77,7 +77,7 @@ app.once('browser-window-created', (_e, win) => {
     await pick('Change project…', '');
     await wait(`$('${TAB} .note-project').textContent === ''`);
     await pick('Link to project…');   // offers the project you are in
-    await wait(`$('${TAB} .note-project').textContent === 'AWS Sonic IRAI can read'`);
+    await wait(`$('${TAB} .note-project').textContent === 'AWS Sonic IR'`);
   }
   const lines = box => js(`return all('${box} .cm-line').map(l => l.textContent)`);
   const add = async (kind, group = '#primary-group') => { await click(`${group} [data-ws=new]`); await wait(`$('.add-menu [data-add=${kind}]')`); await click(`.add-menu [data-add=${kind}]`); };
@@ -422,7 +422,7 @@ app.once('browser-window-created', (_e, win) => {
     await until(() => files().includes('Untitled.md') && read('Untitled.md') === 'Try without communication');
     await js(`const t = $('${TAB} .note-title'); t.focus(); t.value = 'Control group'; t.blur()`);
     await wait("$('.ws-tab.active .ws-pick').textContent === 'Control group'");
-    assert.equal(await js(`return $('${TAB} .note-project').textContent`), 'AWS Sonic IRAI can read');
+    assert.equal(await js(`return $('${TAB} .note-project').textContent`), 'AWS Sonic IR');
     await checkLink();
     await click(TAB + ' [data-pin]');
     await checkPin(TAB, true);

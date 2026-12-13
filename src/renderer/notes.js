@@ -196,8 +196,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
       if (!row) return;
       const group = state.noteGroups.find(g => g.id === row.groupId);
       const meta = $('.note-project');
-      const from = project(row.projectId);
-      const labels = noteLabels(group?.name, from) + (from ? '<span class="note-ai" title="Sessions in this project can read this note. They cannot change it.">AI can read</span>' : '');
+      const labels = noteLabels(group?.name, project(row.projectId));
       if (meta.snapshot !== labels) { meta.innerHTML = labels; meta.snapshot = labels; }
       pin.setAttribute('aria-pressed', row.pinned);
       pin.title = pinLabel(row.pinned);

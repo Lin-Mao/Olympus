@@ -113,7 +113,6 @@
   fill: currentColor;
 }
 .note-project { font-size: 12px; overflow: hidden; }
-.note-ai { flex: none; color: var(--text-3); }
 .note-paper { flex: 1; overflow-y: auto; padding: 6px max(26px, calc((100% - 720px) / 2)) 90px; cursor: text; }
 .note-title { width: 100%; margin: 0 0 12px; padding: 0; border: 0; outline: 0; background: none; color: var(--text); font: 650 24px/1.35 var(--sans); }
 .note-title::placeholder, .note .cm-placeholder { color: var(--text-3); }
