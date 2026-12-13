@@ -214,9 +214,10 @@ function validReads(reads, input) {
 
 class TaskManager extends EventEmitter {
   // trashItem(path): move a folder to the Trash (Electron's shell.trashItem); without it, uploads are deleted.
-  constructor(dataDir, settings, { sessionFactory, suggestTitle, trashItem, activity, notes } = {}) {
+  constructor(dataDir, settings, { sessionFactory, suggestTitle, trashItem, activity, notes, isAway = () => false } = {}) {
     super();
     this.activity = activity;
+    this.isAway = isAway;
     this.dir = path.join(dataDir, 'tasks');
     this.missingNewline = new Set();
     this.chatDir = path.join(dataDir, 'chat');   // shared folder of chats made before each had its own
@@ -411,6 +412,7 @@ class TaskManager extends EventEmitter {
     const at = t.updatedAt;
     if (archived) {
       t.archived = true;
+      delete t.unreadReply;
       this.closeSession(t.id, { keepFolder: true });
     } else delete t.archived;
     this.save(t, at);
@@ -1195,6 +1197,12 @@ class TaskManager extends EventEmitter {
       t.error = t.status === 'failed' ? (text || 'The agent reported an error.') : null;
       if (entry.trouble && t.status === 'done') { t.status = 'failed'; t.error = `Part of this turn could not be saved. ${entry.trouble}`; }
       entry.trouble = null;
+      // Record the last completed reply, not an intermediate turn on the way to
+      // another queued prompt or the agent's report on a background command.
+      if (t.status === 'done' && !t.archived && !t.pending.length && !t.background?.length &&
+          !entry.session.background && !t.finished?.length && this.isAway()) {
+        t.unreadReply = t.seq;
+      }
       try { this.save(t, Date.now(), { flush: true }); } catch (err) { console.error('task:', err.message); this.emit('task', t); }
       if (t.status === 'done' || t.status === 'failed') this.emit('attention', t, t.status);
       if (this.goesOn(t, stoppedAt)) setTimeout(() => this.kick(id), 50);
@@ -1491,6 +1499,25 @@ class TaskManager extends EventEmitter {
   }
 
   waitingCount() { let n = 0; for (const t of this.tasks.values()) if (t.status === 'waiting') n++; return n; }
+
+  // A session may both have an unread reply and be asking for approval.
+  dockCount() {
+    let count = 0;
+    for (const t of this.tasks.values()) {
+      if (!t.archived && (t.status === 'waiting' || t.unreadReply)) count++;
+    }
+    return count;
+  }
+
+  readReply(id, seq) {
+    const t = this.tasks.get(id);
+    // A delayed acknowledgement must never consume a newer reply.
+    if (!t?.unreadReply || t.unreadReply !== seq || this.isAway()) return false;
+    delete t.unreadReply;
+    try { this.save(t); }
+    catch (err) { t.unreadReply = seq; throw err; }
+    return true;
+  }
 
   // Conversations that would lose something if Olympus quit now.
   working() { return this.list().filter((t) => BUSY.has(t.status) || this.live.get(t.id)?.session.background); }

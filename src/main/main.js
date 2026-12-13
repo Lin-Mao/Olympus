@@ -38,6 +38,10 @@ const appIcon = path.join(__dirname, '..', '..', 'assets', 'olympus.png');
 preview.registerScheme();
 
 let win = null;
+let screenLocked = false;
+function isAway() {
+  return screenLocked || !win || win.isDestroyed() || !win.isVisible() || win.isMinimized() || !win.isFocused();
+}
 let organizer, quickAsk, notes;
 let settings; let tasks; let terms; let usage; let live; let models; let cards; let activity;
 
@@ -146,7 +150,10 @@ app.whenReady().then(async () => {
   const dataDir = app.getPath('userData');
   settings = new Settings(dataDir, dev?.defaults);
   activity = new ActivityStore(dataDir);
-  tasks = new TaskManager(dataDir, settings, { activity, notes: () => notes, trashItem: (p) => shell.trashItem(p) });
+  tasks = new TaskManager(dataDir, settings, {
+    activity, notes: () => notes, trashItem: (p) => shell.trashItem(p),
+    isAway: () => process.platform === 'darwin' && isAway(),
+  });
   const drafts = new DraftStore(dataDir, tasks);
   handle('drafts:list', () => drafts.list());
   handle('drafts:read', id => drafts.read(id));
@@ -187,6 +194,8 @@ app.whenReady().then(async () => {
   let keepAwake;
   if (process.platform === 'darwin') {
     const { powerMonitor, powerSaveBlocker } = require('electron');
+    powerMonitor.on('lock-screen', () => { screenLocked = true; });
+    powerMonitor.on('unlock-screen', () => { screenLocked = false; });
     keepAwake = createKeepAwake({
       powerMonitor, powerSaveBlocker,
       changed: mode => send('keep-awake:update', mode),
@@ -271,6 +280,7 @@ app.whenReady().then(async () => {
 
   // Tasks
   handle('tasks:list', () => tasks.list());
+  handle('tasks:readReply', (id, seq) => tasks.readReply(id, seq));
   handle('tasks:events', (id) => tasks.events(id));
   handle('tasks:create', (opts) => tasks.start(opts, async ({ source, base }) => {
     const { response } = await dialog.showMessageBox(win, {
@@ -377,7 +387,8 @@ app.whenReady().then(async () => {
 
   createWindow();
   process.on('uncaughtException', unexpected);
-  if (dev) { updateBadge(); dev.watch(app, () => win); }
+  updateBadge();
+  if (dev) dev.watch(app, () => win);
   app.on('second-instance', (_event, _argv, _cwd, data) => {
     if (background || data?.background) return;
     if (win.isDestroyed()) createWindow();
@@ -397,10 +408,10 @@ app.whenReady().then(async () => {
 
 function updateBadge() {
   if (!tasks) return;
-  const n = tasks.waitingCount();
   if (process.platform === 'darwin' && app.dock) {
+    const n = tasks.dockCount();
     app.dock.setBadge([dev && 'Dev', n].filter(Boolean).join(' · '));
-  } else app.setBadgeCount?.(n);
+  } else app.setBadgeCount?.(tasks.waitingCount());
 }
 
 // Tell the person when a conversation needs them or finishes, unless they are looking at Olympus.

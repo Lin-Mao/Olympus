@@ -24,6 +24,8 @@ Olympus uses the sign-ins you already have, so it runs on your existing subscrip
 
 On macOS, click the coffee cup at the lower right to turn on **Keep Awake**. While plugged in, your Mac can lock and turn off the display without going to sleep from inactivity. A pause symbol means you're on battery. Plugging back in resumes Keep Awake unless you turned it off. Closing the window keeps your choice. Quitting Olympus releases it, and the next launch starts with it off. Closing the lid, choosing Sleep or losing your network connection can still interrupt a task.
 
+The macOS Dock badge counts conversations with a reply completed while you were away or a request waiting for you. Each conversation counts once. Returning to the app keeps the count. Open a conversation and view its latest reply to clear that unread item. A question or approval stays counted until resolved. The status bar still shows just the requests waiting for you.
+
 ## Projects and sessions
 
 Click the pencil icon in the sidebar’s top bar for a standalone **New session** (⌘N or Ctrl+N), or open a project's page to start there. The lightning bubble opens **Quick Ask**. The sidebar toggle stays at the left edge of the workspace when the sidebar is closed. **Notes**, **Artifacts**, **Live** and **Settings** are at the bottom of the sidebar.

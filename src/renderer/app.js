@@ -21,6 +21,7 @@ import { showDiagrams } from './diagrams.js';
 import { showMath } from './math.js';
 import { placeThumbs, fillSlots, showDocumentLinks, showPages, isPage, previewPath } from './thumbs.js';
 import { createFollow } from './follow.js';
+import { replyReader } from './reply-read.mjs';
 import { treeButton, fileList } from './worktree.js';
 import { agentIcon, agentMark, decorateIcons } from './icons.js';
 import { createModelPicker } from './model-picker.js';
@@ -577,6 +578,17 @@ function createChatPane(main, pane) {
     leave: () => $('#composer [data-input]')?.focus({ preventScroll: true }),
   });
 
+  const checkReply = replyReader({
+    thread: () => thread, unread: id => state.tasks.get(id)?.unreadReply,
+    viewing: id => state.view === 'chat' && workspace.activeChat() === id && document.hasFocus() &&
+      !document.hidden && !document.querySelector('.modal-back, #quick-ask[open], .image-preview[open]'),
+    read: (id, seq) => attempt(() => api.tasks.readReply(id, seq)),
+  });
+  // The already-selected chat can also be read without switching tabs.
+  main.addEventListener('pointerdown', checkReply);
+  main.addEventListener('keydown', checkReply);
+  main.addEventListener('wheel', checkReply, { passive: true });
+
   function paint(focus) {
     takeFocus = focus;
     renderConvMain();
@@ -585,7 +597,7 @@ function createChatPane(main, pane) {
     find.refresh();
   }
   async function show(next, force, focus) {
-    if (!force && next === tab) return;
+    if (!force && next === tab) { if (focus) checkReply(); return; }
     if (selected !== next?.chat) draftStorage.flush(selected);
     thread?.follow.remember();
     if (next !== tab) find.close(false);
@@ -596,7 +608,10 @@ function createChatPane(main, pane) {
     main.replaceChildren();
     if (!next) return;
     if (selected !== 'new') await loadEvents(selected);
-    if (tab === next) paint(focus && workspace.activeChat() === selected);
+    if (tab === next) {
+      paint(focus && workspace.activeChat() === selected);
+      if (focus) checkReply();
+    }
   }
 
   // files: what it made, path -> event. replies: its texts. placed: files with a small preview (thumbs.js).
@@ -745,6 +760,7 @@ function createChatPane(main, pane) {
 
   function drawTimeline(t) {
     thread = makeThread($('#chat-timeline'), t.id);
+    thread.el.addEventListener('scrollend', checkReply);
     thread.el.dataset.memoryTask = t.id;
     thread.files = filesKey(t);
     thread.el.oncontextmenu = (e) => {
@@ -1462,6 +1478,7 @@ function createChatPane(main, pane) {
   function appendEvent(th, ev, live = true) {
     const el = th.el;
     if (!el?.isConnected) return;
+    if (ev.seq) th.renderedThrough = ev.seq;
     const steps = th.steps;
     let node = null;
     let role = 'keep';   // what becomes of it when the turn ends (steps.js)
