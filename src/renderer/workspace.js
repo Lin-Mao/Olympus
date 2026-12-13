@@ -44,9 +44,10 @@ const ADD = { session: ['chat', 'New session'], terminal: ['terminal', 'Terminal
 export function createWorkspace({ api, state, library, toast, attempt, createChatPane, setView, loadEvents, draft, resetEmptyDraft, modal, ago, projects, terminals, notes }) {
   const spaces = new Map();
   const detached = new Map();
+  const links = new Map();   // granted documents in this window only
   let w, pid, dragTab, dragFile, saveTimer;
   const container = $('#workspace');
-  const source = id => id?.startsWith('artifact-') ? state.shelf.get(id) : id?.startsWith('project-') ? library.project(id.slice(8)) : state.tasks.get(id) || detached.get(id);
+  const source = id => id?.startsWith('artifact-') ? state.shelf.get(id) : id?.startsWith('project-') ? library.project(id.slice(8)) : state.tasks.get(id) || detached.get(id) || links.get(id);
   const context = () => ({ w, project: library.project(pid), task: state.tasks.get(w.chat) });
   // ---------- Artifacts: documents the user asked to keep, each worked on in one session ----------
 
@@ -256,6 +257,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     if (!w) return;
     try {
       localStorage.setItem(STORAGE, JSON.stringify({ pid, spaces: [...spaces] }, (key, val) =>
+        key === 'tabs' ? val.filter(t => !links.has(t.scope)) :
         ['closed', 'replaced', 'versions', 'bust', 'stamp', 'autoTurn', 'suppressed', 'pin', 'news'].includes(key) ? undefined : val));
     } catch { /* Unavailable storage must not block a chat. */ }
   }
@@ -426,7 +428,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       return `<div class="ws-tab ${t.chat ? 'chat-tab' : 'pv-tab'} ${active ? 'active' : ''} ${t.temporary ? 'temporary' : ''}"
           draggable="${!shortcut}" data-key="${esc(t.key)}" data-rel="${esc(t.rel || '')}" title="${esc(t.rel ? t.cwd + '/' + t.rel : term ? name + '\n' + term.cwd : name)}">
         <button class="ws-pick ${t.chat ? '' : 'pv-tab-main'}" role="tab" aria-selected="${active}">${icon}<span>${esc(name)}</span>${status}</button>
-        ${t.rel && (active || pinned) ? `<button class="ws-pin" title="${pinLabel}" aria-label="${pinLabel}" aria-pressed="${pinned}">${uiIcon('pin')}</button>` : ''}
+        ${t.rel && !links.has(t.scope) && (active || pinned) ? `<button class="ws-pin" title="${pinLabel}" aria-label="${pinLabel}" aria-pressed="${pinned}">${uiIcon('pin')}</button>` : ''}
         ${shortcut ? '' : `<button class="ws-x ${t.chat ? '' : 'pv-tab-x'}" aria-label="Close ${esc(name)}">${uiIcon('close')}</button>`}
       </div>`;
     }).join('');
@@ -451,7 +453,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
         const summary = t.chat && library.summaryLabel(t.chat);
         menu(e, [
           ...(summary ? [[summary, () => library.refreshSummary(t.chat)]] : []),
-          ...(t.rel ? [[w.pinFor(t) ? 'Unpin from workspace' : 'Pin to workspace', () => pin(t)]] : []),
+          ...(t.rel && !links.has(t.scope) ? [[w.pinFor(t) ? 'Unpin from workspace' : 'Pin to workspace', () => pin(t)]] : []),
           ...(t.note ? notes().entries(t.note).slice(0, 3) : []),
           ...(t.chat && terminals.canContinue(t.chat) ? [['Continue in the command line', () => terminals.continue(t.chat, i)]] : []),
           ['Move to other group', () => move(t, 1 - i)],
@@ -657,6 +659,16 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   function fromChat(id, file, options) {
     openFile(file, { temporary: true, ...options, owner: id });
   }
+  async function openLink(id, path, button) {
+    if (button.disabled) return;
+    button.disabled = true;
+    const space = w;
+    const file = await attempt(() => api.preview.link(id, path));
+    button.disabled = false;
+    if (!file || !button.isConnected || space !== w || state.view !== 'chat' || !state.tasks.has(id)) return;
+    if (file.scope.startsWith('linked-')) links.set(file.scope, { cwd: file.cwd, projectId: pid, owner: id });
+    fromChat(id, file);
+  }
   function chatTarget(fresh, from) {
     const t = !fresh && w.tab(chatKey(w.chat));
     if (t && w.current(t.group) === t) return t.group;
@@ -783,6 +795,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   const hasNote = id => [...spaces.values()].some(space => space.tabs.some(t => t.note === id));
 
   function forget(id) {
+    for (const [scope, link] of links) if (link.owner === id) links.delete(scope);
     for (const [projectId, space] of spaces) {
       const visiblePin = space.tabs.find(t => t.owner === id && t.pinned && space.current(t.group) === t);
       const chat = space.tab(chatKey(id));
@@ -919,7 +932,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   }, 2400);
 
   return {
-    start, select, closeChat, project, started, render, taskUpdate, fromChat, fileMenu, bookmark, copy, shelfChanged, forget, projectsChanged, shortcut, toggleFiles, showArtifacts,
+    start, select, closeChat, project, started, render, taskUpdate, fromChat, openLink, fileMenu, bookmark, copy, shelfChanged, forget, projectsChanged, shortcut, toggleFiles, showArtifacts,
     openNote, openTerm, othersChanged, hasNote, resume,
     keep, showRail() { w.left = true; layout(); save(); }, activeChat: () => w?.current()?.chat,
     refreshFiles: explorer.refresh,

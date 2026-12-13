@@ -1,22 +1,14 @@
 import { esc } from './md.js';
+import { kindOf } from '../document-kind.mjs';
+export { kindOf };
 
 const SCHEME = 'olympus-preview';
-const KIND_BY_EXT = {
-  html: 'html', htm: 'html', md: 'markdown', markdown: 'markdown', svg: 'svg', mmd: 'mermaid', mermaid: 'mermaid', pdf: 'pdf',
-  png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', bmp: 'image', csv: 'csv', tsv: 'csv',
-  txt: 'text', log: 'text',
-};
-const CODE_EXT = /\.(json|jsonl|ya?ml|toml|xml|py|m?js|cjs|tsx?|jsx|css|scss|sh|bash|zsh|sql|c|h|cc|cpp|hpp|cuh?|java|kt|go|rs|rb|php|swift|r|jl|lua|pl|scala|tex|bib|sty|cls|ipynb|ini|cfg|rst)$/i;
 // Where a previewed file is on disk: an upload (kept with the session) or a file in the work folder.
 export function fileOnDisk(t, rel) {
   return rel.startsWith('__uploads/') ? `${t.uploadsDir}/${rel.slice(10)}` : `${t.cwd}/${rel}`;
 }
 const isUpload = (rel) => rel.startsWith('__uploads/');
 
-export function kindOf(name) {
-  const ext = (name.split('.').pop() || '').toLowerCase();
-  return KIND_BY_EXT[ext] || (CODE_EXT.test(name) ? 'code' : null);
-}
 // Line icons, drawn like the ones in the sidebar.
 const LINES = {
   memory: '<path d="M4 5a2 2 0 0 1 2-2h13v18H6a2 2 0 0 1-2-2zm0 14a2 2 0 0 1 2-2h13M8 3v14m4-10h4m-4 4h3"/>',
@@ -168,7 +160,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
   async function loadVersions() {
     const target = item;
     const seq = ++load;
-    if (!target || target.detached || isInline(target) || isUpload(target.rel) || id.startsWith('project-')) return;
+    if (!target || target.detached || isInline(target) || isUpload(target.rel) || id.startsWith('project-') || id.startsWith('linked-')) return;
     const versions = await api.preview.versions(id, target.rel).catch(() => []);
     if (item === target && seq === load) { item.versions = versions; renderBar(); }
   }
@@ -190,7 +182,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
     const t = getTask(id);
     const vs = s.versions || [];
     const latest = vs[vs.length - 1];
-    const onDisk = !isInline(it) && t;
+    const onDisk = !isInline(it) && !id.startsWith('linked-') && t;
     // The note is about the latest version of this file, so it goes away with either.
     const updated = !s.v && updatedRel === it.rel;
     bar.innerHTML = `
@@ -358,6 +350,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
       let u;
       try { u = new URL(e.data.url); } catch { return; }
       if (u.protocol !== `${SCHEME}:` || u.hostname !== id) return;
+      if (id.startsWith('linked-')) return toast('Only this file was approved for preview.');
       let rel;
       try { rel = decodeURIComponent(u.pathname.replace(/^\/(__view\/)?/, '')); } catch { return; }
       if (rel.split('/').some(x => !x || x === '..' || x === '.')) return;

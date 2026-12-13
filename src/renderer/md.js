@@ -26,18 +26,50 @@ export function renderMessage(text) {
 // $$…$$, \[…\], \(…\) and $…$ on one line. A dollar before a space or a digit after it is money.
 const MATH = /\$\$([^$\n]+?)\$\$|\\\[(.+?)\\\]|\\\((.+?)\\\)|(?<![\w$\\])\$(?![\s$\d])((?:[^$\n\\]|\\.)+?)(?<!\s)\$(?![\w$])/g;
 
-function inline(s) {
-  // s is already escaped
+// Local destinations are data for a button, never an href. Decode Markdown
+// escapes and URL escapes exactly once, keeping literal # and ? when encoded.
+export function localPath(destination) {
+  let path = destination.trim().replace(/\s+(?:"[^"]*"|'[^']*')$/, '');
+  if (path.startsWith('<') && path.endsWith('>')) path = path.slice(1, -1);
+  path = path.replace(/\\([()])/g, '$1').split(/[?#]/, 1)[0];
+  if (/^file:/i.test(path)) {
+    if (!/^file:(?:\/\/(?:localhost)?)?\/(?!\/)/i.test(path)) return null;
+    path = path.replace(/^file:(?:\/\/(?:localhost)?)?/i, '');
+  }
+  try { path = decodeURIComponent(path); } catch { return null; }
+  if (!path || /^(?:[a-z][\w+.-]*:|\/\/)|[\\\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/i.test(path)) return null;
+  return path.includes('/') || /\.[^./\s]+$/.test(path) ? path : null;
+}
+
+function documentLinks(s, keep) {
+  const button = (whole, image, label, dest) => {
+    const path = localPath(dest.replace(/&(?:lt|gt|amp|quot|#39);/g, entity =>
+      ({ '&lt;': '<', '&gt;': '>', '&amp;': '&', '&quot;': '"', '&#39;': "'" })[entity]));
+    if (!path) return whole;
+    const text = label || esc(path.split('/').pop() || path);
+    return keep('<button type="button" class="doc-link" data-local-path="' + esc(path) + '"' +
+      (image ? ' data-image-link' : '') + '>' + text + '</button>');
+  };
+  // Accept spaces and balanced parentheses, including Finder's "name (2)".
+  s = s.replace(/(!?)\[([^\]\n]*)\]\(((?:[^()\n\\]|\\[()]|\((?:[^()\n]|\([^()\n]*\))*\))*)\)/g, button);
+  return s.replace(/^[ \t]*(?:&lt;)?(file:\/[^\n]*?)(?:&gt;)?[ \t]*$/gim,
+    (whole, path) => button(whole, '', '', path));
+}
+
+function renderInline(s, local) {
+  // s is already escaped. NUL is reserved for placeholders.
+  s = s.replace(/\u0000/g, '\ufffd');
   const codes = [];
   const keep = (html) => { codes.push(html); return `\u0000${codes.length - 1}\u0000`; };
   s = s.replace(/(?<!`)(`{1,8})(?!`)([^\n]*?[^`\n])\1(?!`)/g, (_, ticks, c) => keep(`<code>${ticks.length > 1 ? c.replace(/^ (.*) $/, '$1') : c}</code>`));
   // Formulas: shown as written until math.js has drawn them.
   s = s.replace(MATH, (whole, a, b, c, d) => keep(`<span class="math" data-display="${a !== undefined || b !== undefined}" data-tex="${a ?? b ?? c ?? d}">${whole}</span>`));
+  if (local) s = documentLinks(s, keep);
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>');
   const link = (url, text) => keep(`<a href="${url}" target="_blank" rel="noreferrer">${text}</a>`);
   // An address can hold a pair of brackets, as many on Wikipedia do.
-  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))+)\)/g, (_, text, url) => link(url, text));
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/(?:[^()\s\u0000]|\([^()\s\u0000]*\))+)\)/g, (_, text, url) => link(url, text));
   // A bare address ends before Chinese text and before the punctuation of the sentence it is in.
   s = s.replace(/(^|&quot;|&#39;|[\s(>*\u3000-\u303f\uff00-\uffef\u3400-\u9fff])(https?:\/\/(?:[^\s<>()\u0000\u3000-\u303f\uff00-\uffef\u3400-\u9fff]|\([^\s<>()]*\))+)/g, (_, before, url) => {
     const end = /(?:[.,;:!?'"*]|&quot;|&#39;|&gt;|&lt;)+$/.exec(url.replace(/&amp;/g, '\u0001\u0001\u0001\u0001\u0001'))?.[0].length || 0;
@@ -78,14 +110,14 @@ function readFence(lines, i) {
 // A blank line or a code block ends a list, so the next part goes on from its own number.
 const ITEM = /^(\s*)(?:[-*+]|(\d+)[.)])\s+(.*)$/;
 const FENCE = /^(\s*)(`{3,}|~{3,})([^\s`]*)[^`]*$/;
-function readList(lines, i) {
+function readList(lines, i, inline) {
   const [, { length: indent }, first] = ITEM.exec(lines[i]);
   const items = [];
   while (i < lines.length) {
     const m = ITEM.exec(lines[i]);
     if (!m || (items.length && m[1].length < indent)) break;
     if (items.length && m[1].length > indent + 1) {
-      const [html, next] = readList(lines, i);
+      const [html, next] = readList(lines, i, inline);
       items.at(-1).under += html;
       i = next;
       continue;
@@ -127,6 +159,7 @@ function displayMath(raw, i) {
 }
 
 export function renderMarkdown(src, canPreview, depth = 0) {
+  const inline = s => renderInline(s, canPreview);
   // A tab is as deep as four spaces, or nested lists would be flat.
   const raw = String(src || '').split('\n').map((l) => l.replace(/^[ \t]+/, (w) => w.replaceAll('\t', '    ')));
   const lines = raw.map(esc);
@@ -158,7 +191,7 @@ export function renderMarkdown(src, canPreview, depth = 0) {
       continue;
     }
     if (ITEM.test(line)) {
-      const [html, next] = readList(lines, i);
+      const [html, next] = readList(lines, i, inline);
       out.push(html);
       i = next;
       continue;

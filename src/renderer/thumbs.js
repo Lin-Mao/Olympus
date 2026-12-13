@@ -21,6 +21,7 @@ function thumb({ kind, title, rel, file, get, open }) {
   card.title = 'Open in the preview';
   card.innerHTML = `<span class="thumb-pic">${kindIcon(kind)}</span><span class="art-text"><span class="art-name">${esc(title)}</span><span class="art-meta">${kindLabel(kind)}</span></span>`;
   card.onclick = open;
+  if (!file) return card;   // No file reads for external links before the user's click.
   const pic = card.firstElementChild;
   const show = (src) => {
     let img = pic.querySelector('img');
@@ -73,8 +74,16 @@ export function mentions(texts, files) {
 export function placeThumbs(mds, files, placed, card) {
   const blocks = mds.flatMap((md) => [...md.children].filter((el) => !el.matches('pre, .figure, .page-block, .file-slot, .file-thumbs')));
   const left = [...files.keys()].filter((rel) => !placed.has(rel));
+  // After [notes](./notes.md) becomes a button its text no longer contains
+  // the filename. Use the actual target at that position, without changing
+  // what the user sees or matching a same-named file outside the workspace.
+  const mentionText = node => {
+    if (node.dataset?.localPath) return files.has(node.dataset.localRel) ? ' ' + node.dataset.localRel + ' ' : ' ';
+    if (!node.querySelector?.('[data-local-path]')) return node.textContent;
+    return [...node.childNodes].map(mentionText).join('');
+  };
   let changed = false;
-  for (const { at, rel } of mentions(blocks.map((b) => b.textContent), left)) {
+  for (const { at, rel } of mentions(blocks.map(mentionText), left)) {
     if (placed.size >= MAX) break;
     let row = blocks[at].nextElementSibling;
     if (!row?.matches('.file-thumbs')) {
@@ -97,7 +106,32 @@ export function previewPath(cwd, path) {
   const prefix = [root, '/private' + root].find(dir => path.startsWith(dir));
   const file = prefix ? path.slice(prefix.length) : path;
   const rel = file.replace(/^\.\//, '');
-  return rel.startsWith('/') || !kindOf(rel) ? null : rel;
+  return /^(?:\/|~\/)|(?:^|\/)\.\.(?:\/|$)/.test(rel) || !kindOf(rel) ? null : rel;
+}
+
+// Keep links in a sentence inline. A link alone on a line (or a Markdown
+// image) gets a card, independent of the turn's verified delivery list.
+export function showDocumentLinks(md, { localFile, preview, open }) {
+  const boundary = node => !node || node.nodeName === 'BR' || (node.nodeType === 3 && !node.textContent.trim());
+  for (const link of md.querySelectorAll('button[data-local-path]')) {
+    const path = link.dataset.localPath;
+    const name = path.split('/').pop() || path;
+    const kind = kindOf(name);
+    let button = link;
+    if (link.hasAttribute('data-image-link') || (boundary(link.previousSibling) && boundary(link.nextSibling))) {
+      const options = kind && preview(path);
+      const title = link.textContent.trim() || name;
+      button = thumb({ ...options, kind, title });
+      button.dataset.localPath = path;
+      button.classList.add('doc-card');
+      if (!options) button.classList.add('no-picture');
+      const action = kind ? kindLabel(kind) : 'File';
+      button.querySelector('.art-meta').textContent = title === name ? action : action + ' · ' + name;
+      link.replaceWith(button);
+    } else button.dataset.localRel = localFile(path) || '';
+    button.title = path;
+    button.onclick = () => open(path, button);
+  }
 }
 
 // Explicit markers in a reply set their own positions, independent of the automatic limit.
