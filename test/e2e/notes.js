@@ -252,6 +252,8 @@ app.once('browser-window-created', (_e, win) => {
     await open('投稿计划');
     await wait('$(".note-tabs").scrollWidth>$(".note-tabs").clientWidth');
     await wait(`$('.note-tab.active').getBoundingClientRect().right <= $('.note-tabs').getBoundingClientRect().right+1`);
+    assert.equal(await js("return getComputedStyle($('.note-tabs')).webkitAppRegion"), 'no-drag');
+    assert.ok(await js("return all('.note-tabs *').every(e => getComputedStyle(e).webkitAppRegion === 'none')"), 'Only the visible strip excludes window dragging');
     await click('.note-tab:nth-child(3) .note-close');
     await shown('投稿计划');
     win.setSize(...size);

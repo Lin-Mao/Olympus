@@ -67,6 +67,8 @@
 /* The global note tabs share the existing title bar with the note actions. */
 .notes-main .note-bar:has(.note-tabs:not([hidden])) { padding-inline: 9px; background: var(--bg-2); border-bottom: 1px solid var(--line); }
 .note-tabs:not([hidden]) { display: flex; min-width: 0; max-width: 100%; gap: 3px; overflow-x: auto; scrollbar-width: none; -webkit-app-region: no-drag; }
+/* Keep the inherited no-drag region on the scrollport, not on offscreen tabs. */
+.note-tabs > .note-tab { -webkit-app-region: initial; }
 .note-tabs:not([hidden]) ~ .note-project { max-width: 22%; margin-left: auto; }
 .note-tabs:not([hidden]) ~ .spacer { flex: none; width: 6px; }
 .note-tab { display: flex; align-items: center; position: relative; height: 32px; min-width: min(76px, 100%); max-width: min(188px, 100%); padding-right: 4px; color: var(--text-2); border: 1px solid transparent; border-radius: 7px; }

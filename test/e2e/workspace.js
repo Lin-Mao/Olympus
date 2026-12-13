@@ -148,7 +148,8 @@ app.once('browser-window-created', (_e, win) => {
         x: rect.left, center: rect.top + rect.height / 2,
         aligned: bars.every(h => h.offsetHeight === 52 && h.getBoundingClientRect().top === 0 && h.scrollWidth <= h.clientWidth),
         region: bars.every(h => getComputedStyle(h).webkitAppRegion === 'drag' &&
-          [...h.querySelectorAll('button:not([hidden])')].every(c => getComputedStyle(c).webkitAppRegion === 'no-drag')),
+          [...h.querySelectorAll('button:not([hidden])')].every(c =>
+            getComputedStyle(c.closest('.ws-tabs, .ws-layout') || c).webkitAppRegion === 'no-drag')),
       };
     })()`);
     assert.equal(layout.count, 1);
@@ -156,6 +157,27 @@ app.once('browser-window-created', (_e, win) => {
     assert.ok(Math.abs(layout.center - 26) <= 1);
     assert.equal(layout.x, process.platform === 'darwin' ? 84 : 12);
   };
+  async function checkTabDragRegions() {
+    // Start with a short strip. The gap before + must still belong to the title bar.
+    const strip = el('#primary-group .ws-tabs');
+    const add = '#primary-group [data-ws=new]';
+    const plusX = await js(el(add) + '.getBoundingClientRect().left');
+    assert.ok(await js(strip + '.getBoundingClientRect().right') < plusX - 20);
+    for (let i = 0; i < 8; i++) {
+      const count = await js(strip + '.childElementCount');
+      await click(add);
+      await click('.add-menu [data-add=note]');
+      await wait(strip + '.childElementCount > ' + count);
+    }
+    // Electron does not clip a descendant's no-drag region to the scrollport.
+    // Reproduce tabs crossing the sidebar in layout while visibly clipped.
+    await wait(strip + '.firstElementChild.getBoundingClientRect().right < 0');
+    assert.equal(await js(el(add) + '.getBoundingClientRect().left'), plusX);
+    await topBar('.library-head');
+    const regions = await js(`[...document.querySelectorAll('.ws-group.open .ws-tabs *')]
+      .filter(e => getComputedStyle(e).webkitAppRegion !== 'none').map(e => e.tagName)`);
+    assert.deepEqual(regions, [], 'Scrolled tabs must not register their own drag regions');
+  }
   async function checkSidebars() {
     const dimensions = () => js("['#rail','#workspace','#explorer'].map(s => document.querySelector(s).offsetWidth)");
     const viewport = async (width, height = 900, deviceScaleFactor = 0) => {
@@ -209,6 +231,16 @@ app.once('browser-window-created', (_e, win) => {
   async function run() {
     await wait(el(left));
     await topBar('.library-head');
+    const longTitle = await js(`(() => {
+      const bar = document.querySelector('#primary-group .ws-tabs');
+      const tab = bar.firstElementChild, label = tab.querySelector('.ws-pick span');
+      const text = label.textContent;
+      label.textContent = 'Long title '.repeat(50);
+      const widths = [tab.offsetWidth, bar.offsetWidth];
+      label.textContent = text;
+      return widths;
+    })()`);
+    assert.deepEqual(longTitle, [200, 200], 'A long title must leave the rest of the header draggable');
     if (process.platform === 'darwin') {
       assert.deepEqual(win.getWindowButtonPosition(), { x: 14, y: 19 });
       // Exercise the renderer inset without moving the test window into a new macOS Space.
@@ -538,6 +570,7 @@ app.once('browser-window-created', (_e, win) => {
     const kept = wc.mainFrame.framesInSubtree.find(f => f.url.includes('/report.html'));
     assert.match(await kept.executeJavaScript('document.body.innerText'), /make standalone/);
     await sessionPreviews();
+    await checkTabDragRegions();
     assert.deepEqual(errors, []);
     console.log('Project without chat, file preview, temporary tabs, session follow, pin, unpin, switch, dual chat and reload passed.');
   }
