@@ -532,12 +532,13 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     const split = w.active.every(Boolean);
     const zoom = w.zoom;
     const left = w.left;
+    const widths = w.sidebarWidths(innerWidth);
     document.body.classList.toggle('hide-rail', !left);
-    $('#rail').style.width = Math.min(w.rail, split && zoom == null ? innerWidth - 648 : innerWidth * .4) + 'px';
+    $('#rail').style.width = Math.min(widths.rail, split && zoom == null ? innerWidth - 648 : innerWidth * .4) + 'px';
     $('#rail-resize').hidden = !left;
     $('#tree-resize').hidden = !w.files;
     $('#explorer').hidden = !w.files;
-    $('#explorer').style.width = w.width + 'px';
+    $('#explorer').style.width = widths.files + 'px';
     // A floating browser starts below the layout controls. Keep the same
     // placement when zooming either group so the controls stay under the pointer.
     const compact = split && innerWidth - (left ? $('#rail').offsetWidth : 0) < 862;
@@ -894,16 +895,19 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     return true;
   }
 
-  function resize(selector, key, min, max, initial) {
+  function resize(selector, key, min, max, panel) {
     const handle = $(selector);
-    handle.ondblclick = () => { w[key] = initial; layout(); save(); };
+    handle.ondblclick = () => { w[key] = panel ? undefined : .5; layout(); save(); };
     handle.onpointerdown = e => {
-      const start = w[key], x = e.clientX;
+      e.preventDefault(); // A native drag from the adjacent row would cancel pointer capture.
+      const original = w[key], x = e.clientX;
+      const start = panel ? $(panel).offsetWidth : original;
       handle.setPointerCapture(e.pointerId);
       document.body.classList.add('resizing');
       handle.onpointermove = ev => {
         const delta = ev.clientX - x;
-        w[key] = clamp(start + (key === 'ratio' ? delta / container.clientWidth : key === 'width' ? -delta : delta), min, max);
+        const amount = panel ? (key === 'filesWidth' ? -delta : delta) : delta / container.clientWidth;
+        w[key] = delta ? clamp(start + amount, min, max) : original;
         layout();
       };
       handle.onlostpointercapture = () => {
@@ -913,9 +917,9 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       };
     };
   }
-  resize('#rail-resize', 'rail', 224, 400, 256);
-  resize('#tree-resize', 'width', 232, 440, 246);
-  resize('#split-resize', 'ratio', .28, .72, .5);
+  resize('#rail-resize', 'railWidth', 224, 400, '#rail');
+  resize('#tree-resize', 'filesWidth', 232, 440, '#explorer');
+  resize('#split-resize', 'ratio', .28, .72);
   window.addEventListener('resize', layout);
   // Poll metadata only for the two visible files. Reloading a historical version
   // or changing a background tab must never replace the active preview.

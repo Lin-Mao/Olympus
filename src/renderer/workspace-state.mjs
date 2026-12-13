@@ -4,6 +4,8 @@ export const chatKey = id => 'chat:' + id;
 export const sessionOnly = rel => /^__(uploads|inline)\//.test(rel);
 export const fileKey = (root, rel, source) => 'file:' + (sessionOnly(rel) ? source : root.replace(/\/+$/, '')) + '/' + rel;
 const documentTab = t => !t.chat && !t.term && !t.note;
+const normal = { rail: 256, files: 246 };
+const wide = { rail: 300, files: 250 };
 
 export class Workspace {
   constructor(saved = {}) {
@@ -13,13 +15,24 @@ export class Workspace {
     this.chat = saved.chat || 'new';
     this.tree = saved.tree || { expanded: {} };
     this.left = saved.left ?? true;
-    this.width = saved.width || 246;
-    this.rail = saved.rail || 256;
+    // Old layouts persisted the defaults too. Only store explicit overrides
+    // from now on, even when a drag happens to end at an old default.
+    this.railWidth = saved.railWidth ?? (saved.rail === normal.rail ? undefined : saved.rail);
+    this.filesWidth = saved.filesWidth ?? (saved.width === normal.files ? undefined : saved.width);
     this.closed = [];
     this.replaced = [];   // recent previews another file took the place of, for where you were in them
     this.defaultFiles = saved.defaultFiles ?? saved.files ?? true;
     this.views = Object.assign(Object.create(null), saved.views);
     if (!saved.views && this.tabs.length) this.migrate(saved);
+  }
+
+  sidebarWidths(windowWidth) {
+    // Round the combined width once so expanding the window never shrinks the workspace.
+    const scale = Math.min(1, Math.max(0, (windowWidth - 1400) / 50));
+    const interpolate = (from, to) => Math.round(from + scale * (to - from));
+    const total = interpolate(normal.rail + normal.files, wide.rail + wide.files);
+    const files = interpolate(normal.files, wide.files);
+    return { rail: this.railWidth ?? total - files, files: this.filesWidth ?? files };
   }
 
   view(id = this.chat) {

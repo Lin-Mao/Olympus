@@ -156,6 +156,56 @@ app.once('browser-window-created', (_e, win) => {
     assert.ok(Math.abs(layout.center - 26) <= 1);
     assert.equal(layout.x, process.platform === 'darwin' ? 84 : 12);
   };
+  async function checkSidebars() {
+    const dimensions = () => js("['#rail','#workspace','#explorer'].map(s => document.querySelector(s).offsetWidth)");
+    const viewport = async (width, height = 900, deviceScaleFactor = 0) => {
+      await wc.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor, mobile: false });
+      await wait(`innerWidth === ${width} && innerHeight === ${height}`);
+      await js('new Promise(resolve => requestAnimationFrame(() => resolve(true)))');
+    };
+    const divider = async (selector, dx = 0) => {
+      const x = await js(el(selector) + '.getBoundingClientRect().left + 3');
+      const mouse = (type, at, clickCount = 1) => wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+        type, x: at, y: 150, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount,
+      });
+      await mouse('mousePressed', x);
+      if (dx) await mouse('mouseMoved', x + dx);
+      await mouse('mouseReleased', x + dx);
+      if (!dx) {
+        await mouse('mousePressed', x, 2);
+        await mouse('mouseReleased', x, 2);
+      }
+    };
+    wc.debugger.attach('1.3');
+    try {
+      for (const [width, height, scale] of [[1920, 1080, 1], [1512, 982, 2]]) {
+        await viewport(width, height, scale);
+        assert.deepEqual(await dimensions(), [300, width - 550, 250]);
+        const half = (width - 550) / 2;
+        assert.deepEqual(await js("['#primary-group','#side'].map(s => document.querySelector(s).offsetWidth)"), [half, half]);
+        await topBar('.library-head');
+      }
+      await viewport(1450);
+      assert.deepEqual(await dimensions(), [300, 900, 250]);
+      await topBar('.library-head');
+      await divider('#rail-resize', 24);
+      await divider('#tree-resize', -30);
+      assert.deepEqual(await dimensions(), [324, 846, 280]);
+      await viewport(1400);
+      assert.deepEqual(await dimensions(), [324, 796, 280]);
+      await divider('#rail-resize');
+      assert.deepEqual(await dimensions(), [256, 864, 280]);
+      await viewport(1600);
+      assert.deepEqual(await dimensions(), [300, 1020, 280]);
+      await divider('#tree-resize');
+      assert.deepEqual(await dimensions(), [300, 1050, 250]);
+      await viewport(1400);
+      assert.deepEqual(await dimensions(), [256, 898, 246]);
+    } finally {
+      await wc.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
+      wc.debugger.detach();
+    }
+  }
   async function run() {
     await wait(el(left));
     await topBar('.library-head');
@@ -178,6 +228,7 @@ app.once('browser-window-created', (_e, win) => {
     await wait(el('#pv-iframe') + '?.src.includes("project-")');
     assert.equal(await exists('#app[data-project-color=sage]'), true);
     assert.equal(await js('window.olympus.tasks.list().then(x=>x.length)'), 0);
+    await checkSidebars();
     await topBar('.library-head');
     await click(toggle);
     await topBar('#primary-group .ws-head');

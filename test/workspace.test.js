@@ -7,6 +7,36 @@ const os = require('node:os');
 const { Workspace, fileKey } = require('../src/renderer/workspace-state.mjs');
 const { browse, fileStamp, previewRoot, retainTabs, releaseTabs } = require('../src/main/workspace-files');
 
+test('default sidebars grow with the window and leave room for two panes', () => {
+  const w = new Workspace();
+  assert.deepEqual(w.sidebarWidths(1280), { rail: 256, files: 246 });
+  assert.deepEqual(w.sidebarWidths(1400), { rail: 256, files: 246 });
+  assert.deepEqual(w.sidebarWidths(1425), { rail: 278, files: 248 });
+  assert.deepEqual(w.sidebarWidths(1450), { rail: 300, files: 250 });
+  assert.deepEqual(w.sidebarWidths(1920), { rail: 300, files: 250 });
+  let previous = 898;
+  for (let width = 1400; width <= 1450; width++) {
+    const { rail, files } = w.sidebarWidths(width);
+    assert.ok(width - rail - files >= previous);
+    previous = width - rail - files;
+  }
+});
+
+test('old defaults adapt, custom widths persist, and each divider resets independently', () => {
+  const old = new Workspace({ rail: 256, width: 246 });
+  assert.deepEqual(old.sidebarWidths(1600), { rail: 300, files: 250 });
+  const w = new Workspace({ rail: 320, width: 246 });
+  assert.deepEqual(w.sidebarWidths(1600), { rail: 320, files: 250 });
+  assert.deepEqual(new Workspace({ rail: 256, width: 280 }).sidebarWidths(1600), { rail: 300, files: 280 });
+  w.filesWidth = 246;
+  const restored = new Workspace(JSON.parse(JSON.stringify(w)));
+  assert.deepEqual(restored.sidebarWidths(1600), { rail: 320, files: 246 });
+  restored.railWidth = undefined;
+  assert.deepEqual(restored.sidebarWidths(1600), { rail: 300, files: 246 });
+  restored.filesWidth = undefined;
+  assert.deepEqual(new Workspace(JSON.parse(JSON.stringify(restored))).sidebarWidths(1450), { rail: 300, files: 250 });
+});
+
 test('pinning across sessions then unpinning restores both previews and leaves chat B selected', () => {
   const w = new Workspace();
   w.openChat('a');
