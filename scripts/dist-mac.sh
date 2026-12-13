@@ -94,7 +94,12 @@ mkdir "$stage/mount"
 hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$stage/mount" "$stage/writable.dmg"
 trap 'hdiutil detach -quiet -force "$stage/mount" 2>/dev/null || true; rm -rf "$stage"' EXIT
 SetFile -a C "$stage/mount"
-hdiutil detach -quiet "$stage/mount"
+# Spotlight may still be looking at the new volume; give it a moment.
+for try in 1 2 3 4 5 6 7 8 9 10; do
+  hdiutil detach -quiet "$stage/mount" && break
+  if [[ $try = 10 ]]; then echo 'Could not eject the temporary disk image.' >&2; exit 1; fi
+  sleep 2
+done
 hdiutil convert -quiet "$stage/writable.dmg" -format UDZO -o "$stage/$filename"
 hdiutil verify -quiet "$stage/$filename"
 mkdir -p dist
