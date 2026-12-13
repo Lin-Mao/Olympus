@@ -258,7 +258,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
     };
     pin.onclick = () => attempt(() => api.notes.pin(doc.id, !state.notes.get(doc.id)?.pinned));
     if (page) $('[data-beside]').onclick = () => beside(doc.id);
-    $('[data-more]').onclick = (e) => list.noteMenu(e, doc.id, false, page);
+    $('[data-more]').onclick = (e) => list.noteMenu(e, doc.id, false, page, () => editor.insertTable(view));
     const self = { show: showNote, paint, focus: focusText, get id() { return doc?.id; } };
     views.add(self);
     return self;

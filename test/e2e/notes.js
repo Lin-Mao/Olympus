@@ -345,6 +345,155 @@ app.once('browser-window-created', (_e, win) => {
     await shown('Control group');
   }
 
+  async function checkHeadingColors() {
+    const text = [
+      '# MSIC', '## 重要概念', '### Sonic 的 IR 分两层', '使用 **graph op** 和 `kernel op`。',
+      '#### 常见的 graph op', '##### 数据移动', '###### `sonic.move` 示例', '',
+      '一级标题', '===', '', '二级标题', '---', '', '```md', '# Plain code', '```',
+    ].join('\n');
+    fs.writeFileSync(path.join(folder, 'Sonic IR.md'), text);
+    await wait(row('Sonic IR'));
+    await js(`${row('Sonic IR')}.click()`);
+    await wait("$('.notes-main .note-h6')");
+    const colors = {
+      light: ['#202841', '#50449e', '#086f70', '#355d86', '#505e74'],
+      dark: ['#edf0ff', '#b6abfa', '#72d0c1', '#91bce6', '#b0bed2'],
+    };
+    async function check(scope, mode) {
+      nativeTheme.themeSource = mode;
+      await wait(`matchMedia('(prefers-color-scheme: ${mode})').matches`);
+      const [title, h1, h2, h3, minor] = colors[mode];
+      const actual = await js(`
+        const app=$('#app'), saved=app.dataset.projectColor, pane=$('${scope}');
+        const color = node => getComputedStyle(node).color;
+        const variants=['', ...${JSON.stringify(Object.keys(require('../../src/project-colors.mjs').projectColors))}];
+        return variants.map(key => {
+          if(key) app.dataset.projectColor=key; else delete app.dataset.projectColor;
+          const nodes=pane.querySelectorAll('.note-title, .note-h, .note-h1, .note-h2');
+          const palette=Array.from(nodes, color);
+          const plain=Array.from(pane.querySelectorAll('.note-strong, .note-code')).every(n=>color(n)===color(pane));
+          if(saved) app.dataset.projectColor=saved; else delete app.dataset.projectColor;
+          return {palette,plain};
+        });`);
+      const expected = [title,h1,h2,h3,minor,minor,minor,h1,h2].map(hex =>
+        'rgb(' + hex.slice(1).match(/../g).map(pair => parseInt(pair, 16)).join(', ') + ')');
+      for (const sample of actual) assert.deepEqual(sample, { palette: expected, plain: true });
+    }
+    await check(PAGE, 'light');
+    await shot('headings-light');
+    await check(PAGE, 'dark');
+    await click('.notes-main [data-beside]');
+    await wait(`$('${TAB} .note-h6')`);
+    await check(TAB, 'dark');
+    await shot('headings-dark');
+    await check(TAB, 'light');
+    assert.equal(read('Sonic IR.md'), text);
+  }
+
+  async function checkTables() {
+    const sample = [
+      '## 每周计划', '',
+      '| 事项 | 状态 | 工时 |', '| :--- | :---: | ---: |',
+      '| **资料整理** | 进行中 | 3 |',
+      '| 设计 \\| 复核 | | 1.5 |',
+      '| [项目说明](https://example.org) | `a\\|b` | 2 |',
+      '', '用竖线分栏的纯文本 a | b', '',
+      '```md', 'A | B', '--- | ---', '1 | 2', '```', '',
+      '一 | 二 | 三 | 四 | 五 | 六 | 七 | 八 | 九 | 十',
+      '---|---|---|---|---|---|---|---|---|---',
+      '合计 | <img src=x> | ![](https://example.org/image.png) | **done**',
+    ].join('\n');
+    await press('n', 'KeyN', 4);
+    await wait("document.activeElement === $('.notes-main .note-title')");
+    await type('Tables'); await press('Enter');
+    await until(() => files().includes('Tables.md'));
+    const paste = text => js(`const data=new DataTransfer(); data.setData('text/plain',${JSON.stringify(text)});
+      $('.notes-main .cm-content').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))`);
+    await paste(sample);
+    await wait("all('.notes-main .note-table').length === 2");
+    await until(() => read('Tables.md') === sample, 'paste kept its Markdown');
+    const grid = '.notes-main .note-table';
+    const edit = selector => js(`$('${selector}').dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}))`);
+    const header = () => js(`return all('${grid} th').slice(0,3).map(c => [c.textContent,getComputedStyle(c).textAlign])`);
+    assert.deepEqual(await header(), [['事项','left'],['状态','center'],['工时','right']]);
+    assert.deepEqual(await js(`return all('${grid} td').slice(0,9).map(c => c.textContent)`),
+      ['资料整理','进行中','3','设计 | 复核','','1.5','项目说明','a|b','2']);
+    assert.equal(await js(`return $('${grid} .note-link').dataset.url`), 'https://example.org');
+    assert.ok(await js(`return !!$('${grid} strong') && !!$('${grid} code') && !$('${grid} img')`));
+    const fits = scope => js(`const p=$('${scope} .note-paper'), w=all('${scope} .note-table')[1];
+      return !!w && w.scrollWidth>w.clientWidth && p.scrollWidth<=p.clientWidth+1 && w.offsetWidth<=p.clientWidth`);
+    const size = win.getSize();
+    win.setSize(900, 680);
+    await wait('innerWidth === 900');
+    await js("$('.notes-main .note-paper').scrollTop=0");
+    await shot('tables-page');
+    assert.ok(await fits(PAGE), 'wide table scrolls inside the note');
+    await edit(grid + ' tbody tr:first-child td:nth-child(2)');
+    await wait("all('.notes-main .note-table').length===1");
+    await cdp('Input.imeSetComposition', { text:'yi wan',selectionStart:6,selectionEnd:6 });
+    await type('已完成');
+    await press('Tab');
+    await type('4');
+    await press('Escape');
+    await wait("all('.notes-main .note-table').length===2");
+    const edited = sample.replace('进行中 | 3','已完成 | 4');
+    await until(() => read('Tables.md') === edited, 'edit selected cells only');
+    await edit(grid + ' tbody tr:nth-child(2) td:nth-child(2)');
+    await type('新增'); await press('Escape');
+    await until(() => read('Tables.md').includes('新增'));
+    await press('z', 'KeyZ', 4);
+    await until(() => read('Tables.md') === edited, 'undo cell edit');
+    await js("$('.notes-main .note-title').focus()");
+    await wait("all('.notes-main .note-table').length===2");
+    await click('.notes-main [data-beside]');
+    await wait("$('#view-chat.active') && $('.ws-group.open .note-pane:not([hidden]) .note-table')");
+    await wait(`all('${TAB} .note-table').length===2`);
+    assert.ok(await fits(TAB), 'table also fits a project tab');
+    const themes = ['', ...Object.keys(require('../../src/project-colors.mjs').projectColors)];
+    for (const mode of ['light', 'dark']) {
+      nativeTheme.themeSource = mode;
+      await wait(`matchMedia('(prefers-color-scheme: ${mode})').matches`);
+      const sizes = await js(`const app=$('#app'), original=app.dataset.projectColor;
+        const result=${JSON.stringify(themes)}.map(key=>{
+          if(key) app.dataset.projectColor=key; else delete app.dataset.projectColor;
+          const th=$('${TAB} .note-table th'), table=$('${TAB} .note-table');
+          return [table.offsetWidth,table.offsetHeight,getComputedStyle(th).color,getComputedStyle(th).backgroundColor];
+        });
+        if(original) app.dataset.projectColor=original; else delete app.dataset.projectColor;
+        return result;`);
+      for (const size of sizes) assert.deepEqual(size, sizes[0]);
+      assert.notEqual(sizes[0][2], sizes[0][3]);
+    }
+    await shot('tables-tab-dark');
+    nativeTheme.themeSource = 'light';
+    win.setSize(...size);
+    await press('2', 'Digit2', 4);
+    await wait("$('#view-notes.active')");
+    await press('n', 'KeyN', 4);
+    await wait("document.activeElement === $('.notes-main .note-title')");
+    await type('Inserted'); await press('Enter');
+    await until(() => files().includes('Inserted.md'));
+    await click('.notes-main [data-more]');
+    await js("all('.ws-menu button').find(b => b.textContent==='Insert table').click()");
+    await type('Task'); await press('Tab'); await press('Tab', 'Tab', 8); await press('Tab'); await type('Owner');
+    await press('Tab'); await type('Today'); await press('Tab'); await type('Jane');
+    await press('Tab'); await type('Next'); await press('Tab'); await type('John');
+    await press('Escape');
+    await wait("all('.notes-main .note-table tbody tr').length===2");
+    assert.deepEqual(await js("return all('.notes-main .note-table :is(td,th)').map(c=>c.textContent)"),
+      ['Task','Owner','Today','Jane','Next','John']);
+    await until(() => read('Inserted.md').includes('| Next | John |'));
+    const loaded = new Promise(resolve => wc.once('did-finish-load', resolve));
+    wc.reload(); await loaded;
+    await wait(`all('${TAB} .note-table').length === 2`);
+    await click('[data-view=notes]');
+    await wait(`all('${grid} tbody tr').length === 2`);
+    await js(`${row('Tables')}.click()`);
+    await wait(`all('${grid}').length === 2`);
+    assert.equal(await js(`return all('${grid} td')[1].textContent`), '已完成');
+    assert.equal(read('Tables.md'), edited);
+  }
+
   async function run() {
     wc.debugger.attach('1.3');
     await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });   // the window itself never takes focus
@@ -550,6 +699,8 @@ app.once('browser-window-created', (_e, win) => {
     await until(() => read('Control group.md').endsWith('last words'), 'flushed');
     await checkGroups();
     await checkNoteTabs();
+    await checkTables();
+    await checkHeadingColors();
     // Let the test shell's native exit callback finish before Electron tears down Node.
     await js("for (const t of await api.terms.list()) if (!t.exited) api.terms.write(t.id, 'exit\\n')");
     await wait("(await api.terms.list()).every(t => t.exited)");
