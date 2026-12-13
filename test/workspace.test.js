@@ -230,3 +230,20 @@ test('a deleted session can only leave the exact retained document available', a
   releaseTabs(id);
   assert.equal(previewRoot(tasks, id, 'sub/paper.md'), null);
 });
+
+test('closing a chat goes to the chat beside it, not to its own files or an empty session', async () => {
+  const { Workspace, chatKey } = await import('../src/renderer/workspace-state.mjs');
+  for (const group of [0, 1]) {
+    const w = new Workspace();
+    w.openChat('other');
+    w.openChat('done', 0);
+    for (const n of ['a', 'b']) w.openFile({ key: `file:${n}`, rel: n, scope: 'done', kind: 'html' }, { group });
+    w.activate(w.tab(chatKey('done')));
+    w.close(w.tab(chatKey('done')));
+    assert.equal(w.chat, 'other');
+    assert.equal(w.current(0)?.chat, 'other');
+    assert.deepEqual(w.group(1), []);
+    w.openChat('done', 0);
+    assert.deepEqual(w.group(group).filter((t) => t.rel).map((t) => t.rel), ['a', 'b'], 'its files come back with it');
+  }
+});

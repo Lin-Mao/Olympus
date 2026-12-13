@@ -183,7 +183,8 @@ export class Workspace {
     if (!t || !this.tabs.includes(t)) return;
     if (t.pinned) this.pin(t);
     const i = t.group;
-    const before = this.group(i);
+    // The files of a chat go out of sight with it, so they cannot take its place.
+    const before = this.group(i).filter(x => !t.chat || x.owner !== t.chat);
     const at = before.indexOf(t);
     const active = this.current(i) === t;
     this.tabs.splice(this.tabs.indexOf(t), 1);
