@@ -230,6 +230,10 @@
 .mem-dialog .mem-old{padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg-3);color:var(--text-2);white-space:pre-wrap;overflow-wrap:anywhere}
 .mem-dialog [data-memory-error]:empty{display:none}
 .mem-drop{margin-right:auto}
+.mem-dialog .foot{padding-right:4px}
+.mem-dialog .foot .btn{min-width:84px;text-align:center}
+.mem-dialog .foot .btn.primary{border-color:var(--bubble-line);background:var(--bubble);color:var(--text);font-weight:500}
+.mem-dialog .foot .btn.primary:hover{background:color-mix(in srgb,var(--bubble) 86%,var(--accent))}
 .mem-dialog .mbody,.modal:has([data-memory-text]) .mbody{max-height:62vh;overflow:auto;padding-right:4px}
 .memory-affected{max-height:120px;overflow:auto;padding-left:17px;color:var(--text-2)}
 #settings-Memory #mm-browser .empty .graphic{display:block;margin-inline:auto}

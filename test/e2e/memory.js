@@ -332,6 +332,7 @@ app.once('browser-window-created', (_e, win) => {
     await dialogOpen();
     assert.equal(await js(el('.mem-where') + '.textContent'), 'Olympus');
     assert.deepEqual(await js("[...document.querySelectorAll('.mem-dialog .foot button')].map(b => b.textContent)"), ['Dismiss', 'Later', 'Save']);
+    assert.equal(await js("new Set([...document.querySelectorAll('.mem-dialog .foot button')].map(b => { const r = b.getBoundingClientRect(); return r.width + 'x' + r.height; })).size"), 1, 'the three buttons share one size');
     nativeTheme.themeSource = 'light';
     await shot('review-dialog');
     // The notice is a tab above the message box, as wide as it and tucked behind it.
