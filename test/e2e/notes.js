@@ -296,6 +296,7 @@ app.once('browser-window-created', (_e, win) => {
     await shown('读书');
     await open('投稿计划');
     await wait('$(".note-tabs").scrollWidth>$(".note-tabs").clientWidth');
+    assert.deepEqual(await js("return all('.note-pick span').filter(e => e.scrollWidth > e.clientWidth && e.closest('.note-tab').offsetWidth < 119).map(e => e.textContent)"), [], 'titles stay readable: the tabs scroll instead');
     await wait(`$('.note-tab.active').getBoundingClientRect().right <= $('.note-tabs').getBoundingClientRect().right+1`);
     assert.equal(await js("return getComputedStyle($('.note-tabs')).webkitAppRegion"), 'no-drag');
     assert.ok(await js("return all('.note-tabs *').every(e => getComputedStyle(e).webkitAppRegion === 'none')"), 'Only the visible strip excludes window dragging');
