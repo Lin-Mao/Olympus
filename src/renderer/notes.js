@@ -4,13 +4,20 @@ import { esc } from './md.js';
 import { uiIcon } from './preview.js';
 import { createNoteList, noteLabels } from './note-list.js';
 import { createNoteTabs } from './note-tabs.js';
-import { artifactMime } from './artifact-ref.mjs';
+import { artifactMime, noteMime, sessionMime } from './artifact-ref.mjs';
+import { createNoteLinks } from './note-links.js';
 
 const SAVE_MS = 400;
 const LAST = 'olympus.notes.last';
 const pinLabel = pinned => pinned ? 'Unpin' : 'Pin to top';
 
-export function createNotes({ api, state, el, toast, attempt, ago, project, modal, beside, inTab, show, changed, artifacts }) {
+export function createNotes({ api, state, el, toast, attempt, ago, project, modal, beside, inTab, show, changed, artifacts, menu, openSession, openTab }) {
+  // A linked note opens on this page from a note on it, and as a tab from one in a project.
+  const links = createNoteLinks({
+    state, artifacts, menu, toast, attempt, ago, project, openSession,
+    openNote: (id, body) => (body && el.contains(body) ? selectTab(id) : openTab(id)),
+  });
+  const editorLinks = { ...links, pick: (view, range) => links.pick(view, range, [...views].find(v => v.view === view)?.id) };
   const docs = new Map();      // id -> { id, title, state, base, dirty, saving, timer, view }
   const views = new Set();
   const pictures = new Map();  // path -> data: URL
@@ -71,7 +78,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
     if (!note) return null;
     const doc = { id, title: note.title, base: note.hash, dirty: false, saving: null, view: null, pasting: 0 };
     doc.state = editor.noteState(note.text, {
-      image, artifacts, pasted: (files, from, to) => pasteImages(doc, files, from, to),
+      image, artifacts: editorLinks, pasted: (files, from, to) => pasteImages(doc, files, from, to),
       change(view, next, typed, checkbox) {
         if (view !== doc.view) return;   // a hidden view still has older text
         doc.state = next;
@@ -135,6 +142,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
       && (before.groupId !== row.groupId || before.pinned !== row.pinned);
     if (moved) list.reveal(row);
     if (state.view === 'notes' && previous !== tabs.current) await select(tabs.current || list.first());
+    links.paintAll();
     await projectsChanged();
     if (moved) list.scrollTo(row.id);
     changed();
@@ -272,26 +280,34 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
         artifacts.choose(body, state.notes.get(doc.id)?.projectId, id => {
           if (doc === target) editor.insertArtifact(view, id);
         });
+      }, () => {
+        if (doc !== target) return;
+        const at = view.state.selection.main;
+        links.pick(view, { from: at.from, to: at.to }, target.id);
       });
     };
+    const dropped = [[artifactMime, 'artifact'], [noteMime, 'note'], [sessionMime, 'session']];
     paper.addEventListener('dragover', e => {
-      if (!e.dataTransfer.types.includes(artifactMime)) return;
+      if (!dropped.some(([mime]) => e.dataTransfer.types.includes(mime))) return;
       e.preventDefault();
       e.stopPropagation();
       e.dataTransfer.dropEffect = 'copy';
     }, true);
     paper.addEventListener('drop', e => {
-      const id = e.dataTransfer.getData(artifactMime);
+      const [, kind] = dropped.find(([mime]) => e.dataTransfer.types.includes(mime)) || [];
+      const id = kind && e.dataTransfer.getData(dropped.find(([, k]) => k === kind)[0]);
       if (!id || !doc) return;
       e.preventDefault();
       e.stopPropagation();
-      if (!state.shelf.has(id)) return toast('This document is no longer in Artifacts.');
+      const known = { artifact: state.shelf, note: state.notes, session: state.tasks }[kind];
+      // A group dragged from the list, or the note into itself.
+      if (!known.has(id) || id === doc.id) return kind === 'artifact' ? toast('This document is no longer in Artifacts.') : undefined;
       const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
       artifacts.close(body);
       if (pos == null) view.dispatch({ selection: { anchor: view.state.doc.length } });
-      editor.insertArtifact(view, id, pos == null ? null : { from: pos, to: pos });
+      editor.insertRef(view, { kind, id }, pos == null ? null : { from: pos, to: pos });
     }, true);
-    const self = { show: showNote, paint, focus: focusText, get id() { return doc?.id; } };
+    const self = { show: showNote, paint, focus: focusText, get id() { return doc?.id; }, get view() { return view; } };
     views.add(self);
     return self;
   }
@@ -314,6 +330,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
     return [
       [pinLabel(row.pinned), () => attempt(() => api.notes.pin(id, !row.pinned))],
       [project(row.projectId) ? 'Change project…' : 'Link to project…', () => link(id)],
+      ['Copy Link', () => links.copy({ kind: 'note', id })],
       ['Show in Finder', () => api.reveal(row.path)],
       ['Open in default app', () => api.openPath(row.path)],
       ['Move to Trash', () => remove(id)],
@@ -381,6 +398,6 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
     exit: () => { const id = page.id; page.show(null); leave(id); },
     open: (id) => { list.reveal(state.notes.get(id)); tabs.open(id); show(); },
     find: list.find,
-    entries,
+    entries, links,
   };
 }

@@ -213,7 +213,7 @@ export function createNoteList({ api, state, el, modal, attempt, ago, project, b
     if (!row.pinned) fold(g.id, false);
     attempt(() => api.notes.moveToGroup(id, target));
   }
-  function noteMenu(e, id, fromList, onPage = fromList, insertTable, insertArtifact) {
+  function noteMenu(e, id, fromList, onPage = fromList, insertTable, insertArtifact, insertLink) {
     const row = state.notes.get(id);
     if (!row) return;
     const targets = state.noteGroups.length ? [...state.noteGroups, LOOSE] : [];
@@ -221,6 +221,7 @@ export function createNoteList({ api, state, el, modal, attempt, ago, project, b
     menu(anchor(e), [pin,
       ...targets.map(g => [g.name, () => moveNote(id, g)]),
       ...(insertTable ? [['Insert table', insertTable]] : []),
+      ...(insertLink ? [['Insert Link…', insertLink]] : []),
       ...(insertArtifact ? [['Insert Artifact…', insertArtifact]] : []),
       ...(onPage && !tabs.isKept(id) ? [['Keep Open', () => select(id, true, true)]] : []),
       ...(fromList ? [['Open beside chat', () => beside(id)]] : []), ...rest,

@@ -55,5 +55,27 @@
 .ref-card:not(:hover,:focus-within) .ref-unlink { opacity: 0; }
 .ref-card .ref-unlink:hover { background: var(--bg-4); }
 .ref-inline .ref-open { font: inherit; gap: 3px; color: var(--codex); overflow-wrap: anywhere; }
+/* Three kinds, told apart at a glance: an artifact by its file type in teal, a note in amber, a session
+   by its provider's mark in the app's purple. The type is also written out in cards. */
+.note-ref, .ref-row { --ref: #3cbfae; }
+@media (prefers-color-scheme: light) { .note-ref, .ref-row { --ref: #0e8173; } }
+.ref-note { --ref: var(--warn); }
+.ref-session { --ref: var(--accent-2); }
+.ref-inline .ref-open { color: var(--ref); }
+.ref-card { border-left: 3px solid color-mix(in srgb, var(--ref) 70%, transparent); }
+.k-note { --k: var(--warn); }
+.k-session { --k: var(--accent-2); }
+.k-session { border-radius: 50% !important; }
+.k-session .agent-ico { width: 16px; height: 16px; display: block; }
+.ref-type { color: var(--ref); font-weight: 600; }
+.ref-at { color: var(--text-2); }
+.note-ref.gone .ref-open, .note-ref.gone .ref-type { color: var(--text-3); }
+.note-ref.gone { border-left-color: var(--line); }
+.ref-picker { position: fixed; z-index: 60; width: 380px; max-width: calc(100vw - 16px); padding: 8px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg-2); box-shadow: 0 10px 30px #0003; }
+.ref-picker .library-search { margin-bottom: 6px; }
+.ref-rows { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
+.ref-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 7px; background: none; text-align: left; cursor: pointer; color: var(--text); }
+.ref-row:hover, .ref-row[aria-selected=true] { background: var(--bg-4); }
+.ref-row .tile .kind { width: 28px; height: 28px; padding: 6px; }
 .ref-inline .ui-ico { width: 14px; height: 14px; }
 .ref-inline button:hover { text-decoration: underline; }

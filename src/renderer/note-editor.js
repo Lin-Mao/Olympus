@@ -8,9 +8,10 @@ import { syntaxTree, syntaxHighlighting, HighlightStyle, LanguageDescription, La
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { tags as t } from '@lezer/highlight';
 import { tableEditing } from './note-tables.js';
-import { artifactId } from './artifact-ref.mjs';
-import { ArtifactLink, artifactWidget, insertArtifact, noteArtifacts } from './note-artifacts.js';
-export { insertArtifact };
+import { parseRef } from './artifact-ref.mjs';
+import { ArtifactLink, artifactWidget, insertArtifact, insertRef, noteArtifacts } from './note-artifacts.js';
+import { hasTable, htmlToMarkdown } from './note-paste.mjs';
+export { insertArtifact, insertRef };
 export { insertTable } from './note-tables.js';
 
 // Languages of code blocks, each loaded when a note uses it: [names, file, export].
@@ -182,12 +183,36 @@ const outside = Annotation.define();   // a change that comes from the file, not
 // Checkbox changes save normally but don't promote a preview tab.
 // The note owns an image paste even if the editor switches tabs before it finishes.
 export function noteState(text, { change, image, pasted, artifacts }) {
+  // [[ opens the picker of what to link to.
+  const linking = EditorView.inputHandler.of((view, from, to, text) => {
+    if (text !== '[' || view.state.sliceDoc(from - 1, from) !== '[' || view.composing) return false;
+    view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + 1 }, userEvent: 'input.type' });
+    artifacts?.pick?.(view, { from: from - 1, to: from + 1 });
+    return true;
+  });
   const pictures = EditorView.domEventHandlers({
     paste: (e, view) => {
-      const id = artifactId(e.clipboardData?.getData('text/plain').trim());
-      if (!id) return keep(e, e.clipboardData, view.state.selection.main.from, view.state.selection.main.to);
+      const data = e.clipboardData;
+      const { from, to } = view.state.selection.main;
+      const ref = parseRef(data?.getData('text/plain').trim());
+      if (ref) {
+        e.preventDefault();
+        insertRef(view, ref, { from, to, card: false });
+        return true;
+      }
+      if (keep(e, data, from, to)) return true;
+      // ⇧⌘V (Paste and Match Style) leaves out the HTML, so it pastes the plain text.
+      const html = data?.getData('text/html');
+      if (!hasTable(html)) return false;
+      const text = htmlToMarkdown(new DOMParser().parseFromString(html, 'text/html').body);
+      if (!text) return false;
       e.preventDefault();
-      insertArtifact(view, id, view.state.selection.main);
+      // A table is a block of its own.
+      const line = view.state.doc.lineAt(from);
+      const before = from > line.from ? '\n\n' : '';
+      const after = view.state.doc.lineAt(to).to > to ? '\n\n' : '\n';
+      const insert = before + text + after;
+      view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: 'input.paste' });
       return true;
     },
     drop: (e, view) => { const at = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.doc.length; return keep(e, e.dataTransfer, at, at); },
@@ -206,7 +231,7 @@ export function noteState(text, { change, image, pasted, artifacts }) {
     return true;
   }
   return EditorState.create({ doc: text, extensions: [
-    history(), drawSelection(), EditorView.lineWrapping, placeholder('Write something…'), pictures, endFence, live(image), syntaxHighlighting(colors),
+    history(), drawSelection(), linking, EditorView.lineWrapping, placeholder('Write something…'), pictures, endFence, live(image), syntaxHighlighting(colors),
     noteArtifacts.of(artifacts), tableEditing, keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
     markdown({ base: markdownLanguage, codeLanguages: LANGUAGES }),
     EditorView.updateListener.of(u => change(u.view, u.state,

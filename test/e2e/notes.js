@@ -378,6 +378,83 @@ app.once('browser-window-created', (_e, win) => {
     await shown('Control group');
   }
 
+  // Links to a session, a message in it and another note, a pasted table, and the three looks side by side.
+  async function checkLinks(task, folder) {
+    await press('2', 'Digit2', 4);
+    await wait(row('Control group'));
+    await js(`${row('Control group')}.click()`);
+    await wait(`$('${PAGE} .note-title').value === 'Control group'`);
+    const caretAtEnd = () => js(`$('${PAGE} .cm-content').focus(); const s = getSelection(); s.selectAllChildren(all('${PAGE} .cm-line').at(-1)); s.collapseToEnd()`);
+    await caretAtEnd(); await sleep(80);
+    await press('Enter');
+    await type('[');
+    await type('[');
+    await wait("$('.ref-picker input') === document.activeElement");
+    await type('Own folder');
+    await wait("$('.ref-picker .ref-row.ref-session')");
+    await press('Enter');
+    await wait(`$('${PAGE} .ref-card.ref-session .art-name')?.textContent === 'Own folder'`);
+    await until(() => read('Control group.md').includes(`[Session](olympus://session/${task.id})`), 'session link saved');
+    // Another note, from the picker opened with the menu.
+    await caretAtEnd();
+    await press('Enter');
+    await click(PAGE + ' [data-more]');
+    await js("all('.ws-menu button').find(b => b.textContent === 'Insert Link…').click()");
+    await wait("$('.ref-picker .ref-row.ref-note')");
+    const other = await js("return $('.ref-picker .ref-row.ref-note .art-name').textContent");
+    await js("$('.ref-picker .ref-row.ref-note').click()");
+    await wait(`$('${PAGE} .ref-card.ref-note .art-name')?.textContent === ${JSON.stringify(other)}`);
+    // An artifact, from the same picker.
+    fs.writeFileSync(path.join(folder, 'report.html'), '<h1>Report</h1>');
+    await js(`await api.artifacts.add(${JSON.stringify(task.id)}, 'report.html', ${JSON.stringify(task.id)})`);
+    await wait("[...document.querySelectorAll('.art-row')].length || true");
+    await caretAtEnd();
+    await press('Enter');
+    await type('[');
+    await type('[');
+    await type('report');
+    await wait("$('.ref-picker .ref-row.ref-artifact')");
+    await press('Enter');
+    await wait(`$('${PAGE} .ref-card.ref-artifact .art-name')?.textContent === 'report.html'`);
+    // A message, pasted as a link inside a line.
+    const seq = await js(`return (await api.tasks.events(${JSON.stringify(task.id)})).find(e => e.kind === 'text').seq`);
+    await caretAtEnd();
+    await press('Enter');
+    await type('See ');
+    const paste = (types) => js(`const d = new DataTransfer(); for (const [k, v] of Object.entries(${JSON.stringify(types)})) d.setData(k, v);
+      $('${PAGE} .cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }))`);
+    await paste({ 'text/plain': `olympus://session/${task.id}#${seq}` });
+    await wait(`$('${PAGE} .ref-inline.ref-session .ref-at')`);
+    // A table copied from a reply.
+    await caretAtEnd();
+    await press('Enter');
+    await paste({
+      'text/plain': '时间\t内容\n10-27 起\t编译器：读 agicl',
+      'text/html': '<meta charset="utf-8"><p><strong>有哪些 session</strong></p><table><thead><tr><th>时间</th><th>内容</th></tr></thead><tbody><tr><td>10-27 起</td><td><strong>编译器</strong>：读 <code>agicl</code> | x</td></tr></tbody></table>',
+    });
+    await until(() => read('Control group.md').includes('| 时间 | 内容 |\n| --- | --- |\n| 10-27 起 | **编译器**：读 `agicl` \\| x |'), 'table pasted as Markdown');
+    assert.ok(read('Control group.md').includes('**有哪些 session**'));
+    await wait(`$('${PAGE} table, ${PAGE} .note-table')`);
+    // The three kinds look different.
+    await js(`$('${PAGE} .note-title').focus()`);
+    const looks = await js(`return ['artifact', 'note', 'session'].map(k => { const n = document.body.appendChild(Object.assign(document.createElement('i'), { className: 'ref-row ref-' + k })); const v = getComputedStyle(n).getPropertyValue('--ref').trim(); n.remove(); return v; })`);
+    assert.equal(new Set(looks).size, 3, looks.join());
+    await shot('links');
+    nativeTheme.themeSource = 'dark'; await shot('links-dark'); nativeTheme.themeSource = 'light';
+    // Clicking goes there: the other note on this page, the session at its message.
+    await js(`$('${PAGE} .ref-card.ref-note .ref-open').click()`);
+    await wait(`$('${PAGE} .note-title').value === ${JSON.stringify(other)}`);
+    await js(`${row('Control group')}.click()`);
+    await wait(`$('${PAGE} .ref-inline.ref-session')`);
+    await js(`$('${PAGE} .ref-inline.ref-session .ref-open').click()`);
+    await wait(`$('#view-chat.active') && $('.session-row.selected[data-session="${task.id}"]') && $('#chat-timeline [data-key="e${seq}"]')`);
+    await shot('link-message');
+    // The message's own menu gives the same link.
+    await js(`$('#chat-timeline [data-key="e${seq}"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 300, clientY: 200 }))`);
+    assert.ok(await js("return all('.ws-menu button').some(b => b.textContent === 'Copy Link to Message')"));
+    await press('Escape');
+  }
+
   async function checkHeadingColors() {
     const text = [
       '# MSIC', '## 重要概念', '### Sonic 的 IR 分两层', '使用 **graph op** 和 `kernel op`。',
@@ -734,6 +811,7 @@ app.once('browser-window-created', (_e, win) => {
     await checkNoteTabs();
     await checkTables();
     await checkHeadingColors();
+    await checkLinks(task, own);
     // Let the test shell's native exit callback finish before Electron tears down Node.
     await js("for (const t of await api.terms.list()) if (!t.exited) api.terms.write(t.id, 'exit\\n')");
     await wait("(await api.terms.list()).every(t => t.exited)");

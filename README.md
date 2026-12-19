@@ -93,6 +93,10 @@ Open **Artifacts** (⌘3 or Ctrl+3) to search saved documents across all project
 
 In a note, choose **••• → Insert Artifact…**. The picker starts in the linked project when there is one. Switch to **All projects** to choose another document. You can also drag a document into a note or use **Copy Link** and paste it. A link on its own line becomes a compact card. A link within a sentence stays inline.
 
+Type `[[` in a note, or choose **••• → Insert Link…**, to link another note, a session or an artifact. You can also drag a note from the list or a session from the sidebar into a note, or paste a link from **Copy Link** in a note's menu or a chat tab's menu. Right-click a message or a reply for **Copy Link to Message**: the link opens the session at that message. Artifacts are teal, notes amber and sessions purple with their provider's mark, and cards also say which they are. A note on the Notes page opens there, a note in a project opens as a tab. A link keeps only an id, so renaming does not break it, and a session reading the note does not see what it links to.
+
+A table copied from a reply, a web page, Excel or Numbers is pasted as a Markdown table, with its bold, code and links. **⇧⌘V** pastes plain text.
+
 Click a reference to view the latest document beside the note, or over it on narrow screens. The note stores a local Markdown link with the artifact ID. Inserting a reference neither attaches the document to a chat nor grants an agent access to it. Removing the link leaves the artifact and its versions intact. Removing the artifact from the library leaves an unavailable link in the note.
 
 ### Notes

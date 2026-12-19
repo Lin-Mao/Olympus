@@ -520,7 +520,7 @@ const artifacts = createArtifactLibrary({
   api, state, el: $('#view-artifacts'), ago, menu, attempt, toast, workspace: () => workspace, openSession, setShelf,
 });
 const notes = createNotes({
-  artifacts,
+  artifacts, menu, openSession: (id, at) => openSession(id, at ? { at } : undefined), openTab: (id) => workspace.openNote(id),
   api, state, el: $('#view-notes'), toast, attempt, ago, modal,
   project: library.project, inTab: (id) => workspace.hasNote(id),
   beside: (id) => workspace.openNote(id, { beside: true }), show: () => setView('notes'),
@@ -765,9 +765,13 @@ function createChatPane(main, pane) {
     thread.files = filesKey(t);
     thread.el.oncontextmenu = (e) => {
       const card = e.target.closest('[data-rel]');
-      if (card) workspace.fileMenu(e, t.id, card.dataset.rel, card.dataset.outputSeq);
+      if (card) return workspace.fileMenu(e, t.id, card.dataset.rel, card.dataset.outputSeq);
       const sent = e.target.closest('.bubble .file-chip[data-kind=image]');
-      if (sent) workspace.fileMenu(e, t.id, sent.dataset.file);
+      if (sent) return workspace.fileMenu(e, t.id, sent.dataset.file);
+      // A message or a reply, to come back to from a note. Not while text is selected: that is for copying.
+      const message = e.target.closest('.ev.user, .ev.text, .ev.result');
+      const seq = Number(message?.dataset.key?.match(/^e(\d+)$/)?.[1]);
+      if (seq && !String(getSelection()).trim()) menu(e, [['Copy Link to Message', () => notes.links.copy({ kind: 'session', id: t.id, at: seq })]]);
     };
     thread.refreshMarks = turnMarks(thread.el, $('#turn-marks'));
     renderTimeline(thread);
@@ -1687,6 +1691,15 @@ function createChatPane(main, pane) {
 
   return {
     show, find, quote: quoteIntoComposer,
+    // A message linked from a note: open what it is folded into, put it at the top and mark it briefly.
+    reveal(key) {
+      const node = thread?.el.querySelector(`[data-key="${CSS.escape(key)}"]`);
+      if (!node) return toast('That message is no longer in this session.');
+      thread.steps.reveal(node);
+      thread.steps.restore({ key, top: 14 });
+      thread.follow.remember();
+      (node.querySelector('.bubble') || node).animate([{ outline: '3px solid var(--bubble-line)', outlineOffset: '2px' }, { outline: '3px solid transparent', outlineOffset: '2px' }], 1200);
+    },
     focus: () => $('#composer [data-input]')?.focus({ preventScroll: true }),
     attach(file) {
       if (!$('#composer')) return;
@@ -1749,6 +1762,7 @@ api.tasks.onUpdate((t) => {
     || JSON.stringify(prev.fastState || null) !== JSON.stringify(t.fastState || null) || prev.live !== t.live || prev.model !== t.model || prev.addDirs.join('\n') !== t.addDirs.join('\n');
   workspace.taskUpdate(t, prev, changed);
   library.render();
+  if (changed) notes.links.paintAll();
   renderAttention();
 });
 api.tasks.onEvent((id, ev) => {

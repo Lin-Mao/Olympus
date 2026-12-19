@@ -318,7 +318,9 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     if (id === 'new') focusTab(tab.group);
     if (!found) return;
     await loadEvents(id);
-    if (w.current(tab.group) === tab) panes[tab.group].chat.find.show(found.query, 'e' + found.at);
+    if (w.current(tab.group) !== tab) return;
+    if (found.query) panes[tab.group].chat.find.show(found.query, 'e' + found.at);
+    else requestAnimationFrame(() => panes[tab.group].chat.reveal('e' + found.at));
   }
   function started(id, task) {
     const space = spaces.get(id || null);
@@ -458,6 +460,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
           ...(summary ? [[summary, () => library.refreshSummary(t.chat)]] : []),
           ...(t.rel && !links.has(t.scope) ? [[w.pinFor(t) ? 'Unpin from workspace' : 'Pin to workspace', () => pin(t)]] : []),
           ...(t.note ? notes().entries(t.note).slice(0, 3) : []),
+          ...(t.chat && state.tasks.has(t.chat) ? [['Copy Link', () => notes().links.copy({ kind: 'session', id: t.chat })]] : []),
           ...(t.chat && terminals.canContinue(t.chat) ? [['Continue in the command line', () => terminals.continue(t.chat, i)]] : []),
           ['Move to other group', () => move(t, 1 - i)],
           ['Close tab', () => close(t)],

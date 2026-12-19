@@ -208,7 +208,7 @@ export function createArtifactLibrary({ api, state, el, ago, menu, attempt, toas
     const name = a ? nameOf(a) : 'Artifact unavailable';
     const html = card
       ? `<span class="tile">${kindIcon(a?.kind)}</span><span class="art-info"><span class="art-name">${esc(name)}</span>
-          <span class="art-meta">${a ? metadata(a) : 'Removed from Artifacts'}</span></span>${a ? uiIcon('external') : ''}`
+          <span class="art-meta"><span class="ref-type">Artifact</span>${a ? metadata(a) : 'Removed from Artifacts'}</span></span>${a ? uiIcon('external') : ''}`
       : `${uiIcon('keep')}${esc(name)}`;
     button.title = name;
     button.disabled = !a;
@@ -221,7 +221,7 @@ export function createArtifactLibrary({ api, state, el, ago, menu, attempt, toas
     ]);
   }
   function refresh() {
-    document.querySelectorAll('.note-ref').forEach(paintLink);
+    document.querySelectorAll('.note-ref.ref-artifact').forEach(paintLink);
     if (state.view === 'artifacts') index.refresh();
     if (insert) picker.refresh();
     if (selected) {

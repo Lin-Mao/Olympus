@@ -5,6 +5,7 @@ import { cardText } from './session-card.js';
 import { hasDraft } from './draft.js';
 import { createSessionSearch } from './session-search.js';
 import { treeMark } from './worktree.js';
+import { sessionMime } from './artifact-ref.mjs';
 import { compareProjects, compareSessions, inRecents, messageTime } from '../session-pins.mjs';
 
 const api = window.olympus;
@@ -74,7 +75,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     const tip = [t.title, from && `In ${from.name}`, cardText(t.card), status || (terminal ? 'Terminal' : when)].filter(Boolean).join('\n\n');
     const pin = t.pinned ? 'Unpin' : 'Pin to top';
     return `<div class="session-row${t.pinned ? ' pinned' : ''}${active === t.id ? ' selected' : ''}" data-session="${t.id}">
-      <button class="session-open" data-action="open" title="${esc(tip)}">
+      <button class="session-open" data-action="open" title="${esc(tip)}"${terminal ? '' : ' draggable="true"'}>
         ${t.agent === 'shell' ? icon('terminal') : agentMark(t.agent)}
         <span class="session-title"><span class="session-name"><span>${esc(t.title)}</span>${mark}</span>${from ? `<small>${esc(from.name)}</small>` : ''}</span>
         ${treeMark(state.trees.get(t.id))}
@@ -242,6 +243,9 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
   };
   const unmark = () => { for (const b of list.querySelectorAll('.drop-before, .drop-after')) b.classList.remove('drop-before', 'drop-after'); };
   list.ondragstart = (e) => {
+    // A session, into a note.
+    const session = e.target.closest?.('.session-open[draggable=true]')?.closest('[data-session]')?.dataset.session;
+    if (session) { e.dataTransfer.setData(sessionMime, session); e.dataTransfer.effectAllowed = 'copy'; return; }
     const row = e.target.closest?.('.project-row');
     if (!row) return;
     dragged = row.closest('.project-block').dataset.project;

@@ -1,33 +1,38 @@
 import { Facet } from '@codemirror/state';
 import { WidgetType } from '@codemirror/view';
-import { artifactId, artifactMarkdown } from './artifact-ref.mjs';
+import { parseRef, refMarkdown } from './artifact-ref.mjs';
 
+// What a note's links need from the app: paint(box), open(ref, body), menu(e, ref, remove), pick(view, range).
 export const noteArtifacts = Facet.define({ combine: values => values[0] });
 
-// Cards and inline links are views of the same Markdown. No file data is copied into a note.
+// Cards and inline links to an artifact, a note or a session are views of the same Markdown. Nothing of
+// what they point to is copied into the note.
 export class ArtifactLink extends WidgetType {
-  constructor(id, from, to, card) {
+  constructor(ref, from, to, card) {
     super();
-    Object.assign(this, { id, from, to, card });
+    Object.assign(this, { ref, from, to, card });
   }
   eq(other) {
-    return this.id === other.id && this.from === other.from && this.to === other.to && this.card === other.card;
+    return this.ref.kind === other.ref.kind && this.ref.id === other.ref.id && this.ref.at === other.ref.at
+      && this.from === other.from && this.to === other.to && this.card === other.card;
   }
   toDOM(view) {
-    const library = view.state.facet(noteArtifacts);
+    const links = view.state.facet(noteArtifacts);
     const box = document.createElement('span');
-    box.className = 'note-ref ' + (this.card ? 'ref-card' : 'ref-inline');
-    box.dataset.ref = this.id;
+    box.className = `note-ref ref-${this.ref.kind} ${this.card ? 'ref-card' : 'ref-inline'}`;
+    box.dataset.ref = this.ref.id;
+    box.dataset.kind = this.ref.kind;
+    if (this.ref.at) box.dataset.at = this.ref.at;
     const button = document.createElement('button');
     button.className = 'ref-open';
     button.type = 'button';
     button.onmousedown = e => e.preventDefault();
-    button.onclick = () => library.open(this.id, view.dom.closest('.note-body'));
+    button.onclick = () => links.open(this.ref, view.dom.closest('.note-body'));
     box.append(button);
-    library.paintLink(box);
+    links.paint(box);
     const remove = () => {
       const value = view.state.sliceDoc(this.from, this.to);
-      if (!value.includes(this.id)) return;
+      if (!value.includes(this.ref.id)) return;
       view.dispatch({ changes: { from: this.from, to: this.to }, selection: { anchor: this.from } });
       view.focus();
     };
@@ -41,28 +46,30 @@ export class ArtifactLink extends WidgetType {
       x.onclick = remove;
       box.append(x);
     }
-    box.oncontextmenu = e => library.linkMenu(e, this.id, remove);
+    box.oncontextmenu = e => links.menu(e, this.ref, remove);
     return box;
   }
 }
 
-// Menu inserts a standalone card. A paste or drop within text stays inline.
-export function insertArtifact(view, id, range) {
+// From a menu or the picker: a card of its own. A paste or drop within text stays inline.
+export function insertRef(view, ref, range) {
   const { doc, selection } = view.state;
   const from = range?.from ?? selection.main.to;
   const to = range?.to ?? from;
-  const prefix = !range && doc.lineAt(from).from < from ? '\n' : '';
-  const suffix = !range && (doc.lineAt(to).to > to || to === doc.length) ? '\n' : '';
-  const insert = prefix + artifactMarkdown(id) + suffix;
+  const own = range?.card ?? !range;
+  const prefix = own && doc.lineAt(from).from < from ? '\n' : '';
+  const suffix = own && (doc.lineAt(to).to > to || to === doc.length) ? '\n' : '';
+  const insert = prefix + refMarkdown(ref.kind, ref.id, ref.at) + suffix;
   view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true });
   view.focus();
 }
+export const insertArtifact = (view, id, range) => insertRef(view, { kind: 'artifact', id }, range);
 
 export function artifactWidget(view, from, to, url) {
-  const id = artifactId(url);
-  if (!id) return null;
+  const ref = parseRef(url);
+  if (!ref) return null;
   const line = view.state.doc.lineAt(from);
   if (to > line.to) return null;
   const card = line.text.trim() === view.state.sliceDoc(from, to);
-  return new ArtifactLink(id, from, to, card);
+  return new ArtifactLink(ref, from, to, card);
 }
