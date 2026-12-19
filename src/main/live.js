@@ -295,6 +295,8 @@ class Traffic {
     s.hits = [...s.hits.filter((h) => now - h.t < 6000), { t: now, n: Math.max(0, total - s.total) }];
     s.total = total;
     this.seen.set(pid, s);
+    // Every process that used the network is reported. Those that are gone are not kept.
+    if (this.seen.size > 1000) for (const [p, x] of this.seen) if (now - x.hits.at(-1).t > 60000) this.seen.delete(p);
   }
 
   // Claude's data arrives in bursts about 4 seconds apart, Codex's almost continuously.
@@ -513,8 +515,14 @@ class LiveMonitor extends EventEmitter {
         title: title || meta?.title || 'New session', cwd: cwd || meta?.cwd || '',
       }, a, now));
     };
-    for (const s of this.claudeSessions(env)) {
+    const running = this.claudeSessions(env);
+    for (const s of running) {
       add('claude', s.sessionId, s.pid, this.claudeFile(env, s.sessionId), s.name, s.cwd, s.startedAt, (a) => applyClaudeStatus(a, s, now));
+    }
+    // Where the transcript of a session is, only for as long as it runs.
+    if (this.files.size > running.length) {
+      const ids = new Set(running.map((s) => s.sessionId));
+      for (const sid of this.files.keys()) if (!ids.has(sid)) this.files.delete(sid);
     }
     const names = this.found.codex.size ? this.codexNames(env) : null;
     for (const [file, pid] of this.found.codex) {

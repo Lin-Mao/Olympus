@@ -96,7 +96,7 @@ async function drive(win) {
       && document.querySelector('#session-search').getBoundingClientRect().top > head.getBoundingClientRect().bottom;
   })()`));
   assert.equal(await js("document.querySelector('#composer [data-level]').value"), 'ask');
-  assert.ok(await js("!document.querySelector('[data-mode], #new-chat-btn, #new-task-btn') && !!document.querySelector('#composer [data-pick]')"));
+  assert.ok(await js("!document.querySelector('[data-mode]:not(#keep-awake), #new-chat-btn, #new-task-btn') && !!document.querySelector('#composer [data-pick]')"));
   await shot('new-session');
 
   // Refresh both accounts before the first message, using the actual popover button.

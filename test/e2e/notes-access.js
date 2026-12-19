@@ -16,6 +16,16 @@ const notesTool = require('../../src/main/sessions/notes-tool');
 const { start } = require('./fake-anthropic');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The commands of the processes started from here, and of theirs.
+function children(pid = process.pid) {
+  const { execFileSync } = require('node:child_process');
+  let rows = [];
+  try { rows = execFileSync('ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8' }).split('\n').map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter(Boolean); } catch { return []; }
+  const out = [];
+  const walk = (parent) => { for (const [, id, ppid, command] of rows) if (+ppid === parent && !/^ps /.test(command)) { out.push(command.slice(0, 80)); walk(+id); } };
+  walk(pid);
+  return out;
+}
 
 async function codexEndpoint(plan) {
   let count = 0;
@@ -163,6 +173,20 @@ async function exercise(agent, autonomy) {
       assert.doesNotMatch(a, /SECRET/);
       assert.ok(!fs.existsSync(path.join(cwd, 'no.txt')), b);
     }
+    // After a sleep the same conversation goes on in a new process, with the folder still closed and
+    // the linked notes still there.
+    if (autonomy === 'edits') {
+      const sid = task.sessionId;
+      assert.ok(sid);
+      tm.closeSession(task.id);
+      await sleep(400);
+      notes.link(loose, mine);
+      const [again, listed] = await turn(agent === 'claude' ? { name: 'Read', input: { file_path: path.join(dir, 'Foreign title.md') } } : shell(`cat ${q(path.join(dir, 'Foreign title.md'))}`), ask({}));
+      assert.equal(task.sessionId, sid, 'the same conversation');
+      assert.doesNotMatch(again, /SECRET/);
+      assert.match(listed, /Loose title/);
+      notes.link(loose, null);
+    }
     assert.doesNotMatch(JSON.stringify(tm.events(task.id).filter((e) => e.kind === 'note')), /cannot keep your notes/);
     console.log('passed:', agent, autonomy, requests.length ? `(${requests.length} requests denied)` : '');
   } catch (err) {
@@ -173,7 +197,13 @@ async function exercise(agent, autonomy) {
     notes?.close();
     api.server.close();
     api.server.closeAllConnections();
-    await sleep(400);
+    // No agent process may be left behind when its session is closed.
+    let left = [];
+    for (const end = Date.now() + 8000; Date.now() < end; await sleep(150)) {
+      left = children().filter((c) => /codex|claude/i.test(c));
+      if (!left.length) break;
+    }
+    if (left.length) { console.error(agent, autonomy, 'left running:', left); process.exitCode = 1; }
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }

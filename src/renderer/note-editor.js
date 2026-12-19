@@ -201,7 +201,6 @@ export function noteState(text, { change, image, pasted, artifacts }) {
         return true;
       }
       if (keep(e, data, from, to)) return true;
-      // ⇧⌘V (Paste and Match Style) leaves out the HTML, so it pastes the plain text.
       const html = data?.getData('text/html');
       if (!hasTable(html)) return false;
       const text = htmlToMarkdown(new DOMParser().parseFromString(html, 'text/html').body);
@@ -213,6 +212,16 @@ export function noteState(text, { change, image, pasted, artifacts }) {
       const after = view.state.doc.lineAt(to).to > to ? '\n\n' : '\n';
       const insert = before + text + after;
       view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: 'input.paste' });
+      return true;
+    },
+    // ⇧⌘V pastes the plain text: no table, no formatting. macOS has no key of its own for that here.
+    keydown: (e, view) => {
+      if (e.key.toLowerCase() !== 'v' || !e.shiftKey || e.altKey || !(e.metaKey || e.ctrlKey) || e.isComposing) return false;
+      e.preventDefault();
+      navigator.clipboard.readText().then((text) => {
+        if (!text || !view.dom.isConnected) return;
+        view.dispatch(view.state.replaceSelection(text.replace(/\r\n?/g, '\n')), { scrollIntoView: true, userEvent: 'input.paste' });
+      }, () => { /* nothing to paste, or not allowed to read it */ });
       return true;
     },
     drop: (e, view) => { const at = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.doc.length; return keep(e, e.dataTransfer, at, at); },

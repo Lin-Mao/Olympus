@@ -301,12 +301,28 @@ async function drive(win) {
   await waitFor(`document.querySelector('.ask-btn:not([hidden])')`);
   await js(`document.querySelector('.ask-btn').click()`);
   await typeMore('Still here');
+  // Saved on this device before the reply goes out, and still saved after: only the reply was sent.
+  const savedDraft = () => js(`window.olympus.drafts.read('${chatId}')`);
+  const draftIs = async (test, what) => { for (let i = 0; i < 80; i++) { if (test(await savedDraft())) return; await sleep(100); } throw new Error(`draft: ${what}`); };
+  await draftIs((d) => d?.tail === 'Still here', 'saved before the reply');
   await js(`(() => { const t = document.querySelector('.reply-box textarea'); t.focus(); t.value = 'Right away'; t.dispatchEvent(new Event('input')); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true })); })()`);
   await waitFor(`document.querySelectorAll('#chat-timeline .ev.user blockquote').length === 3 && !document.querySelector('.reply-box')`);
   await idle();
   assert.equal(await js(`window.olympus.tasks.events('${chatId}').then(events => events.findLast(e => e.kind === 'user').text)`), `${quoted(third)}\n\nRight away`);
   assert.equal(await js(`document.querySelector('#composer [data-input]').value`), 'Still here');
+  assert.equal((await savedDraft())?.tail, 'Still here', 'the draft on disk outlives a reply sent from the box');
   await js(`(() => { const t = document.querySelector('#composer [data-input]'); t.value = ''; t.dispatchEvent(new Event('input')); })()`);
+  // Left open while another session takes the pane: the box goes, what was written stays with its session.
+  await pick(-1);
+  await waitFor(`document.querySelector('.ask-btn:not([hidden])')`);
+  await js(`document.querySelector('.ask-btn').click()`);
+  await js(`(() => { const t = document.querySelector('.reply-box textarea'); t.value = 'Left open'; t.dispatchEvent(new Event('input')); })()`);
+  await js(`document.querySelector('#new-session').click()`);
+  await waitFor(`!document.querySelector('.reply-box')`);
+  await draftIs((d) => d?.parts?.[0]?.reply === 'Left open', 'kept from the box that was left open');
+  await js(`document.querySelector('[data-session="${chatId}"] .session-open').click()`);
+  await waitFor(`document.querySelector('#composer .q-chip .q-label')?.textContent === 'Left open'`);
+  await js(`document.querySelector('#composer .q-chip .q-x').click()`);
 
   // 6. Export the Markdown document as PDF.
   await js(`[...document.querySelectorAll('#chat-timeline .artifact-card')].find(c => c.querySelector('.art-name')?.textContent === 'notes.md').click()`);

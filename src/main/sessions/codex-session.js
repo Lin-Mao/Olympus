@@ -81,6 +81,7 @@ class CodexMapper {
           return [{ kind: 'tool_result', id: item.id, text: clip(out), isError: failed }];
         }
         case 'fileChange':
+          this.changes.delete(item.id);   // kept for its approval request only
           if (item.status === 'declined' || item.status === 'failed') return [{ kind: 'error', text: `File changes ${item.status}.` }];
           return [{ kind: 'file_change', changes: (item.changes || []).map((c) => ({ path: c.path, change: (c.kind && c.kind.type) || c.kind || 'update' })) }];
         case 'mcpToolCall':
@@ -193,6 +194,7 @@ class CodexSession extends EventEmitter {
     let rpc;
     try { rpc = await this.connect(profiles); } catch (err) {
       if (!profiles.length || this.closed || !/permission|config/i.test(err.message)) throw err;
+      try { this.rpc?.close(); } catch { /* gone */ }   // the one that did not start
       rpc = await this.connect([]);   // an older Codex
     }
     this.profiles = profiles.length > 0 && await this.hasProfiles();
@@ -356,7 +358,9 @@ class CodexSession extends EventEmitter {
         const read = notes ? this.readNotes : params.tool === codexTool.name && this.readMemory;
         const valid = read && !this.closed && this.turnActive && this.turnId && params.turnId === this.turnId &&
           params.threadId === this.threadId && params.namespace == null;
-        const text = valid && read(params.arguments);
+        // Whatever goes wrong here, Codex gets an answer: it waits for one without limit.
+        let text = null;
+        try { text = valid && read(params.arguments); } catch (err) { console.error('codex tool:', err.message); }
         this.rpc.reply(rpcId, { success: !!text, contentItems: [{ type: 'inputText', text: text || (notes ? notesTool.unavailable : unavailable) }] });
         return;
       }

@@ -149,6 +149,10 @@ class ClaudeSession extends EventEmitter {
       error = err;
     }
     this.closed = true;
+    // The loop can also end on an error of ours while Claude Code is still running. close() does
+    // nothing once `closed` is set, so end the process here.
+    this.input.end();
+    try { this.query?.close(); } catch { /* gone */ }
     this.cancelPending('The conversation ended.');
     const msg = error ? (error.message || String(error)) : null;
     if (this.turnActive) {

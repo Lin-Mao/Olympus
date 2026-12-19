@@ -236,6 +236,7 @@ npx electron test/e2e/find.js --out=/tmp/f   # ⌘F in a conversation: folded re
 npx electron test/e2e/follow.js --out=/tmp/w   # where a conversation scrolls as you send, read and get answers
 npx electron test/e2e/run.js --out=/tmp/x   # drives the whole app, saves screenshots
 node test/e2e/notes-access.js               # what Claude Code and Codex can read of your notes, offline
+npx electron test/e2e/long-run.js           # what must not grow while Olympus stays open: conversations in memory, page nodes and listeners, terminals
 OLYMPUS_BACKGROUND=1 npx electron test/e2e/artifact-links.js  # global library, references, version history and unlinking
 npx electron test/e2e/notes.js --out=/tmp/n  # notes on their page and as tabs, the menu of the plus, terminals as tabs
 npx electron test/e2e/workspace.js --out=/tmp/workspace  # tabs, file tree, pinning and session switching

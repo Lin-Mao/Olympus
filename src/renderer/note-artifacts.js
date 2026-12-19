@@ -46,7 +46,7 @@ export class ArtifactLink extends WidgetType {
       x.onclick = remove;
       box.append(x);
     }
-    box.oncontextmenu = e => links.menu(e, this.ref, remove);
+    box.oncontextmenu = e => links.menu(e, this.ref, remove, view.dom.closest('.note-body'));
     return box;
   }
 }
@@ -54,9 +54,12 @@ export class ArtifactLink extends WidgetType {
 // From a menu or the picker: a card of its own. A paste or drop within text stays inline.
 export function insertRef(view, ref, range) {
   const { doc, selection } = view.state;
-  const from = range?.from ?? selection.main.to;
-  const to = range?.to ?? from;
-  const own = range?.card ?? !range;
+  let from = range?.from ?? selection.main.to;
+  let to = range?.to ?? from;
+  let own = range?.card ?? !range;
+  // Beside a card: a second link on that line would turn both into words. Put it on the next line.
+  const line = doc.lineAt(from);
+  if (!own && from === to && /^\[[^\]]*\]\(olympus:\/\/[^)\s]+\)$/.test(line.text.trim())) { own = true; from = to = line.to; }
   const prefix = own && doc.lineAt(from).from < from ? '\n' : '';
   const suffix = own && (doc.lineAt(to).to > to || to === doc.length) ? '\n' : '';
   const insert = prefix + refMarkdown(ref.kind, ref.id, ref.at) + suffix;

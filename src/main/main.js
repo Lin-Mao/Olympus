@@ -291,7 +291,9 @@ app.whenReady().then(async () => {
     return ['isolate', 'queue', 'cancel'][response];
   }));
   handle('tasks:worktree', (id, action, token) => tasks.worktreeAction(id, action, token, terms.list()));
-  handle('tasks:send', (id, text, attachments, memory) => drafts.submit(id, () => tasks.send(id, text, attachments, memory)));
+  // keepDraft: a reply sent from beside a quoted passage. What is in the message box was not sent.
+  handle('tasks:send', (id, text, attachments, memory, keepDraft) => (keepDraft
+    ? tasks.send(id, text, attachments, memory) : drafts.submit(id, () => tasks.send(id, text, attachments, memory))));
   handle('tasks:steer', (id, message) => message.pendingId
     ? tasks.steer(id, message) : drafts.submit(id, () => tasks.steer(id, message)));
 

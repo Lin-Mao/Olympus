@@ -42,9 +42,14 @@ class CodexRpc extends EventEmitter {
       if (msg.error) call.reject(Object.assign(new Error(msg.error.message || 'Codex request failed'), { code: msg.error.code }));
       else call.resolve(msg.result);
     } else if (msg.id !== undefined && msg.method) {
-      this.emit('request', msg.method, msg.params || {}, msg.id);
+      // An error in handling one message must not hold up the ones behind it in the same chunk, such
+      // as the end of the turn, nor leave Codex waiting for an answer.
+      try { this.emit('request', msg.method, msg.params || {}, msg.id); } catch (err) {
+        console.error('codex request:', err.message);
+        try { this.replyError(msg.id, 'Olympus could not handle this request.', -32603); } catch { /* gone */ }
+      }
     } else if (msg.method) {
-      this.emit('notification', msg.method, msg.params || {});
+      try { this.emit('notification', msg.method, msg.params || {}); } catch (err) { console.error('codex notification:', err.message); }
     }
   }
 
@@ -78,7 +83,9 @@ class CodexRpc extends EventEmitter {
   close() {
     if (this.exited) return;
     try { this.child.stdin.end(); } catch { /* gone */ }
-    setTimeout(() => { if (!this.exited) this.child.kill('SIGTERM'); }, 1500);
+    // Asked to end, then told, then made to: none may stay behind, one is started for every check of the plan usage.
+    setTimeout(() => { if (!this.exited) this.child.kill('SIGTERM'); }, 1500).unref?.();
+    setTimeout(() => { if (!this.exited) this.child.kill('SIGKILL'); }, 6000).unref?.();
   }
 }
 

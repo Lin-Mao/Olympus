@@ -897,7 +897,9 @@ class TaskManager extends EventEmitter {
   }
 
   // args: { id?, offset? } from the model. Only notes linked to this session's project, see Notes.forProject().
-  readNotes(task, entry, { id, offset } = {}) {
+  readNotes(task, entry, args) {
+    // A model can send null, a string or nothing at all.
+    const { id, offset } = args && typeof args === 'object' ? args : {};
     if (!this.turnInfo.has(task.id) || this.live.get(task.id) !== entry || task.projectId !== entry.projectId) return null;
     if (id !== undefined && typeof id !== 'string') return null;
     if (offset !== undefined && !(Number.isInteger(offset) && offset >= 0)) return null;
@@ -908,8 +910,11 @@ class TaskManager extends EventEmitter {
     // Say which note was read, not what is in it.
     if (found.title !== undefined && !offset) {
       const step = `note-${crypto.randomUUID()}`;
-      this.appendEvent(task, { kind: 'tool', id: step, name: 'Note', summary: found.title });
-      this.appendEvent(task, { kind: 'tool_result', id: step, text: '', isError: false });
+      // A full disk must not keep the answer from the agent, which would wait for it forever.
+      try {
+        this.appendEvent(task, { kind: 'tool', id: step, name: 'Note', summary: found.title });
+        this.appendEvent(task, { kind: 'tool_result', id: step, text: '', isError: false });
+      } catch (err) { console.error('note:', err.message); }
     }
     return found.text;
   }

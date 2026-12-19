@@ -435,6 +435,13 @@ app.once('browser-window-created', (_e, win) => {
     await until(() => read('Control group.md').includes('| 时间 | 内容 |\n| --- | --- |\n| 10-27 起 | **编译器**：读 `agicl` \\| x |'), 'table pasted as Markdown');
     assert.ok(read('Control group.md').includes('**有哪些 session**'));
     await wait(`$('${PAGE} table, ${PAGE} .note-table')`);
+    // ⇧⌘V pastes the same clipboard as plain text.
+    await caretAtEnd();
+    await press('Enter');
+    await js(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => 'plain\\tcells\\r\\nsecond\\tline', writeText: async () => {} } });
+      $('${PAGE} .cm-content').dispatchEvent(new KeyboardEvent('keydown', { key: 'V', code: 'KeyV', metaKey: true, shiftKey: true, bubbles: true, cancelable: true }))`);
+    await until(() => read('Control group.md').includes('plain\tcells\nsecond\tline'), 'plain paste');
+    assert.ok(!read('Control group.md').includes('| plain'));
     // The three kinds look different.
     await js(`$('${PAGE} .note-title').focus()`);
     const looks = await js(`return ['artifact', 'note', 'session'].map(k => { const n = document.body.appendChild(Object.assign(document.createElement('i'), { className: 'ref-row ref-' + k })); const v = getComputedStyle(n).getPropertyValue('--ref').trim(); n.remove(); return v; })`);

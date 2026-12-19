@@ -98,7 +98,11 @@ class TerminalManager extends EventEmitter {
   close(id) {
     const t = this.terms.get(id);
     if (!t) return;
-    if (!t.info.exited) { try { t.proc.kill(); } catch { /* already gone */ } }
+    if (!t.info.exited) {
+      try { t.proc.kill(); } catch { /* already gone */ }
+      // A program that ignores the hangup would stay, with its terminal, for as long as Olympus runs.
+      setTimeout(() => { if (!t.info.exited) { try { t.proc.kill('SIGKILL'); } catch { /* gone */ } } }, 3000).unref?.();
+    }
     this.terms.delete(id);
   }
 

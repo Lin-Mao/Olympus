@@ -64,11 +64,12 @@ export function createNoteLinks({ state, artifacts, menu, toast, attempt, ago, p
     if (!describe(ref)) return toast(ref.kind === 'note' ? 'This note was deleted.' : 'This session is no longer here.');
     if (ref.kind === 'note') openNote(ref.id, body); else openSession(ref.id, ref.at);
   }
-  function linkMenu(e, ref, remove) {
+  // body: the note the link is in, so that a note opens where that one is.
+  function linkMenu(e, ref, remove, body) {
     if (ref.kind === 'artifact') return artifacts.linkMenu(e, ref.id, remove);
     const here = !!describe(ref);
     menu(e, [
-      ...(here ? [[ref.kind === 'note' ? 'Open note' : 'Open session', () => open(ref)], ['Copy Link', () => copy(ref)]] : []),
+      ...(here ? [[ref.kind === 'note' ? 'Open note' : 'Open session', () => open(ref, body)], ['Copy Link', () => copy(ref)]] : []),
       ['Remove link from note', remove],
     ]);
   }
@@ -108,8 +109,10 @@ export function createNoteLinks({ state, artifacts, menu, toast, attempt, ago, p
       list.children[now]?.setAttribute('aria-selected', 'true');
       list.children[now]?.scrollIntoView({ block: 'nearest' });
     };
+    let listening = false;
     const close = (back = true) => {
       picker = null;
+      listening = null;
       box.remove();
       document.removeEventListener('pointerdown', outside, true);
       if (back) view.focus();
@@ -137,7 +140,7 @@ export function createNoteLinks({ state, artifacts, menu, toast, attempt, ago, p
     box.style.top = (below + box.offsetHeight > innerHeight - 8 ? Math.max(8, at.top - box.offsetHeight - 6) : below) + 'px';
     draw();
     input.focus();
-    setTimeout(() => document.addEventListener('pointerdown', outside, true));
+    setTimeout(() => { if (listening === false) { listening = true; document.addEventListener('pointerdown', outside, true); } });
     picker = { close };
   }
 

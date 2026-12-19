@@ -94,6 +94,9 @@ async function run() {
   win.webContents.forcefullyCrashRenderer();
   await sleep(500);
   await wait(`$('[data-session="${term.id}"]') && $('[data-session="${task.id}"] .state-waiting')`);
+  // The new page process starts with throttling again, and a terminal is only drawn frame by frame.
+  win.webContents.setBackgroundThrottling(true);
+  win.webContents.setBackgroundThrottling(false);
   await js(`$('[data-session="${term.id}"] .session-open').click()`);
   await wait(screen + ".includes('again-2')");
   assert.equal(opened, 2, 'the same window came back');

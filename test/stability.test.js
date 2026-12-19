@@ -544,3 +544,119 @@ test('the files of an archived session can still be shown', async (t) => {
   assert.ok(fileStamp(tm, task.id, 'a.md'));
   assert.ok(!previewRoot(tm, task.id, 'a.md').gone);
 });
+
+// ---------- long runs: nothing may pile up, hang or be left running ----------
+
+test('reading notes answers the agent whatever it sends and whatever the disk does', async (t) => {
+  const { Notes } = require('../src/main/notes');
+  const dir = temp(t);
+  let notes;
+  const tm = new TaskManager(dir, { get: () => ({ taskRoot: path.join(dir, 'Olympus'), maxParallel: 3, idleMinutes: 30 }) }, { sessionFactory: fake.createSession, notes: () => notes });
+  t.after(() => tm.stopAll());
+  const project = tm.projects.save({ name: 'P', cwd: dir }).id;
+  notes = new Notes({ dataDir: dir, folder: () => path.join(dir, 'Notes'), watch: false, hasProject: (id) => !!tm.projects.get(id) });
+  const id = notes.create(project, 'Plan');
+  notes.write(id, 'x'.repeat(23999) + '😀' + 'tail');
+  const task = tm.create({ prompt: 'slow one', projectId: project });
+  await working(task);
+  const entry = tm.live.get(task.id);
+  for (const odd of [null, undefined, 'text', 7, []]) assert.match(tm.readNotes(task, entry, odd), /"Plan"/, String(odd));
+  assert.equal(tm.readNotes(task, entry, { id: 5 }), null);
+  assert.equal(tm.readNotes(task, entry, { id, offset: -1 }), null);
+  // A page never ends between the two halves of a character.
+  const first = JSON.parse(tm.readNotes(task, entry, { id }));
+  assert.equal(first.offset, 23999);
+  assert.equal(first.text + JSON.parse(tm.readNotes(task, entry, { id, offset: first.offset })).text, notes.read(id).text);
+  // The step cannot be written down: the agent still gets its answer.
+  t.mock.method(console, 'error', () => {});
+  const append = tm.appendEvent.bind(tm);
+  tm.appendEvent = () => { throw new Error('ENOSPC'); };
+  assert.match(tm.readNotes(task, entry, { id }), /"title":"Plan"/);
+  tm.appendEvent = append;
+});
+
+test('codex: one message that cannot be handled does not hold up the next, and a request is always answered', async (t) => {
+  const { CodexRpc } = require('../src/main/sessions/codex-rpc');
+  t.mock.method(console, 'error', () => {});
+  // A stand-in for the app server: both messages arrive in one chunk, then it prints what it is told.
+  const script = `process.stdout.write(JSON.stringify({ id: 9, method: 'ask', params: {} }) + '\\n' + JSON.stringify({ method: 'bad', params: {} }) + '\\n' + JSON.stringify({ method: 'turn/completed', params: {} }) + '\\n');
+    process.stdin.on('data', (d) => process.stdout.write(JSON.stringify({ method: 'echo', params: { said: String(d) } }) + '\\n'));`;
+  const rpc = new CodexRpc(process.execPath, { args: ['-e', script], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+  t.after(() => rpc.close());
+  const got = [];
+  rpc.on('request', () => { throw new Error('handler failed'); });
+  rpc.on('notification', (m, p) => { if (m === 'bad') throw new Error('handler failed'); got.push([m, p.said || '']); });
+  await until(() => got.some(([m]) => m === 'echo'));
+  assert.equal(got[0][0], 'turn/completed');
+  assert.match(got.find(([m]) => m === 'echo')[1], /"id":9,"error":\{"code":-32603/);
+});
+
+test('codex: a file change is kept only until it is done, and a tool that fails is still answered', async () => {
+  const { CodexMapper } = require('../src/main/sessions/codex-session');
+  const mapper = new CodexMapper();
+  for (let i = 0; i < 50; i++) {
+    mapper.notification('item/started', { item: { type: 'fileChange', id: `f${i}`, changes: [{ path: '/w/a', diff: 'x'.repeat(1000) }] } });
+    mapper.notification('item/completed', { item: { type: 'fileChange', id: `f${i}`, status: i % 2 ? 'completed' : 'declined', changes: [] } });
+  }
+  assert.equal(mapper.changes.size, 0);
+
+  const replies = [];
+  const rpc = Object.assign(new EventEmitter(), {
+    async initialize() {}, close() {}, reply: (id, r) => replies.push([id, r]), replyError() {},
+    async call(method) { return method === 'thread/start' ? { thread: { id: 'thr' } } : method === 'turn/start' ? { turn: { id: 'turn' } } : {}; },
+  });
+  const s = new CodexSession({ agent: 'codex', cwd: '/w', autonomy: 'ask', addDirs: [] }, { bin: 'codex', env: {}, rpcFactory: () => rpc, readNotes: () => { throw new Error('disk'); } });
+  await s.start();
+  await s.send('go');
+  const error = console.error;
+  console.error = () => {};
+  try { rpc.emit('request', 'item/tool/call', { threadId: 'thr', turnId: 'turn', tool: 'olympus_notes_read', arguments: null }, 4); } finally { console.error = error; }
+  assert.equal(replies.length, 1);
+  assert.deepEqual([replies[0][0], replies[0][1].success], [4, false]);
+});
+
+test('claude: an error of ours while reading its messages ends the process too', async () => {
+  let closed = 0;
+  const s = new ClaudeSession({ agent: 'claude', cwd: '/w', autonomy: 'ask', addDirs: [] });
+  s.query = { async* [Symbol.asyncIterator]() { yield { type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }] } }; await sleep(5000); }, close() { closed++; } };
+  s.parser.parseEvent = () => { throw new Error('unexpected message'); };
+  s.turnActive = true;
+  const ended = new Promise((r) => s.once('exit', r));
+  s.read();
+  assert.match((await ended).error, /unexpected message/);
+  assert.equal(closed, 1);
+  assert.equal(s.input.closed, true);
+});
+
+test('notes: the text of a note that is gone is let go, and the folder is watched again after it was lost', async (t) => {
+  const { Notes } = require('../src/main/notes');
+  const dir = temp(t);
+  const notes = new Notes({ dataDir: dir, folder: () => path.join(dir, 'Notes'), trashItem: async (p) => fs.unlinkSync(p) });
+  t.after(() => notes.close());
+  const ids = ['a', 'b', 'c'].map((name) => { const id = notes.create(null, name); notes.write(id, name.repeat(1000)); return id; });
+  notes.list();
+  assert.equal(notes.cache.size, 3);
+  fs.unlinkSync(path.join(dir, 'Notes', 'b.md'));   // in another program
+  await notes.remove(ids[2]);
+  notes.list();
+  assert.deepEqual([...notes.cache.keys()], [ids[0]]);
+  // What an unplugged disk does to the watcher.
+  notes.watcher.emit('error', new Error('gone'));
+  assert.equal(notes.watcher, null);
+  notes.list();
+  assert.ok(notes.watcher);
+});
+
+test('a closed terminal whose program ignores the hangup does not stay behind', { skip: process.platform === 'win32' }, async (t) => {
+  const { TerminalManager } = require('../src/main/terminals');
+  const terms = new TerminalManager({ get: () => ({}) }, { update() {} });
+  t.after(() => terms.closeAll());
+  const info = await terms.create({ kind: 'shell', cwd: os.tmpdir() });
+  const { proc } = terms.terms.get(info.id);
+  proc.write("trap '' HUP; exec sh -c \"trap '' HUP; while :; do sleep 1; done\"\n");
+  await sleep(700);
+  terms.close(info.id);
+  const alive = () => { try { process.kill(proc.pid, 0); return true; } catch { return false; } };
+  await until(() => !alive(), 6000);
+});
+

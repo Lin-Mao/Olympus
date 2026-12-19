@@ -540,14 +540,31 @@ function selectConv(id, found) {
   workspace.select(id, id === 'new' ? state.newConv.projectId : state.tasks.get(id)?.projectId, undefined, found);
 }
 
+// What was said in a session is read when it is opened and kept while it is likely to be looked at
+// again. A long session takes megabytes, and Olympus stays open for weeks: the ones opened longest
+// ago are read again from the disk the next time.
+const KEEP_EVENTS = 8;
 const eventLoads = new Map();
+const eventUse = new Map();     // session -> when it was last opened
+const shownChats = new Map();   // chat pane -> the session in it
+const restoredDrafts = new Set();
 function loadEvents(id) {
+  eventUse.set(id, performance.now());
   if (eventLoads.has(id)) return eventLoads.get(id);
   if (state.events.has(id)) return Promise.resolve();
-  const load = Promise.all([readEvents(id), attempt(() => draftStorage.restore(id))])
-    .finally(() => eventLoads.delete(id));
+  // The draft is in memory from the first time on, and newer there than on the disk.
+  const draft = restoredDrafts.has(id) ? null : attempt(() => draftStorage.restore(id)).then(() => { restoredDrafts.add(id); });
+  const load = Promise.all([readEvents(id), draft])
+    .finally(() => { eventLoads.delete(id); releaseEvents(); });
   eventLoads.set(id, load);
   return load;
+}
+function releaseEvents() {
+  if (state.events.size <= KEEP_EVENTS) return;
+  const shown = new Set(shownChats.values());
+  const idle = [...state.events.keys()].filter((id) => !shown.has(id) && !eventLoads.has(id))
+    .sort((a, b) => (eventUse.get(a) || 0) - (eventUse.get(b) || 0));
+  for (const id of idle.slice(0, state.events.size - KEEP_EVENTS)) { state.events.delete(id); eventUse.delete(id); }
 }
 
 async function readEvents(id) {
@@ -600,12 +617,15 @@ function createChatPane(main, pane) {
   }
   async function show(next, force, focus) {
     if (!force && next === tab) { if (focus) checkReply(); return; }
+    // While its message box is still there to take what was written in it.
+    closeReplyBox(main);
     if (selected !== next?.chat) draftStorage.flush(selected);
     thread?.follow.remember();
     if (next !== tab) find.close(false);
     tab = next;
     thread = null;
     selected = next?.chat;
+    shownChats.set(main, selected);
     editor = lastField = null;
     main.replaceChildren();
     if (!next) return;
@@ -1362,7 +1382,7 @@ function createChatPane(main, pane) {
     // The draft it belongs to, also if another session is shown by the time the box closes.
     const box = editor;
     openReplyBox({
-      quote: text, source, range, toast, ...replyTarget(key),
+      quote: text, source, range, toast, owner: main, ...replyTarget(key),
       anchor: () => (range?.startContainer.isConnected ? range.getBoundingClientRect() : at.rect),
       add: reply => box.add(text, source, reply),
       send: reply => sendReply(key, { text, source, reply }),
@@ -1376,7 +1396,7 @@ function createChatPane(main, pane) {
   function editReply(key, chip, el) {
     const box = editor;
     openReplyBox({
-      quote: chip.text, source: chip.source, reply: chip.reply, chip: el, toast, ...replyTarget(key),
+      quote: chip.text, source: chip.source, reply: chip.reply, chip: el, toast, owner: main, ...replyTarget(key),
       anchor: () => (el.isConnected ? el.getBoundingClientRect() : null),
       keep: reply => box.update(chip, reply),
       remove: () => { box.remove(chip); draftField()?.focus({ preventScroll: true }); },
@@ -1393,7 +1413,8 @@ function createChatPane(main, pane) {
     if (!t || sending.has(key)) return false;
     const busy = isBusy(t);
     if (!busy) justSent.add(key);
-    const r = await attempt(() => api.tasks.send(t.id, chipText(chip), []));
+    // keepDraft: the message box of this session still holds what was not sent.
+    const r = await attempt(() => api.tasks.send(t.id, chipText(chip), [], undefined, true));
     if (!r || r.status === 'queued') justSent.delete(key);
     if (r && busy) toast('Queued. It is sent when the current turn ends.');
     refreshComposer(key);
@@ -1820,6 +1841,8 @@ api.tasks.onRemoved((id) => {
   draftStorage.forget(id);
   state.tasks.delete(id);
   state.events.delete(id);
+  eventUse.delete(id);
+  restoredDrafts.delete(id);
   for (const a of state.attach.get(id) || []) if (a.thumb) URL.revokeObjectURL(a.thumb);
   state.trees.delete(id);
   state.attach.delete(id);

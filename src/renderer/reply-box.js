@@ -11,8 +11,8 @@ let current = null;
 // range: the quoted text in this page, marked while the box is open. agent: Claude or Codex.
 // chip: editing a chip in the message box, which has Remove instead of Add.
 // add(reply), keep(reply), remove(), send(reply) -> true when it went out.
-// canSend: false before the session exists. busy: it will be queued.
-export function openReplyBox({ quote, source = '', reply = '', anchor, range, agent = 'Claude', chip = null, canSend = true, busy = false, add, keep, remove, send, toast }) {
+// canSend: false before the session exists. busy: it will be queued. owner: the pane it belongs to, see closeReplyBox.
+export function openReplyBox({ quote, source = '', reply = '', anchor, range, agent = 'Claude', chip = null, canSend = true, busy = false, owner = null, add, keep, remove, send, toast }) {
   current?.close();
   const box = document.createElement('div');
   box.className = 'reply-box';
@@ -45,16 +45,18 @@ export function openReplyBox({ quote, source = '', reply = '', anchor, range, ag
     const left = Math.max(8, Math.min(a.left - 12, innerWidth - width - 8));
     // Above what it replies to, or below when there is no room; a chip is near the bottom: always above.
     const above = a.top - height - GAP;
-    const top = chip || above >= 8 ? above : Math.min(a.bottom + GAP, innerHeight - height - 8);
+    const top = chip || above >= 8 ? above : a.bottom + GAP;
     box.style.left = left + 'px';
-    box.style.top = Math.max(8, top) + 'px';
+    // Always whole on screen, also when what it replies to was scrolled away.
+    box.style.top = Math.max(8, Math.min(top, innerHeight - height - 8)) + 'px';
   }
   place();
 
-  let done = false;
+  let done = false, listening = false;
   const close = () => {
     if (current !== self) return;
     current = null;
+    listening = null;   // closed before it began to listen: do not begin
     const text = field.value.trim();
     if (!done) {
       if (chip) keep?.(text);
@@ -92,14 +94,16 @@ export function openReplyBox({ quote, source = '', reply = '', anchor, range, ag
       else finish(() => add?.(field.value.trim()));
     } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
   };
-  setTimeout(() => document.addEventListener('pointerdown', outside, true));
+  // Not the click that opened it.
+  setTimeout(() => { if (listening === false) { listening = true; document.addEventListener('pointerdown', outside, true); } });
   addEventListener('resize', place);
   document.addEventListener('scroll', place, true);
   field.focus();
   field.setSelectionRange(field.value.length, field.value.length);
-  const self = { close, box };
+  const self = { close, box, owner };
   current = self;
   return self;
 }
 
-export function closeReplyBox() { current?.close(); }
+// What was written is kept (see close). owner: only if it belongs to this pane.
+export function closeReplyBox(owner) { if (current && (!owner || current.owner === owner)) current.close(); }

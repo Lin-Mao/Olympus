@@ -37,7 +37,14 @@ app.once('browser-window-created', (_event,win) => {
     throw Error('Timeout: '+condition);
   }
   const click = async sel => { await wait(`$(${JSON.stringify(sel)})`); await js(`$(${JSON.stringify(sel)}).click()`); };
-  const shot = async name => { await sleep(180); fs.writeFileSync(path.join(out,name+'.png'),(await wc.capturePage()).toPNG()); };
+  // A window resized a moment ago can refuse one capture. That says nothing about the app.
+  const shot = async name => {
+    for (let i = 0; ; i++) {
+      await sleep(180);
+      try { fs.writeFileSync(path.join(out,name+'.png'),(await wc.capturePage()).toPNG()); return; }
+      catch (err) { if (i >= 5) throw err; }
+    }
+  };
   const pick = async () => {
     await click('.notes-main [data-more]');
     await js("all('.ws-menu button').find(b=>b.textContent==='Insert Artifact…').click()");

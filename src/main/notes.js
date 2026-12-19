@@ -59,15 +59,22 @@ class Notes extends EventEmitter {
     this.cache.clear();
     try {
       fs.mkdirSync(this.dir, { recursive: true });
-      if (this.watching) {
-        this.watcher = fs.watch(this.dir, () => {
-          clearTimeout(this.timer);
-          this.timer = setTimeout(() => this.emit('update'), 150);
-          this.timer.unref?.();
-        });
-        this.watcher.on('error', () => { this.watcher?.close(); this.watcher = null; });
-      }
+      this.watch();
     } catch { /* reported when the notes are read */ }
+  }
+
+  // The folder can go away and come back: a disk that was unplugged, a folder moved and put back. The
+  // watcher ends with it, so scan() starts another when there is none.
+  watch() {
+    if (!this.watching || this.watcher) return;
+    try {
+      const watcher = this.watcher = fs.watch(this.dir, () => {
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => this.emit('update'), 150);
+        this.timer.unref?.();
+      });
+      watcher.on('error', () => { watcher.close(); if (this.watcher === watcher) this.watcher = null; });
+    } catch { /* not there now */ }
   }
 
   close() { clearTimeout(this.timer); this.watcher?.close(); this.watcher = null; }
@@ -85,6 +92,7 @@ class Notes extends EventEmitter {
     let files;
     try { files = fs.readdirSync(this.dir, { withFileTypes: true }); }
     catch (err) { throw new Error(`The notes folder could not be read. ${err.message}`); }
+    this.watch();
     const found = [];
     for (const f of files) {
       if (!f.isFile() || f.name.startsWith('.') || !/\.md$/i.test(f.name)) continue;
@@ -107,6 +115,11 @@ class Notes extends EventEmitter {
       return { n, st };
     });
     for (const n of gone) delete n.matched;
+    // The text of a note that is gone is not kept.
+    if (this.cache.size > rows.length) {
+      const ids = new Set(rows.map(({ n }) => n.id));
+      for (const id of this.cache.keys()) if (!ids.has(id)) this.cache.delete(id);
+    }
     if (changed) this.save();
     return rows;
   }
@@ -238,7 +251,9 @@ class Notes extends EventEmitter {
     const found = rows.find(({ n }) => n.id === id);
     if (!found) return null;
     const { text } = this.text(found.n, found.st);
-    const end = offset + PAGE;
+    let end = offset + PAGE;
+    // Not between the two halves of an emoji or a rare character.
+    if (end < text.length && /[\ud800-\udbff]/.test(text[end - 1])) end -= 1;
     return { title: found.n.name, text: JSON.stringify({ id, title: found.n.name, text: text.slice(offset, end), ...(end < text.length ? { offset: end } : {}) }) };
   }
 

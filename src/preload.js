@@ -123,7 +123,7 @@ contextBridge.exposeInMainWorld('olympus', {
     events: (id) => call('tasks:events', id),
     create: (opts) => call('tasks:create', opts),
     worktree: (id, action, token) => call('tasks:worktree', id, action, token),
-    send: (id, text, attachments, memory) => call('tasks:send', id, text, attachments, memory),
+    send: (id, text, attachments, memory, keepDraft) => call('tasks:send', id, text, attachments, memory, keepDraft),
     steer: (id, message) => call('tasks:steer', id, message),
     stop: (id) => call('tasks:stop', id),
     remove: (id, keep, removeMemory) => call('tasks:remove', id, keep, removeMemory),

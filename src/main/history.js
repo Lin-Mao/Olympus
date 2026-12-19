@@ -209,6 +209,7 @@ function sessionMeta(file, agent) {
     const meta = agent === 'codex' ? codexMeta(file) : claudeMeta(file);
     if (!meta.firstMessage) return meta;
     metaCache.set(file, meta);
+    if (metaCache.size > 400) metaCache.delete(metaCache.keys().next().value);   // the oldest: Olympus runs for weeks
   }
   return metaCache.get(file);
 }
