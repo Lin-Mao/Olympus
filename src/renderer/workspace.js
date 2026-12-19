@@ -221,7 +221,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     }, { passive: false });
     const viewer = createViewer({
       api, el: doc, getTask: source, toast, attempt, save, primary: !i,
-      focus: () => focus(i), onAsk: (text, file) => quote(i, text, file),
+      focus: () => focus(i), onAsk: (text, file, at) => quote(i, text, file, at),
       kept: tab => keptAt(pathOf(tab)), keep: tab => { const a = keptAt(pathOf(tab)); if (a) unkeep(a); else addKept(tab); },
       open: file => openFile({ ...file, scope: w.current(i).scope }, { group: i }),
       menu, copy,
@@ -686,14 +686,14 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     render(fresh && resetEmptyDraft(state.newConv));
     return tab.group;
   }
-  async function quote(i, text, file) {
+  async function quote(i, text, file, at) {
     // Changes to an artifact are asked for in the session it belongs to.
     const bound = ownerOf(state.shelf.get(file?.scope));
     if (bound && w.chat !== bound.id) w.openChat(bound.id, 1 - i);
     const group = chatTarget(false, i);
     const t = w.current(group);
     if (t.chat !== 'new') await loadEvents(t.chat);
-    if (w.current(group) === t) panes[group].chat.quote(text, file);
+    if (w.current(group) === t) panes[group].chat.quote(text, file, { rect: at });
   }
   async function attach(file, fresh = false, dest) {
     const group = dest ?? chatTarget(fresh);

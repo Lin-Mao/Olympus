@@ -10,7 +10,7 @@ const validBlob = key => typeof key === 'string' && /^[a-f0-9-]{36}$/.test(key);
 
 function validDraft(value) {
   return typeof value?.tail === 'string' && Array.isArray(value.parts) &&
-    value.parts.every(p => typeof p?.text === 'string' && (p.source == null || typeof p.source === 'string')) &&
+    value.parts.every(p => typeof p?.text === 'string' && (p.source == null || typeof p.source === 'string') && (p.reply == null || typeof p.reply === 'string')) &&
     Array.isArray(value.attachments) && value.attachments.every(a => {
       if (typeof a?.name !== 'string' || (a.type != null && typeof a.type !== 'string')) return false;
       if (a.path != null) return typeof a.path === 'string' && path.isAbsolute(a.path);
@@ -53,7 +53,7 @@ class DraftStore {
     if (!validId(id) || !this.tasks.get(id)) return; // a late edit after task removal
     if (!value) return this.clear(id);
     if (!validDraft(value)) throw Error('Unable to save this draft.');
-    if (!value.attachments.length && !value.tail.trim() && !value.parts.some(p => p.text.trim())) return this.clear(id);
+    if (!value.attachments.length && !value.tail.trim() && !value.parts.some(p => p.text.trim() || p.reply?.trim())) return this.clear(id);
 
     this.pending.delete(id);
     const file = path.join(this.dir, id + '.json');

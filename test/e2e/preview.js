@@ -138,20 +138,25 @@ async function drive(win) {
   await shot('4-markdown-dark');
   nativeTheme.themeSource = 'light';
   await inFrame(`!document.documentElement.classList.contains('dark') && document.querySelector('.mermaid svg') && true`);
-  // Quote a cell from the preview, then convert it to plain text.
+  // Reply to a cell of the preview: the box beside it names the file, and its chip does too.
   await inFrame(`(() => { const p = [...document.querySelectorAll('td')].find(td => td.textContent === 'DeepSeek-V3'); const rg = document.createRange(); rg.selectNodeContents(p); const s = getSelection(); s.removeAllRanges(); s.addRange(rg); document.dispatchEvent(new MouseEvent('mouseup')); return true; })()`);
   await waitFor(`document.querySelector('.ask-btn')`);
   await shot('5-quote-selection');
-  assert.equal(await js(`document.querySelector('.ask-btn').textContent`), 'Quote');
+  assert.equal(await js(`document.querySelector('.ask-btn').textContent`), 'Reply');
   await js(`document.querySelector('.ask-btn').click()`);
-  r.quoted = await js(`document.querySelector('#composer .draft-quote textarea').value`);
+  await waitFor(`document.activeElement?.matches('.reply-box textarea')`);
+  r.quoted = await js(`document.querySelector('.reply-box .rb-quote').textContent`);
   assert.equal(r.quoted, 'DeepSeek-V3');
-  assert.equal(await js(`document.querySelector('#composer .quote-source').textContent`), 'notes.md');
-  await js(`(() => { const t = document.querySelector('#composer [data-input]'); t.value = 'How does this compare with the other model?'; t.dispatchEvent(new Event('input')); })()`);
+  assert.equal(await js(`document.querySelector('.reply-box .rb-from').textContent`), 'notes.md');
+  await js(`(() => { const t = document.querySelector('.reply-box textarea'); t.value = 'How does this compare with the other model?'; t.dispatchEvent(new Event('input')); })()`);
   await shot('5-quote-source');
-  await js(`document.querySelector('#composer .quote-plain').click()`);
-  assert.equal(await js(`document.querySelector('#composer [data-input]').value`), r.quoted + '\n\nHow does this compare with the other model?');
-  await js(`(() => { const t = document.querySelector('#composer [data-input]'); t.value = ''; t.dispatchEvent(new Event('input')); })()`);
+  await js(`document.querySelector('.reply-box [data-add]').click()`);
+  assert.equal(await js(`document.querySelector('.reply-box')`), null);
+  assert.equal(await js(`document.querySelector('#composer .q-chip .q-src').textContent`), 'notes.md');
+  assert.equal(await js(`document.querySelector('#composer .q-chip .q-label').textContent`), 'How does this compare with the other model?');
+  await shot('5-quote-chip');
+  await js(`document.querySelector('#composer .q-chip .q-x').click()`);
+  assert.equal(await js(`document.querySelector('#composer .q-chip')`), null);
   // A link inside the Markdown opens the CSV in the pane.
   await inFrame(`(() => { [...document.querySelectorAll('a')].find(a => a.textContent === 'the data').click(); return true; })()`);
   r.csv = await inFrame(`document.querySelectorAll('table.grid tbody tr').length === 2 && [...document.querySelectorAll('table.grid th')].map(t => t.textContent).join('|') + ' / ' + document.querySelector('table.grid tbody td:nth-child(2)').textContent`);
@@ -255,14 +260,28 @@ async function drive(win) {
   assert.ok(Math.abs(r.quoteOffset[0]) <= 8 && r.quoteOffset[1] >= 0 && r.quoteOffset[1] <= 16, String(r.quoteOffset));
   await shot('8-quote-select');
   await js(`document.querySelector('.ask-btn').click()`);
-  await typeMore('First comment');
+  await waitFor(`document.activeElement?.matches('.reply-box textarea')`);
+  assert.equal(await js(`CSS.highlights.get('reply-quote')?.size`), 1, 'the quoted words stay marked');
+  await shot('8-reply-box');
+  await js(`(() => { const t = document.querySelector('.reply-box textarea'); t.value = 'First comment'; t.dispatchEvent(new Event('input')); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()`);
+  assert.equal(await js(`document.querySelector('.reply-box') === null && !CSS.highlights.get('reply-quote')`), true);
   const secondPart = await pick(-1);
   await waitFor(`document.querySelector('.ask-btn:not([hidden])')`);
   await js(`document.querySelector('.ask-btn').click()`);
-  await typeMore('Second comment');
-  const draft = `${quoted(firstPart)}\n\nFirst comment\n\n${quoted(secondPart)}\n\nSecond comment`;
-  assert.deepEqual(await js(`[...document.querySelectorAll('#composer .draft-editor textarea')].map(t => t.value)`),
-    [firstPart, 'First comment', secondPart, 'Second comment']);
+  // Written, then clicked away: kept as a chip, not lost.
+  await js(`(() => { const t = document.querySelector('.reply-box textarea'); t.value = 'Second commen'; t.dispatchEvent(new Event('input')); })()`);
+  await js(`document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
+  assert.equal(await js(`document.querySelector('.reply-box')`), null);
+  assert.deepEqual(await js(`[...document.querySelectorAll('#composer .q-label')].map(l => l.textContent)`), ['First comment', 'Second commen']);
+  // A chip opens its box again, above it.
+  await js(`document.querySelectorAll('#composer .q-open')[1].click()`);
+  await waitFor(`document.querySelector('.reply-box [data-remove]') && document.querySelector('#composer .q-chip.editing')`);
+  r.reopened = await js(`(() => { const b = document.querySelector('.reply-box').getBoundingClientRect(), c = document.querySelector('#composer .q-chip.editing').getBoundingClientRect(); return b.bottom <= c.top; })()`);
+  assert.equal(r.reopened, true);
+  await js(`(() => { const t = document.querySelector('.reply-box textarea'); t.value += 't'; t.dispatchEvent(new Event('input')); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()`);
+  await typeMore('And one more thing');
+  await shot('8-quote-chips');
+  const draft = `${quoted(firstPart)}\n\nFirst comment\n\n${quoted(secondPart)}\n\nSecond comment\n\nAnd one more thing`;
   assert.equal(await js(`document.querySelector('.ask-btn') === null && getSelection().toString() === ''`), true);
   // Escape only drops the selection: the app's own handler, which stops the agent, must not see it.
   await pick(-1);
@@ -277,6 +296,17 @@ async function drive(win) {
   assert.equal(sent, draft);
   r.quote = 'passed';
   await shot('8-quote-sent');
+  // Sent from the box at once: only that reply, the message box keeps what was typed.
+  const third = await pick(-1);
+  await waitFor(`document.querySelector('.ask-btn:not([hidden])')`);
+  await js(`document.querySelector('.ask-btn').click()`);
+  await typeMore('Still here');
+  await js(`(() => { const t = document.querySelector('.reply-box textarea'); t.focus(); t.value = 'Right away'; t.dispatchEvent(new Event('input')); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true })); })()`);
+  await waitFor(`document.querySelectorAll('#chat-timeline .ev.user blockquote').length === 3 && !document.querySelector('.reply-box')`);
+  await idle();
+  assert.equal(await js(`window.olympus.tasks.events('${chatId}').then(events => events.findLast(e => e.kind === 'user').text)`), `${quoted(third)}\n\nRight away`);
+  assert.equal(await js(`document.querySelector('#composer [data-input]').value`), 'Still here');
+  await js(`(() => { const t = document.querySelector('#composer [data-input]'); t.value = ''; t.dispatchEvent(new Event('input')); })()`);
 
   // 6. Export the Markdown document as PDF.
   await js(`[...document.querySelectorAll('#chat-timeline .artifact-card')].find(c => c.querySelector('.art-name')?.textContent === 'notes.md').click()`);

@@ -433,29 +433,35 @@ app.once('browser-window-created', (_e, win) => {
     await js(`(() => { const range = document.createRange(); range.selectNodeContents(document.querySelectorAll('#right-chat-timeline .ev.user .bubble')[1]); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range); })()`);
     await wait("document.querySelector('.ask-btn:not([hidden])')");
     await js("document.querySelector('.ask-btn').click()");
-    assert.equal(await js("document.querySelector('#right-composer .draft-quote textarea').value"), 'right hand chat');
+    await wait("document.activeElement?.matches('.reply-box textarea')");
+    await js("document.querySelector('.reply-box [data-add]').click()");
+    assert.equal(await js("document.querySelector('#right-composer .q-chip .q-label.q-only').textContent"), 'right hand chat');
     assert.equal(await js("document.querySelector('#right-composer [data-input]').value"), '');
+    assert.equal(await exists('#composer .q-chip'), false);
     await pickPane(left);
     assert.equal(await hasPencil(a), true, 'a quote alone is a draft');
     assert.equal(await hasPencil(b), false);
     await pickPane(right);
     assert.equal(await hasPencil(a), false);
     assert.equal(await js("document.querySelector('#composer [data-input]')?.value ?? null"), leftDraft);
-    await type('#right-composer .draft-quote textarea', 'Edited quote\nsecond line');
+    await click('#right-composer .q-open');
+    await wait("document.activeElement?.matches('.reply-box textarea')");
+    await js(`(() => { const t = document.querySelector('.reply-box textarea'); t.value = 'Edited reply\\nsecond line'; t.dispatchEvent(new Event('input'));
+      t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()`);
     await type(right, 'Right-hand reply');
     await switchTo(1);
     await wait('!' + el(right));
     const savedDraft = await js(`window.olympus.drafts.read('${a}')`);
-    assert.equal(savedDraft.parts.at(-1).text, 'Edited quote\nsecond line');
+    assert.deepEqual([savedDraft.parts.at(-1).text, savedDraft.parts.at(-1).reply], ['right hand chat', 'Edited reply\nsecond line']);
     assert.equal(savedDraft.tail, 'Right-hand reply');
     await switchTo(0);
-    await wait(el('#right-composer .draft-quote textarea'));
-    assert.equal(await js(el('#right-composer .draft-quote textarea') + '.value'), 'Edited quote\nsecond line');
+    await wait(el('#right-composer .q-chip'));
+    assert.equal(await js(el('#right-composer .q-label') + '.textContent'), 'Edited reply second line');
     assert.equal(await js(el(right) + '.value'), 'Right-hand reply');
     assert.equal(await js(el(left) + '.value'), leftDraft);
-    // Pasting while editing a quote must also return to that field and pane.
+    // Pasting into the right-hand box returns to that field and pane.
     await js(`(async () => {
-      const field = document.querySelector('#right-composer .draft-quote textarea');
+      const field = document.querySelector('#right-composer [data-input]');
       field.focus(); field.setSelectionRange(2, 5);
       const dt = new DataTransfer();
       const blob = await new Promise(done => document.createElement('canvas').toBlob(done));
@@ -467,10 +473,10 @@ app.once('browser-window-created', (_e, win) => {
     await wait(el('.image-zoom') + '?.textContent');
     await click('.image-preview [data-close]');
     await wait('!' + el('.image-preview'));
-    assert.deepEqual(await js(`[document.activeElement.matches('#right-composer .draft-quote textarea'),
+    assert.deepEqual(await js(`[document.activeElement.matches('#right-composer [data-input]'),
       document.activeElement.selectionStart, document.activeElement.selectionEnd]`), [true, 2, 5]);
-    await click('#right-composer .quote-remove');
-    assert.equal(await exists('#right-composer .draft-quote'), false);
+    await click('#right-composer .q-x');
+    assert.equal(await exists('#right-composer .q-chip'), false);
     assert.equal(await js(el(right) + '.value'), 'Right-hand reply');
     await type(right, '');
     await pickPane(left);

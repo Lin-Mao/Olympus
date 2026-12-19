@@ -1,4 +1,4 @@
-// Quote a selection into the composer in the same pane.
+// Reply to a selection: the box beside it (reply-box.js), for the composer in the same pane.
 import { quoteButton, uiIcon } from './preview.js';
 
 const GAP = 8;
@@ -58,8 +58,10 @@ export function quoteSelection() {
       btn.onclick = () => {
         const now = selected();
         hide();
+        if (!now) return;
+        const range = window.getSelection().rangeCount ? window.getSelection().getRangeAt(0).cloneRange() : null;
         window.getSelection().removeAllRanges();
-        if (now) now.list.dispatchEvent(new CustomEvent('olympus:quote', { bubbles: true, detail: now.text }));
+        now.list.dispatchEvent(new CustomEvent('olympus:quote', { bubbles: true, detail: { text: now.text, range, rect: now.line } }));
       };
       save = document.createElement('button');
       save.className = 'ask-btn memory-save';

@@ -10,7 +10,8 @@ import { mountMemory, memoryDialog, chatMemory, saveSelection, unfinishedMemory 
 import { mountProfile } from './profile.js';
 import { createLive, lasted } from './live.js';
 import { turnMarks } from './turn-marks.js';
-import { hasDraft, mountDraft } from './draft.js';
+import { hasDraft, mountDraft, chipText, normalize, fromText } from './draft.js';
+import { openReplyBox, closeReplyBox } from './reply-box.js';
 import { createDraftStorage } from './draft-storage.js';
 import { showImagePreview } from './image-preview.js';
 import { mountSessionTokens, tokensText } from './session-tokens.js';
@@ -153,6 +154,7 @@ function currentProject() {
 }
 
 function setView(v) {
+  closeReplyBox();
   const before = state.view;
   if (v !== before) artifacts.close();
   if (before === 'chat' && v !== 'chat') draftStorage.flush(workspace.activeChat());
@@ -940,7 +942,7 @@ function createChatPane(main, pane) {
       else state.drafts.delete(key);
       draftStorage.changed(key);
       paintActions(key);
-    });
+    }, (chip, el) => editReply(key, chip, el));
 
     let session = t || nc;
     const paintNotice = () => {
@@ -1157,7 +1159,6 @@ function createChatPane(main, pane) {
     $('.pending', root).onclick = (e) => { if (e.target.closest('[data-promote]')) send(true); };
     input.onkeydown = $('.draft-parts', root).onkeydown = (e) => {
       if (!e.target.matches('textarea') || e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
-      if (e.target.closest('.draft-quote') && !e.metaKey && !e.ctrlKey) return;
       e.preventDefault();
       if (!e.repeat) send(state.info.platform === 'darwin' ? e.metaKey : e.ctrlKey);
     };
@@ -1188,7 +1189,7 @@ function createChatPane(main, pane) {
     const p = !t && library.project(state.newConv.projectId);
     input.placeholder = busy ? 'Queue a message…' : p ? `New session in ${p.name}` : `Message ${who}…`;
     input.disabled = $('[data-attach]', root).disabled = sending.has(key);
-    for (const control of $$('.draft-parts textarea, .draft-parts button, .att-chip button', root)) control.disabled = input.disabled;
+    for (const control of $$('.draft-parts button, .att-chip button', root)) control.disabled = input.disabled;
     paintContext(root, t);
     const pend = $('.pending', root);
     const items = t?.pending || [];
@@ -1224,8 +1225,9 @@ function createChatPane(main, pane) {
       renderAttachChips(key);
       $('#composer [data-memory]').classList.toggle('has-choice', state.memoryPicks.has(key));
     } else {
-      const { parts = [], tail = '' } = state.drafts.get(key) || {};
-      state.drafts.set(key, { parts: [{ text: msg.text }, ...parts], tail });
+      const { parts, tail } = normalize(state.drafts.get(key));
+      const back = fromText(msg.text);
+      state.drafts.set(key, { parts: [...back.parts, ...parts], tail: [back.rest, tail].filter(s => s.trim()).join('\n\n') });
     }
     draftStorage.changed(key, true);
   }
@@ -1349,12 +1351,53 @@ function createChatPane(main, pane) {
     const task = state.tasks.get(selected);
     if (task) saveSelection({ task, ...e.detail, modal, toast, project: library.project(task.projectId) });
   });
-  main.addEventListener('olympus:quote', (e) => quoteIntoComposer(e.detail));
-  function quoteIntoComposer(text, item) {
+  main.addEventListener('olympus:quote', (e) => quoteIntoComposer(e.detail.text, null, e.detail));
+  // Reply to a passage of the conversation or of a document, in a box beside it. at: { range, rect }.
+  function quoteIntoComposer(text, item, at = {}) {
     const input = $('#composer [data-input]');
     if (!input || input.disabled) return;
-    const where = item ? (item.rel.startsWith('__inline/') ? item.title : item.rel) : '';
-    editor.append(text, where);
+    const key = composerKey();
+    const source = item ? (item.rel.startsWith('__inline/') ? item.title : item.rel) : '';
+    const range = at.range;
+    // The draft it belongs to, also if another session is shown by the time the box closes.
+    const box = editor;
+    openReplyBox({
+      quote: text, source, range, toast, ...replyTarget(key),
+      anchor: () => (range?.startContainer.isConnected ? range.getBoundingClientRect() : at.rect),
+      add: reply => box.add(text, source, reply),
+      send: reply => sendReply(key, { text, source, reply }),
+    });
+  }
+  function replyTarget(key) {
+    const t = state.tasks.get(key);
+    return { agent: agentLabel(t ? t.agent : state.newConv.agent), canSend: !!t, busy: isBusy(t) };
+  }
+  // A chip in the message box, opened again from where it is.
+  function editReply(key, chip, el) {
+    const box = editor;
+    openReplyBox({
+      quote: chip.text, source: chip.source, reply: chip.reply, chip: el, toast, ...replyTarget(key),
+      anchor: () => (el.isConnected ? el.getBoundingClientRect() : null),
+      keep: reply => box.update(chip, reply),
+      remove: () => { box.remove(chip); draftField()?.focus({ preventScroll: true }); },
+      send: async reply => {
+        const ok = await sendReply(key, { ...chip, reply });
+        if (ok) box.remove(chip);
+        return ok;
+      },
+    });
+  }
+  // Just this reply. What else is in the message box stays there. A busy session queues it.
+  async function sendReply(key, chip) {
+    const t = state.tasks.get(key);
+    if (!t || sending.has(key)) return false;
+    const busy = isBusy(t);
+    if (!busy) justSent.add(key);
+    const r = await attempt(() => api.tasks.send(t.id, chipText(chip), []));
+    if (!r || r.status === 'queued') justSent.delete(key);
+    if (r && busy) toast('Queued. It is sent when the current turn ends.');
+    refreshComposer(key);
+    return !!r;
   }
 
   // ---------- timeline ----------

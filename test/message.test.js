@@ -24,32 +24,34 @@ test('quoted lines in a sent message look like a quote and everything stays esca
 test('draft quotes serialize in order and preserve blank lines, file attribution and plain text', async () => {
   const { draftText } = await import('../src/renderer/draft.js');
   const parts = [
-    { text: 'Existing draft' },
-    { quote: true, text: 'one\n\n<two>', source: 'paper.md' },
-    { text: 'My first reply' },
-    { quote: true, text: 'three' },
+    { quote: true, text: 'one\n\n<two>', source: 'paper.md', reply: 'My first reply' },
+    { quote: true, text: 'three', reply: '' },
   ];
   assert.equal(draftText({ parts, tail: 'My second reply' }),
-    'Existing draft\n\nIn paper.md:\n> one\n>\n> <two>\n\nMy first reply\n\n> three\n\nMy second reply');
+    'In paper.md:\n> one\n>\n> <two>\n\nMy first reply\n\n> three\n\nMy second reply');
   assert.equal(draftText({ parts: [{ quote: true, text: '   ', source: 'paper.md' }], tail: ' ok ' }), 'ok');
   assert.equal(draftText({ tail: 'literal > sign\n> manual quote' }), 'literal > sign\n> manual quote');
 });
 
-test('removing a draft quote preserves replies and conversion drops only the quoting syntax', async () => {
-  const { draftText, unwrapQuote } = await import('../src/renderer/draft.js');
-  const draft = { parts: [
+test('drafts saved before chips become chips, and a queued message taken back does too', async () => {
+  const { draftText, normalize, fromText } = await import('../src/renderer/draft.js');
+  const old = { parts: [
+    { text: 'Existing draft' },
     { quote: true, text: 'first' }, { text: 'answer one' },
     { quote: true, text: 'second', source: 'notes.md' }, { text: 'answer two' },
     { quote: true, text: 'third' },
   ], tail: 'last' };
-  const removed = unwrapQuote(draft, 2, false);
-  assert.equal(draftText(removed), '> first\n\nanswer one\n\nanswer two\n\n> third\n\nlast');
-  const plain = unwrapQuote(draft, 2, true);
-  assert.equal(draftText(plain), '> first\n\nanswer one\n\nsecond\n\nanswer two\n\n> third\n\nlast');
-  const end = unwrapQuote({ parts: [{ quote: true, text: 'discard' }], tail: 'reply' }, 0, false);
-  assert.deepEqual(end, { parts: [], tail: 'reply' });
-  assert.equal(unwrapQuote(draft, 4, true).tail, 'answer two\n\nthird\n\nlast');
-  assert.equal(draft.parts.length, 5);
+  const now = normalize(old);
+  assert.deepEqual(now.parts.map(c => [c.text, c.source, c.reply]), [['first', undefined, 'answer one'], ['second', 'notes.md', 'answer two'], ['third', undefined, '']]);
+  assert.equal(now.tail, 'Existing draft\n\nlast');
+  assert.equal(old.parts.length, 6, 'the saved draft is left as it was');
+  const sent = draftText(now);
+  assert.equal(sent, '> first\n\nanswer one\n\nIn notes.md:\n> second\n\nanswer two\n\n> third\n\nExisting draft\n\nlast');
+  const back = fromText('Before\n\n' + sent);
+  assert.equal(back.rest, 'Before');
+  assert.deepEqual(back.parts.map(c => [c.text, c.source, c.reply]), [['first', undefined, 'answer one'], ['second', 'notes.md', 'answer two'], ['third', undefined, 'Existing draft\n\nlast']]);
+  assert.equal(draftText({ parts: back.parts, tail: back.rest }), sent + '\n\nBefore');
+  assert.deepEqual(fromText('In notes.md: not a quote'), { parts: [], rest: 'In notes.md: not a quote' });
 });
 
 test('lists keep the numbers they were written with, and the lists under them', async () => {

@@ -24,6 +24,7 @@ const LINES = {
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Zm0 0v5h5"/>',
   pin: '<path d="m15 3 6 6-3 1-5 5-1 5-8-8 5-1 5-5Zm-7 13-5 5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  reply: '<path d="M10 5 4 11l6 6M4 11h9a7 7 0 0 1 7 7v1"/>',
   panes: '<rect x="1" y="4" width="9" height="16" rx="1.8"/><rect x="14" y="4" width="9" height="16" rx="1.8"/>',
   rail: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 4v16"/>',
   panel: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14.5 4v16h3.5a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3z"/>',
@@ -59,7 +60,8 @@ export const uiIcon = (name, cls = '') => `<svg class="ui-ico ${cls}" viewBox="0
 export function quoteButton() {
   const button = document.createElement('button');
   button.className = 'ask-btn';
-  button.innerHTML = `${uiIcon('quote')}Quote`;
+  button.innerHTML = `Reply${uiIcon('reply')}`;
+  button.title = 'Reply to this';
   button.onmousedown = e => e.preventDefault(); // preserve the selection
   return button;
 }
@@ -336,7 +338,9 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
       const r = e.data.rect;
       if (![r.x, r.y, r.w, r.h].every(Number.isFinite) || !fr.width || !fr.height) return;
       askBtn = quoteButton();
-      askBtn.onclick = () => { const it = current(); hideAsk(); onAsk(text, it); };
+      // Where it is on screen, for the reply box. The page scrolls on its own, so this is where it was.
+      const at = { left: fr.left + r.x, top: fr.top + r.y, right: fr.left + r.x + r.w, bottom: fr.top + r.y + r.h };
+      askBtn.onclick = () => { const it = current(); hideAsk(); onAsk(text, it, at); };
       document.body.appendChild(askBtn);
       const { width, height } = askBtn.getBoundingClientRect();
       const left = fr.left + r.x + (r.w - width) / 2;
