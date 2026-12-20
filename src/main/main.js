@@ -107,27 +107,41 @@ function createWindow({ front = app.isPackaged && !background } = {}) {
     if (details.isMainFrame && !details.isSameDocument) { quickAsk.discard(); forgetLinks(); if (live?.watching) live.watch(false); }
   });
   const page = win;
-  let crashedAt = 0;
+  const index = path.join(__dirname, '..', 'renderer', 'index.html');
+  let loadedAt = 0, crashes = 0, retry = null, stopped = false;
+  const reopen = () => {
+    clearTimeout(retry);
+    stopped = false;
+    loadedAt = Date.now();
+    if (!page.isDestroyed()) page.loadFile(index);
+  };
   win.webContents.on('render-process-gone', (_event, { reason }) => {
     quickAsk.discard();
     if (live?.watching) live.watch(false);
-    if (reason === 'clean-exit') return;
+    if (reason === 'clean-exit' || page.isDestroyed()) return;
     console.error('window:', reason);
-    // Sessions and terminals run in this process, so a fresh page picks up where they are.
-    // Not when it keeps crashing.
-    const again = Date.now() - crashedAt < 10000;
-    crashedAt = Date.now();
-    if (!again) setImmediate(() => { if (!page.isDestroyed()) page.webContents.reload(); });
+    // Sessions and terminals run in this process, so a fresh page picks up where they are. A page that
+    // stops again soon after is not loaded again at once: a plain page says so, and the window tries
+    // again later, a little later each time.
+    crashes = Date.now() - loadedAt < 10000 ? crashes + 1 : 0;
+    if (!crashes) return setImmediate(reopen);
+    const secs = Math.min(30 * 2 ** (crashes - 1), 600);
+    clearTimeout(retry);
+    retry = setTimeout(reopen, secs * 1000);
+    stopped = true;
+    setImmediate(() => { if (!page.isDestroyed()) page.loadFile(path.join(__dirname, '..', 'renderer', 'stopped.html'), { query: { wait: String(secs) } }); });
   });
-  win.on('closed', () => { quickAsk.discard(); forgetLinks(); if (live?.watching) live.watch(false); });
+  win.on('closed', () => { clearTimeout(retry); quickAsk.discard(); forgetLinks(); if (live?.watching) live.watch(false); });
   preview.guardFrames(win.webContents, (url) => shell.openExternal(url));
-  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  win.loadFile(index);
   // Links in agent output open in the default browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  // "Reload now" on the page shown after repeated crashes.
+  win.webContents.on('did-navigate-in-page', (_e, url) => { if (stopped && url.endsWith('#reload')) reopen(); });
 }
 
 function handle(channel, fn) {

@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- Shown in the window when its page stopped twice in a row (main.js). The main process loads the
+     page again later on its own, or at once on "Reload now". -->
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Olympus</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; height: 100vh; display: grid; place-items: center; background: #fff; color: #3b3f47;
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; -webkit-app-region: drag; }
+  div { max-width: 440px; padding: 24px; text-align: center; }
+  a { color: #3a5bd9; -webkit-app-region: no-drag; }
+  @media (prefers-color-scheme: dark) { body { background: #15171c; color: #c9ccd3; } a { color: #9db4ff; } }
+</style>
+<div>
+  <p style="font-weight: 600">The Olympus window stopped twice in a row.</p>
+  <p>Conversations and terminals keep running. The window tries again <span id="wait">soon</span>.</p>
+  <p><a href="#reload">Reload now</a></p>
+</div>
+<script>
+  const secs = Number(new URLSearchParams(location.search).get('wait'));
+  if (secs > 0) document.getElementById('wait').textContent = 'in ' + (secs >= 60 ? Math.round(secs / 60) + (secs >= 120 ? ' minutes' : ' minute') : secs + ' seconds');
+</script>
