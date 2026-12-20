@@ -35,6 +35,14 @@ fs.writeFileSync(path.join(tmp, 'data', 'settings.json'), JSON.stringify({
   claudePath: path.join(__dirname, 'bin/claude'), codexPath: path.join(__dirname, 'bin/codex'),
 }));
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+// Whatever runs the real Claude Code here (Quick Ask) talks to the local stand-in for the API, never to
+// the real one: it answers, so asking, stopping and saving can be tried.
+{
+  const port = 41000 + (process.pid % 2000);
+  Object.assign(process.env, { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, ANTHROPIC_API_KEY: 'sk-ant-fake', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    DISABLE_AUTOUPDATER: '1', HTTPS_PROXY: '', HTTP_PROXY: '', NO_PROXY: '127.0.0.1,localhost' });
+  require('./fake-anthropic').start(port).catch((err) => console.error('stand-in API:', err.message));
+}
 // Nothing here may open a window in front of you: native dialogs, Finder, the browser and the Trash
 // answer at once in this process.
 {
@@ -339,7 +347,8 @@ app.once('browser-window-created', (_e, win) => {
     async goFocus() {
       const go = { memory: [`$('[data-view=settings]').click()`, `$('[data-tab=Memory]')?.click()`], settings: [`$('[data-view=settings]').click()`],
         notes: [`$('[data-view=notes]').click()`], artifacts: [`$('[data-view=artifacts]').click()`], live: [`$('[data-view=live]').click()`],
-        projects: [`$('#session-list .all-projects')?.click()`] }[FOCUS] || [];
+        projects: [`$('#session-list .all-projects')?.click()`],
+        quick: [`if (!$('#quick-ask[open]')) ($('#quick-resume')?.offsetWidth ? $('#quick-resume') : $('#quick-open'))?.click()`] }[FOCUS] || [];
       for (const step of go) { await js(step); await sleep(150); }
       return FOCUS;
     },
@@ -489,6 +498,7 @@ app.once('browser-window-created', (_e, win) => {
         for (const k of drafts.keys()) drafts.set(k, null);   // what was known is unknown now
       }
     }
+    if (FOCUS === 'quick') console.log('QUICK', JSON.stringify(await js(`return { asked: all('#quick-ask .quick-question').length, answered: all('#quick-ask .md').length, saved: (await api.tasks.list()).length }`)));
     if (memory.length > 2) {
       const [first, last] = [memory[1], memory.at(-1)];   // after the first hundred steps have warmed it up
       console.log('MEMORY', JSON.stringify(memory));
