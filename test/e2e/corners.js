@@ -161,9 +161,24 @@ app.once('browser-window-created', (_e, win) => {
     assert.equal(liveMonitor.watching, await js(`return !!$('#view-live.active')`), 'watching follows the new page');
     if (liveMonitor.watching) await js(`$('.rail-btn[data-view="chat"]')?.click()`);
 
+    // ---- A folder typed by hand in Settings: a relative one is refused with the reason, not "Saved"
+    await js(`$('.rail-btn[data-view="settings"]').click()`);
+    await wait(`$('#view-settings.active [data-k=taskRoot]')`);
+    const root0 = await js(`return (await api.settings.get()).taskRoot`);
+    await js(`const f = $('[data-k=taskRoot]'); f.value = '1e9'; f.dispatchEvent(new Event('change'))`);
+    await wait(`/full path/.test($('#toast').textContent)`);
+    await sleep(300);
+    assert.doesNotMatch(await js(`return $('#toast').textContent`), /^Saved/);
+    assert.equal(await js(`return (await api.settings.get()).taskRoot`), root0);
+    assert.equal(await js(`return $('[data-k=taskRoot]').value`), '1e9', 'the text stays to be corrected');
+    await js(`const f = $('[data-k=taskRoot]'); f.value = ${JSON.stringify(' ' + root0 + ' ')}; f.dispatchEvent(new Event('change'))`);
+    await wait(`$('#toast').textContent.startsWith('Saved') && $('[data-k=taskRoot]').value === ${JSON.stringify(root0)}`);
+    await js(`$('.rail-btn[data-view="settings"]').click()`);
+    await js(`$('[data-project="p1"] [data-action=workspace]')?.click()`);
+
     await shot('corners');
     assert.deepEqual(errors, []);
-    console.log('Corners: New session before the shell answered, a stale drag, Escape over the reply box and panels, the model menu, a message that could not be kept, and Live across a reload passed.');
+    console.log('Corners: New session before the shell answered, a stale drag, Escape over the reply box and panels, the model menu, a message that could not be kept, Live across a reload, and a relative folder in Settings passed.');
   }
   wc.once('did-finish-load', () => run().then(() => app.exit(0), (err) => { console.error(err); console.error('PAGE', errors); shot('corners-failed').finally(() => app.exit(1)); }));
 });

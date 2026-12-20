@@ -2201,7 +2201,8 @@ async function renderSettings() {
     const patch = {};
     $$('[data-k]', main).forEach((el) => { patch[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value; });
     const previous = state.settings;
-    state.settings = await attempt(() => api.settings.set(patch)) || previous;
+    const saved = await attempt(() => api.settings.set(patch));
+    state.settings = saved || previous;
     $('#settings-worktree-help', main).textContent = worktreeHelp[state.settings.worktreeMode];
     const { defaultAgent, defaultAutonomy } = state.settings;
     if (defaultAgent !== previous.defaultAgent) localStorage.removeItem('olympus.provider');
@@ -2209,13 +2210,15 @@ async function renderSettings() {
       if (defaultAgent !== previous.defaultAgent && !draft.model) draft.agent = defaultAgent;
       if (draft.autonomy === previous.defaultAutonomy) draft.autonomy = defaultAutonomy;
     }
+    return !!saved;
   };
-  $$('[data-k]', main).forEach((el) => { el.onchange = async () => { await save(); toast('Saved'); if (el.dataset.k.endsWith('Path')) renderSettings(); }; });
+  // A refused value stays in its field with the reason, to be corrected. A folder shows as it was saved (~ expanded).
+  $$('[data-k]', main).forEach((el) => { el.onchange = async () => { if (!await save()) return; toast('Saved'); if (/Path$|Root$/.test(el.dataset.k)) renderSettings(); }; });
   for (const b of $$('[data-folder-for]', main)) b.onclick = async (e) => {
     e.preventDefault();
     const field = $(`[data-k="${b.dataset.folderFor}"]`, main);
     const p = await attempt(() => api.pickFolder(field.value || field.placeholder || undefined));
-    if (p) { field.value = p; await save(); toast('Saved'); }
+    if (p) { field.value = p; if (await save()) toast('Saved'); }
   };
 }
 

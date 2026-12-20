@@ -27,9 +27,22 @@ const DEFAULTS = {
   codexModel: '',
 };
 
+// A folder typed by hand: ~ is the home folder. Anything else must be a full path, since a relative one
+// would depend on where Olympus was started (/ for the app).
+function folder(value) {
+  const v = typeof value === 'string' ? value.trim() : value;
+  if (v === '~') return os.homedir();
+  return typeof v === 'string' && v.startsWith('~/') ? path.join(os.homedir(), v.slice(2)) : v;
+}
+const FOLDERS = { taskRoot: 'The location for session files', notesRoot: 'The notes folder' };
+
 // The same bounds for what is saved and for what is read: a file edited by hand or written by an older
 // version must not leave, say, no slot for any session to run in.
 function normalize(data, defaults) {
+  for (const k of Object.keys(FOLDERS)) {
+    data[k] = folder(data[k]);
+    if (typeof data[k] === 'string' && data[k] && !path.isAbsolute(data[k])) data[k] = defaults[k];
+  }
   data.worktreeMode = worktreeMode(data.worktreeMode);
   data.defaultAutonomy = normalizeLevel(data.defaultAutonomy);
   data.maxParallel = Math.max(1, Math.min(16, parseInt(data.maxParallel, 10) || 3));
@@ -54,6 +67,10 @@ class Settings {
   }
   get() { return { ...this.data }; }
   set(patch) {
+    for (const [k, what] of Object.entries(FOLDERS)) {
+      const v = folder(patch?.[k]);
+      if (typeof v === 'string' && v && !path.isAbsolute(v)) throw new Error(`${what} must be a full path, such as ${path.join(os.homedir(), 'Olympus')}.`);
+    }
     for (const k of Object.keys(patch || {})) if (k in DEFAULTS) this.data[k] = patch[k];
     normalize(this.data, this.defaults);
     fs.mkdirSync(path.dirname(this.file), { recursive: true });

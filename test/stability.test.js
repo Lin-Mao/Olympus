@@ -884,6 +884,30 @@ test('Codex: a command it no longer runs, though it never said it ended, stops c
   assert.equal(s.background, false);
 });
 
+test('folders in settings are full paths, so where Olympus was started does not decide where sessions go', (t) => {
+  const { Settings, notesFolder } = require('../src/main/settings');
+  const os = require('node:os');
+  const dir = temp(t);
+  const settings = new Settings(dir);
+  const before = settings.get().taskRoot;
+  // As a person might type them: a relative name, or text pasted with a space in front.
+  for (const value of ['1e9', 'Olympus/sessions', './here', '~user/x']) {
+    assert.throws(() => settings.set({ taskRoot: value, maxParallel: 5 }), /must be a full path/);
+    assert.equal(settings.get().taskRoot, before);
+    assert.throws(() => settings.set({ notesRoot: value }), /notes folder must be a full path/);
+  }
+  assert.equal(settings.get().maxParallel, 3, 'nothing of a refused change is kept');
+  assert.equal(settings.set({ taskRoot: '  ~/Work/Olympus ' }).taskRoot, path.join(os.homedir(), 'Work/Olympus'));
+  assert.equal(settings.set({ notesRoot: '~' }).notesRoot, os.homedir());
+  assert.equal(settings.set({ notesRoot: '' }).notesRoot, '');
+  assert.equal(notesFolder(settings.get()), path.join(os.homedir(), 'Work/Olympus', 'Notes'));
+  // A file that already holds a relative folder falls back to the default.
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ taskRoot: 'relative/sessions', notesRoot: 'notes' }));
+  const loaded = new Settings(dir).get();
+  assert.ok(path.isAbsolute(loaded.taskRoot));
+  assert.equal(loaded.notesRoot, '');
+});
+
 test('a settings file edited by hand or by an older version cannot leave sessions without a slot', async (t) => {
   const { Settings } = require('../src/main/settings');
   const dir = temp(t);
