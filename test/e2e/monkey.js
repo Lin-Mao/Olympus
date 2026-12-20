@@ -15,6 +15,8 @@ const keepGoing = process.argv.includes('--keep-going');
 // --focus=memory|notes|projects|artifacts|live|settings: stay mostly on that page and try everything there.
 const FOCUS = arg('focus', '');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-monkey-'));
+// What is in the folder it was started from: nothing typed into a field may make files there.
+const startedIn = new Set(fs.readdirSync(process.cwd()));
 const out = path.resolve(arg('out', path.join(tmp, 'out')));
 fs.mkdirSync(out, { recursive: true });
 app.setPath('userData', path.join(tmp, 'data'));
@@ -504,6 +506,8 @@ app.once('browser-window-created', (_e, win) => {
       console.log('MEMORY', JSON.stringify(memory));
       if (last.listeners > first.listeners * 1.6 + 100) { failures++; console.log(`listeners grew from ${first.listeners} to ${last.listeners}`); }
     }
+    const strays = fs.readdirSync(process.cwd()).filter((n) => !startedIn.has(n));
+    if (strays.length) { failures++; console.log(`new in ${process.cwd()}: ${strays.join(', ')}`); }
     console.log(failures ? `MONKEY: ${failures} failure(s), seed ${SEED}` : `MONKEY: ${STEPS} steps passed, seed ${SEED}`);
   }
   wc.once('did-finish-load', () => run().then(() => app.exit(failures ? 1 : 0), (err) => { console.error(err); app.exit(2); }));
