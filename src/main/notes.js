@@ -19,7 +19,8 @@ const same = (a, b) => a.normalize('NFC').toLowerCase() === b.normalize('NFC').t
 
 // A title is also a file name, so it cannot hold every character or be of any length.
 function cleanTitle(value) {
-  let s = String(value || '').replace(/[\x00-\x1f]+/g, ' ').replace(/[/\\:]/g, '-').replace(/\s+/g, ' ').replace(/^[.\s]+/, '').trim();
+  // Invisible marks would name a note that looks empty, or show its letters out of order (titles.js).
+  let s = String(value || '').replace(/[\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, '').replace(/[\x00-\x1f]+/g, ' ').replace(/[/\\:]/g, '-').replace(/\s+/g, ' ').replace(/^[.\s]+/, '').trim();
   while (Buffer.byteLength(s) > 200) s = [...s].slice(0, -1).join('');
   return s.trim() || 'Untitled';
 }

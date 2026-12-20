@@ -25,6 +25,8 @@ test('a note is a file named after its title, and untouched new notes are not ke
   assert.deepEqual([row.title, row.projectId, row.left, row.brief], ['Untitled', 'p1', 2, 'Plan']);
   assert.equal(notes.rename(a, 'Ideas: a/b'), 'Ideas- a-b');
   assert.equal(notes.rename(a, 'ideas- A-b'), 'ideas- A-b', 'only the case changes');
+  assert.equal(notes.rename(a, '\u200B\u202E'), 'Untitled', 'invisible marks alone are no name');
+  assert.equal(notes.rename(a, 'ideas- \u202EA-b'), 'ideas- A-b');
   assert.equal(fs.readFileSync(path.join(dir, 'ideas- A-b.md'), 'utf8').slice(0, 6), '# Plan');
   const left = notes.create();
   const again = make();   // quit without closing it
