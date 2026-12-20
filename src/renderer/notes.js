@@ -126,11 +126,17 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
     const text = doc.state.doc.toString();
     doc.saving = api.notes.write(doc.id, text, doc.base).then((r) => {
       doc.base = r.hash;
+      if (doc.failed) { doc.failed = 0; toast(`“${doc.title}” is saved now.`); }
       if (r.other) toast(`This note was also changed by another program. That version is in “${r.other}”.`);
       if (r.restored) toast(`“${doc.title}” was removed by another program while you wrote in it. What you wrote is kept in it again.`);
     }, (err) => {
-      doc.dirty = true;   // kept here, and tried again with the next change
-      toast(`Could not save “${doc.title}”. ${err.message}`, true);
+      doc.dirty = true;   // kept here
+      // Said once. A folder that was away for a moment (a disk taken out, a sync) is back before you
+      // write again, and what you wrote would wait for that: tried again by itself, for some ten minutes.
+      doc.failed = (doc.failed || 0) + 1;
+      if (doc.failed === 1) toast(`Could not save “${doc.title}”. ${err.message}`, true);
+      clearTimeout(doc.timer);
+      if (doc.failed <= 24) doc.timer = setTimeout(() => { if (docs.get(doc.id) === doc && doc.dirty) save(doc); }, Math.min(30000, 3000 * doc.failed));
     }).finally(() => { doc.saving = null; });
     return doc.saving;
   }

@@ -529,6 +529,32 @@ app.once('browser-window-created', (_e, win) => {
     await until(() => read('读书 list.md') === saved, 'fences: put back');
   }
 
+  // The notes folder cannot be written for a while (a disk taken out, a sync that stopped), then can again.
+  // What was written meanwhile is said not to be saved, once, and is saved by itself when it can be.
+  async function checkAway() {
+    const id = await js(`const n = await api.notes.create(null, 'Away', null); const id = n?.id || n; await api.notes.write(id, 'first\\n', null); return id;`);
+    await js("$('.rail-btn[data-view=\"notes\"]').click()");
+    await wait(row('Away'));
+    await js(`${row('Away')}.click()`);
+    await wait(`$('${PAGE} .note-title').value === 'Away' && $('${PAGE} .cm-content')`);
+    await js(`const v = (await import('@codemirror/view')).EditorView.findFromDOM($('${PAGE} .cm-editor')); v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } });`);
+    const file = path.join(folder, 'Away.md');
+    fs.chmodSync(folder, 0o555);
+    try {
+      await type('written while it could not be saved');
+      await wait(`$('#toast.show')?.textContent.startsWith('Could not save “Away”')`);
+      assert.equal(fs.readFileSync(file, 'utf8'), 'first\n');
+      await type(' and more');
+      await sleep(2600);
+      assert.equal(fs.readFileSync(file, 'utf8'), 'first\n');
+    } finally { fs.chmodSync(folder, 0o755); }
+    // Nothing more is typed: it is saved all the same, and says so.
+    for (let i = 0; i < 150 && fs.readFileSync(file, 'utf8') === 'first\n'; i++) await sleep(100);   // it tries again after some seconds
+    assert.equal(fs.readFileSync(file, 'utf8'), 'first\nwritten while it could not be saved and more', 'saved by itself once the folder could be written');
+    await wait(`$('#toast.show')?.textContent === '“Away” is saved now.'`);
+    await js(`await api.notes.remove(${JSON.stringify(id)})`);
+  }
+
   async function checkHeadingColors() {
     const text = [
       '# MSIC', '## 重要概念', '### Sonic 的 IR 分两层', '使用 **graph op** 和 `kernel op`。',
@@ -887,6 +913,7 @@ app.once('browser-window-created', (_e, win) => {
     await checkTables();
     await checkHeadingColors();
     await checkLinks(task, own);
+    await checkAway();
     // Let the test shell's native exit callback finish before Electron tears down Node.
     await js("for (const t of await api.terms.list()) if (!t.exited) api.terms.write(t.id, 'exit\\n')");
     await wait("(await api.terms.list()).every(t => t.exited)");

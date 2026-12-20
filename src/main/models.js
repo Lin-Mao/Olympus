@@ -86,6 +86,25 @@ function mapCodex(list) {
   });
 }
 
+// The file is only a copy of what the programs said, kept for a quick start. Whatever in it is of
+// another shape (cut short, edited, from another version) is left out and asked for again: a copy must
+// never keep Olympus from starting.
+function soundCatalog(saved) {
+  const cache = {};
+  for (const agent of ['claude', 'codex']) {
+    const c = saved && typeof saved === 'object' ? saved[agent] : null;
+    if (!c || typeof c !== 'object' || !Array.isArray(c.models)) continue;
+    const models = c.models.filter((m) => m && typeof m === 'object' && typeof m.id === 'string').map((m) => ({
+      ...m,
+      name: typeof m.name === 'string' && m.name ? m.name : m.id || 'Default',
+      efforts: Array.isArray(m.efforts) ? m.efforts.filter((e) => typeof e === 'string') : [],
+      ...(m.speeds === undefined || Array.isArray(m.speeds) ? {} : { speeds: undefined }),
+    }));
+    if (models.length) cache[agent] = { ...c, agent, models, at: Number(c.at) || 0 };
+  }
+  return cache;
+}
+
 class ModelCatalog {
   constructor({ dataDir, getEnv, resolveAgents, settings, claudeQuery, codexRpcFactory } = {}) {
     this.file = dataDir ? path.join(dataDir, 'model-catalog.json') : null;
@@ -96,7 +115,7 @@ class ModelCatalog {
     this.codexRpcFactory = codexRpcFactory || ((bin, o) => new CodexRpc(bin, o));
     this.cache = {};
     this.inflight = {};
-    try { if (this.file) this.cache = JSON.parse(fs.readFileSync(this.file, 'utf8')) || {}; } catch { /* first run */ }
+    try { if (this.file) this.cache = soundCatalog(JSON.parse(fs.readFileSync(this.file, 'utf8'))); } catch { /* first run */ }
     // Older catalogs retained only the first speed. Refresh on first use, keeping an offline fallback.
     for (const catalog of Object.values(this.cache)) {
       for (const model of catalog.models || []) {
