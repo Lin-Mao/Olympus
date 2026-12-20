@@ -38,6 +38,7 @@ async function call(channel, ...args) {
 }
 
 function on(channel, fn) {
+  if (typeof fn !== 'function') return () => {};
   const listener = (_e, ...args) => fn(...args);
   ipcRenderer.on(channel, listener);
   return () => ipcRenderer.removeListener(channel, listener);

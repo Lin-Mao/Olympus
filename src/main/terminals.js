@@ -140,11 +140,17 @@ class TerminalManager extends EventEmitter {
     return info;
   }
 
-  write(id, data) { const t = this.terms.get(id); if (t && !t.info.exited) t.proc.write(data); }
+  // Sent without waiting for an answer, so an error here would have nobody to go to: only text is written.
+  write(id, data) {
+    const t = this.terms.get(id);
+    if (!t || t.info.exited || typeof data !== 'string') return;
+    try { t.proc.write(data); } catch { /* exited meanwhile */ }
+  }
 
   resize(id, cols, rows) {
     const t = this.terms.get(id);
-    if (t && !t.info.exited && cols > 0 && rows > 0) { try { t.proc.resize(cols, rows); Object.assign(t, { cols, rows }); } catch { /* exited */ } }
+    const size = (n) => Number.isInteger(n) && n > 0 && n <= 2000;
+    if (t && !t.info.exited && size(cols) && size(rows)) { try { t.proc.resize(cols, rows); Object.assign(t, { cols, rows }); } catch { /* exited */ } }
   }
 
   close(id) {

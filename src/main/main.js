@@ -252,8 +252,13 @@ app.whenReady().then(async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], defaultPath });
     return r.canceled ? null : r.filePaths[0];
   });
-  handle('shell:open', (p) => shell.openPath(p));
-  handle('shell:reveal', (p) => { shell.showItemInFolder(p); return true; });
+  // A full path only. A relative one would be looked for where the app was started, which is / once installed.
+  const fullPath = (p) => {
+    if (typeof p !== 'string' || !path.isAbsolute(p) || p.includes('\0')) throw Error('This is not the full path of a file.');
+    return p;
+  };
+  handle('shell:open', (p) => shell.openPath(fullPath(p)));
+  handle('shell:reveal', (p) => { shell.showItemInFolder(fullPath(p)); return true; });
 
   // Projects and local session metadata
   handle('projects:list', () => tasks.projects.items);
@@ -354,7 +359,11 @@ app.whenReady().then(async () => {
   const thumbs = new Thumbs({ tasks, artifacts: tasks.artifacts });
   handle('preview:bytes', (id, rel, v) => preview.imageBytes({ tasks, artifacts: tasks.artifacts }, id, rel, v));
   handle('clipboard:image', (png) => {
-    const image = nativeImage.createFromBuffer(Buffer.from(png));
+    // Bytes, and no more than a picture is: anything else that has a length would be given a buffer of
+    // that length, and a length of a thousand million ends the app.
+    const bytes = png instanceof ArrayBuffer ? new Uint8Array(png) : png;
+    if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > 256 * 1024 * 1024) throw Error('This image could not be copied.');
+    const image = nativeImage.createFromBuffer(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length));
     if (image.isEmpty()) throw Error('This image could not be copied.');
     clipboard.writeImage(image);
   });
