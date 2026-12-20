@@ -18,6 +18,8 @@
   <p><a href="#reload">Reload now</a></p>
 </div>
 <script>
+  // ⌘R (or the reload of a development copy) loads this page again: take it as Reload now.
+  if (performance.getEntriesByType('navigation')[0]?.type === 'reload') location.hash = 'reload';
   const secs = Number(new URLSearchParams(location.search).get('wait'));
   if (secs > 0) document.getElementById('wait').textContent = 'in ' + (secs >= 60 ? Math.round(secs / 60) + (secs >= 120 ? ' minutes' : ' minute') : secs + ' seconds');
 </script>

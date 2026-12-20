@@ -103,9 +103,8 @@ function createWindow({ front = app.isPackaged && !background } = {}) {
   });
   // Minimize keeps the question. Closing or replacing its renderer discards it.
   // A new page starts with the Live view closed, so stop watching for the old one (nettop, once a second).
-  win.webContents.on('did-start-navigation', details => {
-    if (details.isMainFrame && !details.isSameDocument) { quickAsk.discard(); forgetLinks(); if (live?.watching) live.watch(false); }
-  });
+  // Only once the new page is there: a navigation the window refuses (a file dropped on it) starts too.
+  win.webContents.on('did-navigate', () => { quickAsk.discard(); forgetLinks(); if (live?.watching) live.watch(false); });
   const page = win;
   const index = path.join(__dirname, '..', 'renderer', 'index.html');
   let loadedAt = 0, crashes = 0, retry = null, stopped = false;
@@ -132,6 +131,8 @@ function createWindow({ front = app.isPackaged && !background } = {}) {
     setImmediate(() => { if (!page.isDestroyed()) page.loadFile(path.join(__dirname, '..', 'renderer', 'stopped.html'), { query: { wait: String(secs) } }); });
   });
   win.on('closed', () => { clearTimeout(retry); quickAsk.discard(); forgetLinks(); if (live?.watching) live.watch(false); });
+  // A notification clicked while that page is shown asks for the conversation: the app comes back first.
+  win.reopenStopped = () => { if (!stopped) return false; reopen(); return true; };
   preview.guardFrames(win.webContents, (url) => shell.openExternal(url));
   win.loadFile(index);
   // Links in agent output open in the default browser, never inside the app.
@@ -449,6 +450,7 @@ function notify(t, kind) {
       return;
     }
     win.show(); win.focus();
+    if (win.reopenStopped?.()) { win.webContents.once('did-finish-load', () => send('app:open', { id: t.id })); return; }
     send('app:open', { id: t.id });
   });
   n.show();

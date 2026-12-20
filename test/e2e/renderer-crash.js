@@ -126,6 +126,18 @@ app.once('browser-window-created', (_e, win) => {
     await next;
     assert.ok(Date.now() - t1 < 5000, 'Reload now');
     await wait(`$('[data-project="p1"]') && $('#chat-timeline .ev.user')`);
+    // ⌘R on that page (and the reload of a development copy) counts as Reload now.
+    next = loaded();
+    await crash();
+    await next;
+    assert.match(await page(), /stopped twice/);
+    next = loaded();
+    const t2 = Date.now();
+    wc.reload();
+    await next;   // the plain page again, which then asks for the app
+    for (let i = 0; i < 50 && !wc.getURL().endsWith('index.html'); i++) await sleep(100);
+    await wait(`$('[data-project="p1"]') && $('#chat-timeline .ev.user')`);
+    assert.ok(Date.now() - t2 < 8000, 'a reload brings the app back');
     // The window's own page still cannot be sent anywhere else.
     await js(`location.href = 'https://example.com/'`).catch(() => {});
     await sleep(500);
