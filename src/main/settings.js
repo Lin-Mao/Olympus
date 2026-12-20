@@ -1,6 +1,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { fullFolder, isRoot } = require('./folders');
 const { normalizeLevel } = require('./sessions/policy');
 const { writeFileAtomic, readJson } = require('./files');
 
@@ -41,7 +42,8 @@ const FOLDERS = { taskRoot: 'The location for session files', notesRoot: 'The no
 function normalize(data, defaults) {
   for (const k of Object.keys(FOLDERS)) {
     data[k] = folder(data[k]);
-    if (typeof data[k] === 'string' && data[k] && !path.isAbsolute(data[k])) data[k] = defaults[k];
+    // Not a place to keep things: a relative path, the whole disk, or a name no file can have.
+    if (typeof data[k] === 'string' && data[k] && (!path.isAbsolute(data[k]) || data[k].includes('\0') || isRoot(data[k]))) data[k] = defaults[k];
   }
   data.worktreeMode = worktreeMode(data.worktreeMode);
   data.defaultAutonomy = normalizeLevel(data.defaultAutonomy);
@@ -67,11 +69,17 @@ class Settings {
   }
   get() { return { ...this.data }; }
   set(patch) {
+    const folders = {};
     for (const [k, what] of Object.entries(FOLDERS)) {
       const v = folder(patch?.[k]);
-      if (typeof v === 'string' && v && !path.isAbsolute(v)) throw new Error(`${what} must be a full path, such as ${path.join(os.homedir(), 'Olympus')}.`);
+      if (typeof v !== 'string' || !v) continue;
+      if (!path.isAbsolute(v)) throw new Error(`${what} must be a full path, such as ${path.join(os.homedir(), 'Olympus')}.`);
+      folders[k] = fullFolder(v, what);
+      // It may not be there yet, but what is there under that name and is no folder will never be one.
+      const there = fs.statSync(folders[k], { throwIfNoEntry: false });
+      if (there && !there.isDirectory()) throw new Error(`${what} is not a folder. Choose a folder.`);
     }
-    for (const k of Object.keys(patch || {})) if (k in DEFAULTS) this.data[k] = patch[k];
+    for (const k of Object.keys(patch || {})) if (k in DEFAULTS) this.data[k] = folders[k] ?? patch[k];
     normalize(this.data, this.defaults);
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     writeFileAtomic(this.file, JSON.stringify(this.data, null, 2), { flush: true, backup: true });

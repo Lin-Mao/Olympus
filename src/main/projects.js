@@ -2,6 +2,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { fullFolder } = require('./folders');
 const { Worker } = require('worker_threads');
 const { isUtf8 } = require('buffer');
 const { isProjectColor } = require('../project-colors.mjs');
@@ -126,9 +127,11 @@ class Projects {
     if (this.items.some((p) => p.id !== old?.id && p.name.toLowerCase() === name.toLowerCase())) {
       throw new Error('A project with that name already exists.');
     }
-    const cwd = input.cwd?.trim() || '';
-    if (cwd && cwd !== old?.cwd && (!path.isAbsolute(cwd) || !fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory())) {
-      throw new Error('Choose an existing folder using its full path.');
+    let cwd = typeof input.cwd === 'string' ? input.cwd.trim() : '';
+    if (cwd && cwd !== old?.cwd) {
+      if (!path.isAbsolute(cwd) || cwd.includes('\0') || !fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('Choose an existing folder using its full path.');
+      // One way of writing it: "x/" and "x/y/.." are x, or files in it would not be seen as inside it.
+      cwd = fullFolder(cwd, 'The project folder');
     }
     // Keep existing projects in their original format until their context is edited.
     const context = input.context === undefined ? old?.context : checkedContext(input.context);

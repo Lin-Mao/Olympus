@@ -11,6 +11,7 @@ const { localDay } = require('./activity');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { fullFolder } = require('./folders');
 const { getEnv, resolveAgents } = require('./env');
 const { createSession } = require('./sessions');
 const { MemoryStore } = require('./memory');
@@ -133,9 +134,9 @@ function sharesFiles(a, b) {
 }
 
 function sessionFolders(cwd, dirs = []) {
-  const folders = [...new Set(dirs.filter((d) => d && d !== cwd))];
+  const folders = [...new Set((Array.isArray(dirs) ? dirs : []).filter((d) => d && d !== cwd))];
   for (const dir of folders) {
-    if (!path.isAbsolute(dir) || !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+    if (typeof dir !== 'string' || !path.isAbsolute(dir) || !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
       throw new Error('Choose an existing folder using its full path.');
     }
   }
@@ -144,8 +145,10 @@ function sessionFolders(cwd, dirs = []) {
 
 function selectedFolder(opts, project) {
   if (opts.projectId && !project) throw new Error('This project no longer exists. Choose a project again.');
-  const cwd = opts.cwd?.trim() || '';
+  const cwd = typeof opts.cwd === 'string' ? opts.cwd.trim() : '';
   const root = project?.cwd || '';
+  // A relative folder would be made wherever Olympus was started; the whole disk is nobody's work folder.
+  if (cwd && cwd !== root) fullFolder(cwd, 'The working folder');
   // Existing callers (including History) pass a path, with no mode. A cleared
   // path, even from an older customCwd draft, inherits the project folder.
   switch (opts.folderMode) {

@@ -4,6 +4,8 @@ const { execFileSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
+const path = require('path');
+const { isFolder } = require('./folders');
 const pty = require('node-pty');
 const { getEnv, resolveAgents } = require('./env');
 
@@ -81,10 +83,21 @@ class TerminalManager extends EventEmitter {
     return info;
   }
 
-  async create({ kind = 'shell', cwd, resumeId, title, projectId = null, cols = 100, rows = 30 }) {
+  async create({ kind = 'shell', cwd, resumeId, title, projectId = null, cols = 100, rows = 30 } = {}) {
     const env = await getEnv();
     const bins = await resolveAgents(this.settings.get());
-    const dir = cwd || os.homedir();
+    // The folder may be gone: a project that was moved, a conversation whose folder was deleted. A shell
+    // started there ends at once without a word. It starts at home instead, and says why.
+    const wanted = typeof cwd === 'string' ? cwd.trim() : '';
+    const there = !!wanted && path.isAbsolute(wanted) && !wanted.includes('\0') && isFolder(wanted);
+    const dir = there ? wanted : os.homedir();
+    const notice = wanted && !there ? `\x1b[2mThe folder ${wanted.replace(/[\x00-\x1f\x7f]/g, '?')} is not there any more. This starts in your home folder.\x1b[0m\r\n` : '';
+    const size = (n, or) => (Number.isInteger(n) && n > 0 && n <= 2000 ? n : or);
+    cols = size(cols, 100); rows = size(rows, 30);
+    if (!['shell', 'claude', 'codex'].includes(kind)) kind = 'shell';
+    resumeId = typeof resumeId === 'string' && /^[\w.-]{1,128}$/.test(resumeId) ? resumeId : null;
+    title = typeof title === 'string' ? require('./titles').plainTitle(title).slice(0, 200) : '';
+    projectId = typeof projectId === 'string' ? projectId : null;
     let file; let args = [];
     if (kind === 'claude') {
       if (!bins.claude) throw new Error('Could not find the claude CLI. Install Claude Code, or set its path in Settings.');
@@ -106,11 +119,11 @@ class TerminalManager extends EventEmitter {
       title: title || `${kind === 'shell' ? 'Shell' : kind === 'claude' ? 'Claude' : 'Codex'} · ${dir.split('/').filter(Boolean).pop() || '/'}`,
       createdAt: Date.now(), exited: false, exitCode: null,
     };
-    const term = { proc, info, cols, rows, text: '', at: 0 };
+    const term = { proc, info, cols, rows, text: notice, at: notice.length };
     this.terms.set(id, term);
     // A program that writes without pause (a noisy build, `yes`) sends thousands of pieces a second. They
     // go to the window together, a few dozen times a second, instead of each as a message of its own.
-    let batch = '';
+    let batch = notice;
     let timer = null;
     const flush = term.flush = () => {
       clearTimeout(timer);
@@ -131,6 +144,7 @@ class TerminalManager extends EventEmitter {
       if (batch.length > 262144) flush();
       else timer ||= setTimeout(flush, batch.length === data.length && data.length < 256 ? 0 : 16);
     });
+    if (notice) timer = setTimeout(flush, 0);
     proc.onExit(({ exitCode }) => {
       clearTimeout(timer);
       flush();   // its last words before it says it ended

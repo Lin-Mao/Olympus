@@ -1149,3 +1149,66 @@ test('Codex: what was sent into a turn and not yet taken in when it was stopped 
   ended(rpc, 'turn-2');
   assert.deepEqual(unread, [1]);
 });
+
+test('a folder for sessions, notes, a project or a conversation is a full path and never the whole disk', (t) => {
+  const { Settings } = require('../src/main/settings');
+  const dir = temp(t);
+  const settings = new Settings(dir);
+  const before = settings.get().taskRoot;
+  assert.throws(() => settings.set({ taskRoot: '/' }), /cannot be the whole disk/);
+  assert.throws(() => settings.set({ notesRoot: '/' }), /cannot be the whole disk/);
+  assert.throws(() => settings.set({ taskRoot: path.join(dir, 'a\0b') }), /full path/);
+  fs.writeFileSync(path.join(dir, 'a file'), 'x');
+  assert.throws(() => settings.set({ notesRoot: path.join(dir, 'a file') }), /not a folder/);
+  assert.equal(settings.get().taskRoot, before, 'a refused folder changes nothing');
+  // One way of writing it, also for a folder that is not there yet.
+  assert.equal(settings.set({ taskRoot: `${dir}/x/../sessions/` }).taskRoot, path.join(dir, 'sessions'));
+  // A file that already holds the whole disk falls back to the default.
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ taskRoot: '/', notesRoot: '//' }));
+  const loaded = new Settings(dir).get();
+  assert.notEqual(loaded.taskRoot, '/');
+  assert.equal(loaded.notesRoot, '');
+
+  const tm = manager(t);
+  const work = path.join(dir, 'Work');
+  fs.mkdirSync(path.join(work, 'sub'), { recursive: true });
+  assert.throws(() => tm.projects.save({ name: 'Disk', cwd: '/' }), /cannot be the whole disk/);
+  assert.equal(tm.projects.save({ name: 'Slash', cwd: work + '/' }).cwd, work, 'files in it are seen as inside it');
+  assert.equal(tm.projects.save({ name: 'Dots', cwd: `${work}/sub/..` }).cwd, work);
+  // A conversation: a relative folder would be made wherever Olympus was started.
+  const here = fs.readdirSync(process.cwd()).length;
+  for (const cwd of ['abc', '~', './x', '~/y']) assert.throws(() => tm.create({ prompt: 'hello', cwd }), /must be a full path/, cwd);
+  assert.throws(() => tm.create({ prompt: 'hello', cwd: '/' }), /cannot be the whole disk/);
+  // Other folders of the wrong kind are passed over, not an error deep inside.
+  assert.equal(tm.create({ prompt: 'hello', cwd: work, addDirs: 'not a list' }).cwd, work);
+  assert.equal(fs.readdirSync(process.cwd()).length, here, 'nothing was made where the test was started');
+  assert.equal(tm.create({ prompt: 'hello', cwd: work }).cwd, work);
+});
+
+test('a terminal for a folder that is gone starts at home and says so, instead of ending without a word', { skip: process.platform === 'win32' }, async (t) => {
+  const { TerminalManager } = require('../src/main/terminals');
+  const terms = new TerminalManager({ get: () => ({}) }, { update() {} });
+  t.after(() => terms.closeAll());
+  const gone = path.join(temp(t), 'moved away');
+  let out = '';
+  let ended = null;
+  terms.on('data', (id, data) => { out += data; });
+  terms.on('exit', (id, code) => { ended = code; });
+  const info = await terms.create({ kind: 'shell', cwd: gone, cols: 1e9, rows: 'many' });
+  assert.equal(info.cwd, os.homedir());
+  await until(() => out.includes('is not there any more'), 4000);
+  assert.ok(out.includes(gone));
+  terms.write(info.id, 'echo alive-$((40+2))\n');
+  await until(() => out.includes('alive-42'), 6000);
+  assert.equal(ended, null, 'the shell is running');
+  // What is no text is not written, and is nobody's error.
+  for (const data of [undefined, null, 7, {}, ['x']]) terms.write(info.id, data);
+  for (const size of [[0, 0], [1e9, 5], ['a', 'b'], [NaN, 3], [80.5, 24]]) terms.resize(info.id, ...size);
+  // A relative folder is not looked for where Olympus was started.
+  const relative = await terms.create({ kind: 'shell', cwd: 'somewhere' });
+  assert.equal(relative.cwd, os.homedir());
+  // One that is there is used as it is.
+  const there = await terms.create({ kind: 'nonsense', cwd: os.tmpdir() });
+  assert.equal(there.cwd, os.tmpdir());
+  assert.equal(there.kind, 'shell');
+});
