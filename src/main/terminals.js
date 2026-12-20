@@ -2,11 +2,40 @@
 const { EventEmitter } = require('events');
 const { execFileSync } = require('child_process');
 const crypto = require('crypto');
+const fs = require('fs');
 const os = require('os');
 const pty = require('node-pty');
 const { getEnv, resolveAgents } = require('./env');
 
 const KEEP = 200000;   // characters of output kept per terminal, enough to draw its screen again
+
+// node-pty 1.1 on macOS keeps two pseudo-terminals open in this process for every one it starts: the
+// terminal's own end, and a spare it opened first. They stay after the program ends, and the Mac has 511
+// in all, for every app. Close both at once. Only character devices of the pseudo-terminal kind are
+// touched, never the ends that terminals still in use read from.
+const major = (rdev) => (rdev >>> 24) & 0xff;
+const reading = new Set();   // the ends Olympus reads from, until they are closed, also after a terminal is
+function closeSpareEnds(proc) {
+  if (process.platform !== 'darwin' || typeof proc._fd !== 'number' || !proc._pty) return;
+  const own = proc._fd;
+  reading.add(own);
+  proc._socket?.once?.('close', () => reading.delete(own));
+  let slave, master;
+  try { slave = fs.statSync(proc._pty).rdev; master = fs.fstatSync(proc._fd).rdev; } catch { return; }
+  // Descriptors are handed out from the lowest free number, so in a process that has been open a long
+  // time the spare can be anywhere: look at all of them.
+  let open;
+  try { open = fs.readdirSync('/dev/fd').map(Number).filter((n) => n > 2); } catch { return; }
+  for (const fd of open) {
+    if (reading.has(fd)) continue;
+    let st;
+    try { st = fs.fstatSync(fd); } catch { continue; }
+    if (!st.isCharacterDevice()) continue;
+    if (st.rdev === slave || (major(st.rdev) === major(master) && st.rdev !== master)) {
+      try { fs.closeSync(fd); } catch { /* gone */ }
+    }
+  }
+}
 
 class TerminalManager extends EventEmitter {
   constructor(settings, pins) {
@@ -65,6 +94,7 @@ class TerminalManager extends EventEmitter {
       args = ['-l'];
     }
     const proc = pty.spawn(file, args, { name: 'xterm-256color', cols, rows, cwd: dir, env });
+    closeSpareEnds(proc);
     const id = crypto.randomUUID();
     const info = {
       id, kind, projectId, cwd: dir, resumeId: resumeId || null,
