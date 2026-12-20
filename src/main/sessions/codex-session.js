@@ -119,6 +119,7 @@ class CodexSession extends EventEmitter {
     this.turnId = null;
     this.usage = null;
     this.closed = false;
+    this.steering = [];   // what was sent into the running turn and Codex has not taken in yet
     this.commands = new Map(); // item id -> { label, turn }: commands that have not finished. Codex can leave them running
     this.ended = [];   // commands that ended in this turn, and that Codex may not have heard of
   }
@@ -263,6 +264,7 @@ class CodexSession extends EventEmitter {
     if (this.closed) throw new Error('This conversation is closed.');
     const p = codexPolicy(this.task);
     this.turnActive = true;
+    this.steering = [];
     this.usage = null;
     this.total = null;
     const params = {
@@ -292,10 +294,18 @@ class CodexSession extends EventEmitter {
       threadId: this.threadId, expectedTurnId: this.turnId,
       input: [{ type: 'text', text, text_elements: [] }],
     }, 15000);
+    // Codex takes it in with its next request to the model, and says so then. Stopped before that, it
+    // never sees it.
+    this.steering.push(text);
   }
 
   onNotification(method, p) {
     if (p.threadId && this.threadId && p.threadId !== this.threadId) return; // another thread (subagent)
+    if (method === 'item/started' && p.item?.type === 'userMessage' && this.steering.length) {
+      const text = (Array.isArray(p.item.content) ? p.item.content : []).map((c) => (typeof c?.text === 'string' ? c.text : '')).join('');
+      const i = this.steering.indexOf(text);
+      if (i >= 0) this.steering.splice(i, 1);
+    }
     if (method === 'turn/started' && p.turn?.id) { this.turnId = p.turn.id; return; }
     if (method === 'thread/tokenUsage/updated') {
       // A resumed thread's cumulative count may include work outside
@@ -349,6 +359,10 @@ class CodexSession extends EventEmitter {
       let isError = false; let text = this.mapper.lastMessage;
       if (t.status === 'failed') { isError = true; text = t.error?.message || 'The turn failed.'; }
       if (t.status === 'interrupted') { isError = true; text = 'Stopped.'; }
+      // Stopped or failed before Codex read what was sent into the turn: it goes back to the queue.
+      const unread = this.steering.length;
+      this.steering = [];
+      if (unread && isError) this.emit('unread', unread);
       this.emit('event', { kind: 'result', text, isError });
       this.mapper.lastMessage = '';
       const turn = this.turnId;

@@ -1025,3 +1025,24 @@ test('a conversation going on in a terminal is not also sent to from Olympus', a
   tm.send(task.id, 'back here');
   await until(() => task.status === 'done' && !task.pending.length);
 });
+
+test('Codex: what was sent into a turn and not yet taken in when it was stopped is said to be unread', async () => {
+  const rpc = new Rpc();
+  const s = await codex(rpc);
+  const unread = [];
+  s.on('unread', (n) => unread.push(n));
+  const user = (text) => rpc.emit('notification', 'item/started', { threadId: 'thr', item: { type: 'userMessage', content: [{ type: 'text', text, text_elements: [] }] } });
+  await s.send('slow work');
+  user('slow work');
+  await s.steer('first aside');
+  await s.steer('second aside');
+  user('first aside');   // Codex took this one in with its next request
+  ended(rpc, 'turn-1', 'interrupted');
+  assert.deepEqual(unread, [1]);
+  // A turn that ends on its own has taken in what was sent into it.
+  await s.send('more');
+  await s.steer('read in time');
+  user('read in time');
+  ended(rpc, 'turn-2');
+  assert.deepEqual(unread, [1]);
+});
