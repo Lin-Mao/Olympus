@@ -4,7 +4,7 @@
 import { EditorState, Annotation } from '@codemirror/state';
 import { EditorView, ViewPlugin, Decoration, WidgetType, keymap, drawSelection, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { syntaxTree, ensureSyntaxTree, syntaxHighlighting, HighlightStyle, LanguageDescription, LanguageSupport, StreamLanguage } from '@codemirror/language';
+import { syntaxTree, ensureSyntaxTree, forceParsing, syntaxTreeAvailable, syntaxHighlighting, HighlightStyle, LanguageDescription, LanguageSupport, StreamLanguage } from '@codemirror/language';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { tags as t } from '@lezer/highlight';
 import { tableEditing } from './note-tables.js';
@@ -171,6 +171,22 @@ const live = (loadImage) => ViewPlugin.fromClass(class {
   })),
 });
 
+// CodeMirror parses a long note lazily, building on what it parsed before. Once the whole of it has been
+// parsed (by going to its end), each edit above that left the next partial parse holding on to the one
+// before: some 10 MB a keystroke in a 3.5 MB note, never given back. Finishing the parse in idle time, a
+// slice at a time, lets the old ones go. Short notes are parsed whole anyway, and this does nothing.
+const finishParse = ViewPlugin.fromClass(class {
+  constructor(view) { this.view = view; this.job = 0; }
+  update(u) { if (u.docChanged && !this.job) this.job = requestIdleCallback(() => this.run(), { timeout: 300 }); }
+  run() {
+    this.job = 0;
+    const { view } = this, end = view.state.doc.length;
+    if (syntaxTreeAvailable(view.state, end)) return;
+    if (!forceParsing(view, end, 20)) this.job = requestIdleCallback(() => this.run(), { timeout: 500 });
+  }
+  destroy() { cancelIdleCallback(this.job); this.job = 0; }
+});
+
 const colors = HighlightStyle.define([
   { tag: t.strong, class: 'note-strong' }, { tag: t.emphasis, class: 'note-em' }, { tag: t.strikethrough, class: 'note-strike' },
   { tag: t.processingInstruction, class: 'note-sign' },
@@ -240,7 +256,7 @@ export function noteState(text, { change, image, pasted, artifacts }) {
     return true;
   }
   return EditorState.create({ doc: text, extensions: [
-    history(), drawSelection(), linking, EditorView.lineWrapping, placeholder('Write something…'), pictures, fences, live(image), syntaxHighlighting(colors),
+    history(), drawSelection(), linking, EditorView.lineWrapping, placeholder('Write something…'), pictures, fences, live(image), syntaxHighlighting(colors), finishParse,
     noteArtifacts.of(artifacts), tableEditing, keymap.of([{ key: 'Backspace', run: unfence }, indentWithTab, ...defaultKeymap, ...historyKeymap]),
     markdown({ base: markdownLanguage, codeLanguages: LANGUAGES }),
     EditorView.updateListener.of(u => change(u.view, u.state,
