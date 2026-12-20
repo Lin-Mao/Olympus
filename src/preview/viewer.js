@@ -140,7 +140,23 @@
       },
     });
     root.className = 'doc';
-    root.innerHTML = marked.parse(src.text);
+    // Long tables are cut before they are laid out, as in CSV: a table of 100,000 cells took 700 MB.
+    const page = document.createElement('template');
+    page.innerHTML = marked.parse(src.text);
+    let cells = 60000;
+    for (const table of page.content.querySelectorAll('table')) {
+      const cols = Math.max(1, table.rows[0]?.cells.length || 1);
+      const rows = [...table.tBodies].flatMap((b) => [...b.rows]);
+      const keep = Math.min(rows.length, Math.max(0, Math.floor(cells / cols)));
+      cells -= keep * cols;
+      if (keep === rows.length) continue;
+      for (const r of rows.slice(keep)) r.remove();
+      const note = document.createElement('p');
+      note.className = 'muted';
+      note.textContent = `Showing the first ${keep.toLocaleString()} of ${rows.length.toLocaleString()} rows of this table.`;
+      table.after(note);
+    }
+    root.replaceChildren(page.content);
     copyButtons();
     renderMermaid([...root.querySelectorAll('.mermaid')]);
   }
