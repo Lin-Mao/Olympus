@@ -74,6 +74,7 @@ function normalizeEffort(agent, effort) {
 const cleanModel = (m) => (typeof m === 'string' && /^[\w.:@/-]{0,100}$/.test(m.trim()) ? m.trim() : '');
 
 const BUSY = new Set(['queued', 'running', 'waiting', 'stopping']);
+const KNOWN = new Set([...BUSY, 'done', 'failed', 'stopped']);   // every status a saved conversation can have
 
 const LOST = /no conversation found with session id|no rollout found for thread/i;
 const REPLAY_CHARS = 120000;   // of earlier messages, for an agent that lost its transcript
@@ -281,6 +282,17 @@ class TaskManager extends EventEmitter {
         if (typeof t.title !== 'string' || !t.title.trim()) t.title = 'Untitled conversation';
         if (!['claude', 'codex'].includes(t.agent)) t.agent = 'claude';
         if (typeof t.cwd !== 'string') t.cwd = '';
+        // And what the scheduler counts with: a status it knows (nothing is at work after a start), lists
+        // that are lists, numbers that are numbers. One odd field must not put a conversation out of reach.
+        if (!KNOWN.has(t.status)) t.status = 'stopped';
+        t.addDirs = Array.isArray(t.addDirs) ? t.addDirs.filter((d) => typeof d === 'string' && d) : [];
+        if (t.worktree && typeof t.worktree !== 'object') { t.worktree = null; t.worktreeBranch = null; }
+        for (const k of ['createdAt', 'updatedAt', 'turns', 'seq', 'costUsd', 'inputTokens', 'outputTokens', 'cachedInputTokens']) {
+          if (k in t && !Number.isFinite(t[k])) t[k] = Number(t[k]) || 0;
+        }
+        if ('heldAt' in t && !Number.isFinite(t.heldAt)) delete t.heldAt;
+        if (t.error != null && typeof t.error !== 'string') t.error = null;
+        if ('finished' in t && !Array.isArray(t.finished)) delete t.finished;
         t.live = false;
         this.pins.restore(t);
         if (!this.projects.items.some((p) => p.id === t.projectId)) {
@@ -382,6 +394,10 @@ class TaskManager extends EventEmitter {
       // In the same shapes as events() gives them: the cards would stop at a field of another kind too.
       const parse = (text) => text.split('\n').flatMap((line) => { try { const e = JSON.parse(line); return e && typeof e === 'object' && typeof e.kind === 'string' ? [sound(e)] : []; } catch { return []; } });
       const start = read(0, head), end = read(size - tail, tail);
+      // A first message with a large paste is longer than the start that is read, and a long last reply
+      // longer than the end: cut there, nothing of the conversation's start or end would be left. Such a
+      // log is read whole instead, as short ones are.
+      if (!start.includes('\n') || !end.replace(/\n+$/, '').includes('\n')) return this.events(id);
       const first = parse(start.slice(0, start.lastIndexOf('\n')));   // whole lines only, at both cuts
       const last = parse(end.slice(end.indexOf('\n') + 1));
       const seen = first.at(-1)?.seq ?? 0;

@@ -1562,3 +1562,55 @@ test('the traffic watcher of the Live view gives back its pseudo-terminals, and 
   traffic.stop();
   await until(() => held() <= before, 6000);
 });
+
+test('a saved conversation with fields of the wrong kind is brought into shape at the start, and goes on', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'one' });
+  await until(() => task.status === 'done');
+  tm.stopAll();
+  const file = path.join(tm.dir, task.id, 'task.json');
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  // As a record edited by hand or written by another version might be. What is not known is kept.
+  fs.writeFileSync(file, JSON.stringify({ ...saved, status: {}, addDirs: 'none', worktree: 'w', updatedAt: 'now', createdAt: null, turns: 'many', seq: '7', costUsd: {}, inputTokens: 'lots',
+    heldAt: 'then', error: { message: 'x' }, finished: 'yes', pending: 'no', openRequests: 'y', fromTheFuture: { keep: 'me' } }));
+  t.mock.method(console, 'error', () => {});
+  const again = tm.load();
+  const back = again.get(task.id);
+  assert.equal(back.status, 'stopped');
+  assert.deepEqual([back.addDirs, back.worktree, back.pending, back.openRequests, back.error, back.finished, back.heldAt], [[], null, [], [], null, undefined, undefined]);
+  for (const k of ['updatedAt', 'createdAt', 'turns', 'seq', 'costUsd', 'inputTokens']) assert.ok(Number.isFinite(back[k]), k);
+  assert.doesNotThrow(() => JSON.stringify(again.list()));
+  assert.ok(again.list().every((x) => typeof x.status === 'string'));
+  // It can be written to and answers, and what this version does not know is still in its file.
+  again.send(task.id, 'two');
+  await until(() => again.get(task.id).status === 'done');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).fromTheFuture, { keep: 'me' });
+  // A status of a later version is nothing this one can be at work on.
+  again.stopAll();
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), status: 'hibernating' }));
+  assert.equal(tm.load().get(task.id).status, 'stopped');
+});
+
+test('a long log that begins with one very long message still has its beginning', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'one' });
+  await until(() => task.status === 'done');
+  tm.stopAll();
+  const file = path.join(tm.dir, task.id, 'events.jsonl');
+  const line = (ev) => JSON.stringify(ev) + '\n';
+  // A first message with a large paste, longer than the 64 KB read of the start, in a log too long to read whole.
+  fs.writeFileSync(file, line({ kind: 'user', text: 'the paste: ' + 'p'.repeat(100 * 1024), seq: 1 })
+    + Array.from({ length: 300 }, (_, i) => line({ kind: 'tool_result', id: 'x', text: 'y'.repeat(4000), seq: 2 + i })).join('')
+    + line({ kind: 'text', text: 'the last reply', seq: 400 }));
+  assert.ok(fs.statSync(file).size > (64 + 1024) * 1024);
+  const events = tm.eventsAround(task.id);
+  assert.ok(events[0].text.startsWith('the paste: '), 'the first message is there: ' + JSON.stringify(events[0]).slice(0, 120) + ' of ' + events.length);
+  assert.equal(events.at(-1).text, 'the last reply');
+  // And one that ends with a reply longer than the megabyte read of its end.
+  fs.writeFileSync(file, line({ kind: 'user', text: 'short question', seq: 1 })
+    + Array.from({ length: 40 }, (_, i) => line({ kind: 'tool_result', id: 'x', text: 'y'.repeat(4000), seq: 2 + i })).join('')
+    + line({ kind: 'text', text: 'a very long reply ' + 'r'.repeat(1100 * 1024), seq: 400 }));
+  const whole = tm.eventsAround(task.id);
+  assert.equal(whole[0].text, 'short question');
+  assert.ok(whole.at(-1).text.startsWith('a very long reply '));
+});
