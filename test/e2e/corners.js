@@ -150,7 +150,8 @@ app.once('browser-window-created', (_e, win) => {
     await send('words that must not be lost');
     await new Promise((r) => setTimeout(r, 600));
     assert.equal(await js(`return $('#composer [data-input]').value`), 'words that must not be lost');
-    assert.match(await js(`return $('#toast').textContent`), /no space/i);
+    // Said in words, not as the system's "ENOSPC: no space left on device, open '/a/long/path'".
+    assert.equal(await js(`return $('#toast').textContent`), 'The disk is full. Free some space, then try again.');
     await send('words that must not be lost');   // the disk has room again
     await wait(`all('#chat-timeline .ev.user .bubble').some(b => b.textContent.includes('words that must not be lost')) && $('#composer [data-input]').value === ''`);
 

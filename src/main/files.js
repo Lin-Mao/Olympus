@@ -58,4 +58,20 @@ function keepAsItWas(file) {
   } catch { return ''; }
 }
 
-module.exports = { writeFileAtomic, readJson, keepAsItWas, problems };
+// What the disk refused, in words, for the window to show: not "ENOSPC: no space left on device, open
+// '/a/long/path/task.json.tmp'". Only the plain errors of the file system; anything written for a
+// person already is passed on as it is.
+function inWords(err) {
+  const raw = (err && err.message) || String(err);
+  if (!err || typeof err.code !== 'string' || !raw.startsWith(`${err.code}:`)) return raw;
+  const what = typeof err.path === 'string' && err.path ? err.path : '';
+  switch (err.code) {
+    case 'ENOSPC': case 'EDQUOT': return 'The disk is full. Free some space, then try again.';
+    case 'EROFS': return 'This disk cannot be written to.';
+    case 'EACCES': case 'EPERM': return what ? `Olympus is not allowed to change ${what}.` : 'Olympus is not allowed to change this.';
+    case 'ENOENT': return what ? `${what} is not there.` : raw;
+    default: return raw;
+  }
+}
+
+module.exports = { writeFileAtomic, readJson, keepAsItWas, inWords, problems };

@@ -4,7 +4,7 @@ const fs = require('fs');
 const { Settings, notesFolder } = require('./settings');
 const { resolveInside } = require('./artifacts');
 const { readSources } = require('./projects');
-const { problems } = require('./files');
+const { problems, inWords } = require('./files');
 const { TaskManager } = require('./tasks');
 const { DraftStore } = require('./drafts');
 const { ActivityStore } = require('./activity');
@@ -148,7 +148,7 @@ function createWindow({ front = app.isPackaged && !background } = {}) {
 function handle(channel, fn) {
   ipcMain.handle(channel, async (_e, ...args) => {
     try { return { ok: true, value: await fn(...args) }; }
-    catch (err) { return { ok: false, error: err.message || String(err) }; }
+    catch (err) { return { ok: false, error: inWords(err) }; }
   });
 }
 

@@ -36,3 +36,18 @@ test('a saved list of models of any shape never keeps Olympus from starting', (t
   assert.deepEqual(Object.keys(kept), ['claude']);
   assert.deepEqual(kept.claude.models, good.models);
 });
+
+test('what the disk refused is said in words', () => {
+  const { inWords } = require('../src/main/files');
+  const sys = (code, text, p) => Object.assign(new Error(`${code}: ${text}${p ? `, open '${p}'` : ''}`), { code, ...(p ? { path: p } : {}) });
+  assert.equal(inWords(sys('ENOSPC', 'no space left on device', '/data/tasks/x/task.json.tmp')), 'The disk is full. Free some space, then try again.');
+  assert.equal(inWords(sys('EROFS', 'read-only file system', '/abc')), 'This disk cannot be written to.');
+  assert.equal(inWords(sys('EACCES', 'permission denied', '/Volumes/Disk/Notes')), 'Olympus is not allowed to change /Volumes/Disk/Notes.');
+  assert.equal(inWords(sys('ENOENT', 'no such file or directory', '/gone/x.md')), '/gone/x.md is not there.');
+  // What was written for a person already, and anything else, stays as it is.
+  assert.equal(inWords(Object.assign(new Error('Choose an existing folder using its full path.'), { code: 'ENOENT' })), 'Choose an existing folder using its full path.');
+  assert.equal(inWords(new Error('This note is no longer in its folder.')), 'This note is no longer in its folder.');
+  assert.equal(inWords(sys('EMFILE', 'too many open files')), 'EMFILE: too many open files');
+  assert.equal(inWords('just text'), 'just text');
+  assert.equal(inWords(null), 'null');
+});

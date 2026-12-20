@@ -324,7 +324,13 @@ app.once('browser-window-created', (_e, win) => {
   const startedAt = Date.now();
   run().then(() => 0, (e) => { console.error(e); try { writeRaw(path.join(out, 'ipc-fuzz-failed.json'), JSON.stringify({ seed, now, problems, error: String(e?.stack || e) }, null, 1)); } catch {} return 1; })
     .then(async (code) => {
+      // Their shells are told to go, and are gone, before the app is: ended at once with exit(), the
+      // terminals' native part still had word of them to give to a Node that was no longer there, and
+      // the process ended with an abort instead of this test's result.
       try { await within(js('for (const t of await api.terms.list()) await api.terms.close(t.id)'), 5000); } catch {}
+      const own = () => { try { return cp.execFileSync('pgrep', ['-P', String(process.pid)], { encoding: 'utf8' }).split('\n').filter(Boolean).length; } catch { return 0; } };
+      // Until the number of this process's children has stood still for a second (its helpers stay).
+      for (let i = 0, last = -1, same = 0; i < 40 && same < 5; i++) { await sleep(200); const n = own(); same = n === last ? same + 1 : 0; last = n; }
       // The home it was started with is as it was: the test only ever used its own.
       void realHome;
       try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
