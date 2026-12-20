@@ -87,8 +87,9 @@ function withBridge(html) {
     i = end + close.length;
   }
   const doctype = /^<!doctype[^>]*>/i.exec(html.slice(i, i + 1024));
-  if (!doctype) return tag + html;   // no doctype: the page is in quirks mode anyway
-  const at = i + doctype[0].length;
+  // No doctype: the page is in quirks mode anyway. A byte order mark stays first: after the script it
+  // would be text of the page, an empty line at its top with the rest of the head below it.
+  const at = doctype ? i + doctype[0].length : html.charCodeAt(0) === 0xFEFF ? 1 : 0;
   return html.slice(0, at) + tag + html.slice(at);
 }
 
@@ -124,7 +125,9 @@ function viewerPage(id, rel, kind, file, v) {
     const buf = Buffer.alloc(Math.min(st.size, MAX_TEXT));
     fs.readSync(fd, buf, 0, buf.length, 0);
     fs.closeSync(fd);
-    src.text = buf.toString('utf8');
+    // Without the byte order mark some editors and Excel put first: it is not text. With it a first
+    // heading was no heading, and the first name of a table kept its quotes.
+    src.text = buf.toString('utf8').replace(/^\uFEFF/, '');
   }
   const json = JSON.stringify(src).replace(/</g, '\\u003c');
   const libs = {
@@ -199,7 +202,9 @@ function register({ tasks, artifacts }) {
     // cancellable Web stream directly so its async-iterator adapter cannot
     // close the response a second time after the frame has been discarded.
     const body = Readable.toWeb(fs.createReadStream(file), { strategy: { highWaterMark: 1 } });
-    return reply(body, typeOf(file), { 'content-length': String(st.size) });
+    // The type of the name that was asked for, as the kind is, not of the file a link leads to: a page
+    // under the name of a PDF would be drawn as a page, in the frame of a PDF, which has none of the limits.
+    return reply(body, typeOf(rel), { 'content-length': String(st.size) });
   });
 }
 

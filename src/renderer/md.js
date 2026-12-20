@@ -56,7 +56,18 @@ function documentLinks(s, keep) {
     (whole, path) => button(whole, '', '', path));
 }
 
+// A line longer than this is not prose (a page of data on one line) and is shown as written. The patterns
+// below look on to the end of the line for what closes a formula, a link or a heading, from every place
+// one could begin: on one line of 50,000 characters that took 2 to 5 seconds, each time the reply was
+// drawn, and the window waited. Shorter lines are drawn exactly as before.
+const LONG_LINE = 10000;
+
 function renderInline(s, local) {
+  if (s.length > LONG_LINE) {
+    const lines = s.split('\n');
+    // Nothing below reaches over the end of a line, so the other lines are done one by one.
+    if (lines.some((l) => l.length > LONG_LINE)) return lines.map((l) => (l.length > LONG_LINE ? l.replace(/\u0000/g, '\ufffd') : renderInline(l, local))).join('\n');
+  }
   // s is already escaped. NUL is reserved for placeholders.
   s = s.replace(/\u0000/g, '\ufffd');
   const codes = [];
@@ -177,7 +188,7 @@ export function renderMarkdown(src, canPreview, depth = 0) {
     if (formula) { out.push(formula[0]); i = formula[1]; continue; }
     const slot = fileSlot(raw[i], canPreview);
     if (slot) { out.push(slot); i += 1; continue; }
-    const h = line.match(/^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/);
+    const h = line.length <= LONG_LINE && line.match(/^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/);
     if (h) { const n = Math.min(6, h[1].length + 2); out.push(`<h${n}>${inline(h[2])}</h${n}>`); i += 1; continue; }
     if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(line)) { out.push('<hr>'); i += 1; continue; }
     if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {

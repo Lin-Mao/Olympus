@@ -243,6 +243,44 @@ async function drive(win) {
   await waitFor(`document.querySelectorAll('#side-files .file').length >= 4`);
   r.files = await js(`[...document.querySelectorAll('#side-files .file .name')].map(e => e.textContent).sort()`);
   await shot('7-files');
+  // Documents that were drawn wrong, put straight into the folder. A Markdown file that begins with a byte
+  // order mark and has more table than a document may draw: two long tables, then a small one and a wide
+  // one, which were left with their headings only. And a table file with a title above its names.
+  const cwd = await js(`window.olympus.tasks.list().then(l => l.find(t => t.id === ${JSON.stringify(chatId)}).cwd)`);
+  const table = (rows, cols) => [`|${' h |'.repeat(cols)}`, `|${'---|'.repeat(cols)}`, ...Array.from({ length: rows }, (_, i) => `|${Array.from({ length: cols }, (_, j) => ` r${i}c${j} `).join('|')}|`)].join('\n');
+  fs.writeFileSync(path.join(cwd, 'tables.md'), `\uFEFF# Tables\n\n${table(4000, 10)}\n\n${table(4000, 10)}\n\n${table(3, 2)}\n\n${table(1, 150)}\n`);
+  fs.writeFileSync(path.join(cwd, 'wide.csv'), '\uFEFFQuarterly report\r\n"name, full",qty,price\r\n"Mao, Lin",2,3.50\r\n"Doe, J",1,2.00\r\n');
+  // And one that cannot be read as Markdown at all (quotes nested 100,000 deep): the pane was left empty.
+  fs.writeFileSync(path.join(cwd, 'deep.md'), `${'> '.repeat(100000)}x\n`);
+  const openFile = async (rel) => {
+    await waitFor(`document.querySelector('#side-files .file[data-rel="${rel}"]')`);
+    await js(`document.querySelector('#side-files .file[data-rel="${rel}"]').click()`);
+  };
+  await openFile('tables.md');
+  r.tables = await inFrame(`location.pathname.endsWith('/tables.md') && document.querySelectorAll('table').length === 4 && (() => {
+    const t = [...document.querySelectorAll('table')];
+    return { title: document.querySelector('h1')?.textContent, rows: t.map(x => x.tBodies[0].rows.length), columns: t.map(x => x.rows[0].cells.length),
+      widest: Math.max(...[...t[3].rows].map(x => x.cells.length)), notes: [...document.querySelectorAll('p.muted')].map(x => x.textContent) };
+  })()`, 30000);
+  await settled();
+  await shot('7-tables');
+  assert.deepEqual(r.tables, {
+    title: 'Tables', rows: [2988, 2988, 3, 1], columns: [10, 10, 2, 100], widest: 100,
+    notes: ['Showing the first 2,988 of 4,000 rows of this table.', 'Showing the first 2,988 of 4,000 rows of this table.', 'Showing the first 100 of 150 columns of this table.'],
+  });
+  await openFile('wide.csv');
+  r.wideCsv = await inFrame(`location.pathname.endsWith('/wide.csv') && document.querySelector('table.grid tbody tr') && [
+    [...document.querySelectorAll('table.grid th[data-j]')].map(x => x.textContent).join('|'),
+    [...document.querySelector('table.grid tbody tr').querySelectorAll('td:not(.rn)')].map(x => x.textContent).join('|'),
+    document.querySelector('.info')?.textContent,
+  ]`);
+  await settled();
+  await shot('7-wide-csv');
+  assert.deepEqual(r.wideCsv, ['Quarterly report||', 'name, full|qty|price', '3 rows · 3 columns']);
+  await openFile('deep.md');
+  r.unreadable = await inFrame(`location.pathname.endsWith('/deep.md') && document.querySelector('#root > p')?.textContent`);
+  await settled();
+  assert.equal(r.unreadable, 'This file could not be shown as a document. Choose Code to read its text.');
   // Dark, then a narrow pane.
   nativeTheme.themeSource = 'dark';
   await shot('7-files-dark');

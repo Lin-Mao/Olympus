@@ -1,6 +1,8 @@
 // Renders one file inside a preview frame: Markdown (with KaTeX math and Mermaid), code, CSV,
 // images and Mermaid diagrams. The file arrives as JSON in #olympus-src; libraries are local.
 (function () {
+  // Loaded by a test, where there is no page: only what works without one (the functions named here).
+  if (typeof document === 'undefined') { module.exports = { parseCsv, csvColumns, tableBudget, blockMathStart }; return; }
   const src = JSON.parse(document.getElementById('olympus-src').textContent);
   const root = document.getElementById('root');
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -108,13 +110,44 @@
     catch { return esc(tex); }
   }
 
+  // Where a formula on lines of its own may begin in the text that is left, so that marked ends the
+  // paragraph there. marked asks at every paragraph, with all the rest of the file: looked through to its
+  // end each time, a 5 MB document with no formula took 18 to 53 seconds. A paragraph ends at an empty
+  // line, a heading or a code block, which is as far as this needs to look. Never further than 100,000
+  // characters: a formula beyond that in one paragraph is still drawn, as part of the paragraph.
+  function blockMathStart(s) {
+    const near = s.slice(0, 100000);
+    const stop = near.search(/\n(?: *\n| {0,3}(?:#{1,6}[ \t\n]|```|~~~))/);
+    const i = (stop < 0 ? near : near.slice(0, stop)).search(/\$\$|\\\[/);
+    return i < 0 ? undefined : i;
+  }
+
+  // How many rows of each table of a document are drawn: tables is [{ cols, rows, head }] (columns, rows
+  // of the body, rows of the heading), the answer one number of rows for each. A document has `most`
+  // cells in all, headings included, and a table `widest` columns. When that is not enough the small
+  // tables stay whole and the long ones are cut to the same size, so that a long table does not leave
+  // the ones after it with nothing but their headings.
+  function tableBudget(tables, most = 60000, widest = 100) {
+    const cols = tables.map((t) => Math.max(1, Math.min(widest, t.cols)));
+    const want = tables.map((t, i) => t.rows * cols[i]);
+    let left = Math.max(0, most - tables.reduce((n, t, i) => n + (t.head || 0) * cols[i], 0));
+    const keep = tables.map((t) => t.rows);
+    if (want.reduce((n, w) => n + w, 0) <= left) return keep;
+    const order = want.map((_, i) => i).sort((a, b) => want[a] - want[b]);
+    let k = 0;
+    for (; k < order.length && want[order[k]] * (order.length - k) <= left; k++) left -= want[order[k]];
+    const level = Math.floor(left / (order.length - k));
+    for (; k < order.length; k++) keep[order[k]] = Math.floor(level / cols[order[k]]);
+    return keep;
+  }
+
   function renderMarkdownDoc() {
     marked.use({
       gfm: true,
       extensions: [
         {
           name: 'blockMath', level: 'block',
-          start: (s) => { const i = s.search(/\$\$|\\\[/); return i < 0 ? undefined : i; },
+          start: blockMathStart,
           tokenizer(s) {
             const m = s.match(/^\$\$([\s\S]+?)\$\$[^\S\n]*(?:\n|$)/) || s.match(/^\\\[([\s\S]+?)\\\][^\S\n]*(?:\n|$)/);
             if (m) return { type: 'blockMath', raw: m[0], text: m[1].trim() };
@@ -142,20 +175,33 @@
     root.className = 'doc';
     // Long tables are cut before they are laid out, as in CSV: a table of 100,000 cells took 700 MB.
     const page = document.createElement('template');
-    page.innerHTML = marked.parse(src.text);
-    let cells = 60000;
-    for (const table of page.content.querySelectorAll('table')) {
-      const cols = Math.max(1, table.rows[0]?.cells.length || 1);
-      const rows = [...table.tBodies].flatMap((b) => [...b.rows]);
-      const keep = Math.min(rows.length, Math.max(0, Math.floor(cells / cols)));
-      cells -= keep * cols;
-      if (keep === rows.length) continue;
-      for (const r of rows.slice(keep)) r.remove();
+    // A file marked cannot read (quotes nested thousands deep) says so; the pane was left empty.
+    try { page.innerHTML = marked.parse(src.text); } catch (err) {
+      root.innerHTML = `<p class="muted">This file could not be shown as a document. Choose Code to read its text.</p><pre class="error">${esc(String(err.message || err).split('\n')[0])}</pre>`;
+      return;
+    }
+    const WIDEST = 100;
+    const tables = [...page.content.querySelectorAll('table')].map((table) => {
+      const body = [...table.tBodies].flatMap((b) => [...b.rows]);
+      const all = [...table.rows];
+      return { table, body, rows: body.length, head: all.length - body.length, cols: all.reduce((n, r) => Math.max(n, r.cells.length), 0) };
+    });
+    const keeps = tableBudget(tables, 60000, WIDEST);
+    const many = (n) => n.toLocaleString();
+    tables.forEach(({ table, body, rows, cols }, i) => {
+      const keep = keeps[i];
+      if (keep >= rows && cols <= WIDEST) return;
+      for (const r of body.slice(keep)) r.remove();
+      if (cols > WIDEST) for (const r of [...table.rows]) for (const c of [...r.cells].slice(WIDEST)) c.remove();
+      const cut = [
+        keep < rows && (keep ? `the first ${many(keep)} of ${many(rows)} rows` : `none of the ${many(rows)} rows`),
+        cols > WIDEST && `the first ${many(WIDEST)} of ${many(cols)} columns`,
+      ].filter(Boolean);
       const note = document.createElement('p');
       note.className = 'muted';
-      note.textContent = `Showing the first ${keep.toLocaleString()} of ${rows.length.toLocaleString()} rows of this table.`;
+      note.textContent = `Showing ${cut.join(' and ')} of this table.`;
       table.after(note);
-    }
+    });
     root.replaceChildren(page.content);
     copyButtons();
     renderMermaid([...root.querySelectorAll('.mermaid')]);
@@ -181,16 +227,29 @@
     return rows;
   }
 
+  // The columns of a table: as many as its widest row has, not as its first line. Under a title, an
+  // empty line or Excel's "sep=," the other columns were left out, and nothing said so. Empty cells at
+  // the end of a row (a separator after the last value) do not make a column. At most `most` are shown.
+  function csvColumns(rows, most = 100) {
+    const first = rows[0] || [];
+    const width = rows.reduce((w, r) => {
+      let n = r.length;
+      while (n > w && !String(r[n - 1]).trim()) n -= 1;
+      return Math.max(w, n);
+    }, first.length);
+    return { width, head: Array.from({ length: Math.min(most, width) }, (_, j) => first[j] ?? '') };
+  }
+
   function renderCsv() {
     const sep = ext === 'tsv' ? '\t' : (src.text.split('\n')[0].split(';').length > src.text.split('\n')[0].split(',').length ? ';' : ',');
     const rows = parseCsv(src.text, sep);
     if (!rows.length) { root.innerHTML = '<p class="muted">Empty file.</p>'; return; }
-    const [fullHead, ...body] = rows;
+    const body = rows.slice(1);
     const num = (s) => /^-?[\d,.]+%?$/.test(s.trim());
     root.className = 'table-wrap';
     // At most 100 columns and 60,000 cells: a 5 MB file of 500 columns made a table of 2.5 million
     // cells that took this page to 8.7 GB. 5,000 rows still show up to 12 columns.
-    const head = fullHead.slice(0, 100);
+    const { width, head } = csvColumns(rows, 100);
     const rowLimit = Math.max(100, Math.min(5000, Math.floor(60000 / Math.max(1, head.length))));
     const rowsShown = body.slice(0, rowLimit).map((cells, i) => ({ cells, n: i + 1 }));
     // A column is numeric when every value in it is; its header lines up with the numbers.
@@ -223,8 +282,8 @@
       th.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sort(th); } };
     }
     const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
-    const cut = [body.length > rowsShown.length && `the first ${count(rowsShown.length, 'row')}`, fullHead.length > head.length && `the first ${count(head.length, 'column')}`].filter(Boolean);
-    if (cut.length) banner(`Showing ${cut.join(' and ')}${body.length > 5000 ? '' : ` of ${count(body.length, 'row')} · ${count(fullHead.length, 'column')}`}.`);
+    const cut = [body.length > rowsShown.length && `the first ${count(rowsShown.length, 'row')}`, width > head.length && `the first ${count(head.length, 'column')}`].filter(Boolean);
+    if (cut.length) banner(`Showing ${cut.join(' and ')}${body.length > 5000 ? '' : ` of ${count(body.length, 'row')} · ${count(width, 'column')}`}.`);
     else info(`${count(body.length, 'row')} · ${count(head.length, 'column')}`);
   }
 

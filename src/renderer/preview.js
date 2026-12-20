@@ -59,6 +59,20 @@ const LINES = {
 export const uiIcon = (name, cls = '') => `<svg class="ui-ico ${cls}" viewBox="0 0 24 24" aria-hidden="true">${LINES[name]}</svg>`;
 // The most of a selection in a document that is quoted. More than that is a matter for the file itself.
 const QUOTE_MOST = 50000;
+// Never half of a character: one of a pair alone is not text, and a message that holds it can be refused.
+export const quoteMost = (text) => String(text).slice(0, QUOTE_MOST).replace(/[\uD800-\uDBFF]$/, '');
+
+// Whether a page in a preview may have this address opened in the browser now. The page says it was
+// clicked, and it is not ours: the same address once in ten seconds, and three in that time, as for a
+// page that goes elsewhere by itself (guardFrames in the main process).
+const opened = [];
+export function mayOpen(url, now = Date.now()) {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false;
+  while (opened.length && now - opened[0].at > 10000) opened.shift();
+  if (opened.length >= 3 || opened.some((o) => o.url === url)) return false;
+  opened.push({ url, at: now });
+  return true;
+}
 
 export function quoteButton() {
   const button = document.createElement('button');
@@ -299,7 +313,9 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
     // Pages the agent wrote expect a white canvas; Olympus's own viewer follows the theme.
     frame.className = `loading ${it.kind === 'html' && !s.source ? 'page' : ''}`;
     // PDFs need Chromium's viewer, which sandboxed frames cannot load; they run no page scripts anyway.
-    if (it.kind !== 'pdf' || s.source) frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-modals allow-forms allow-downloads');
+    // No windows of its own (allow-popups): Chromium here opens one for any page that asks, click or not,
+    // and the main process cannot tell which frame asked. The page asks Olympus instead ('external' below).
+    if (it.kind !== 'pdf' || s.source) frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-modals allow-forms allow-downloads');
     const ready = () => {
       if (!frame.id || !frame.isConnected || !frame.classList.contains('loading')) return;
       const at = s.scroll[frame.dataset.place];
@@ -337,7 +353,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
       hideAsk();
       // A page in the frame is not ours: it is held to the same length here (bridge.js).
       const all = String(e.data.text || '');
-      const text = all.slice(0, QUOTE_MOST).trim();
+      const text = quoteMost(all).trim();
       const cut = !!e.data.cut || all.length > QUOTE_MOST;
       if (!onAsk || !text || !e.data.rect) return;
       const fr = frame.getBoundingClientRect();
@@ -375,6 +391,10 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
       const kind = kindOf(rel);
       if (kind) open({ rel, kind, title: rel.split('/').pop() });
       else toast('Open this file from Files.');
+    } else if (e.data.olympus === 'external') {
+      // A link, a button or a form of the page that leads to a site (bridge.js). Only for the page you
+      // are in: one you never clicked in opens nothing, whatever it says.
+      if (document.activeElement === frame && mayOpen(e.data.url)) window.open(e.data.url, '_blank');
     }
   });
   document.addEventListener('mousedown', (e) => { if (askBtn && !askBtn.contains(e.target)) hideAsk(); });
