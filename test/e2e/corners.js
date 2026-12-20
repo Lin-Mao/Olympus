@@ -135,9 +135,21 @@ app.once('browser-window-created', (_e, win) => {
     await sleep(200);
     assert.equal(await js(`return !!$('#model-pop')`), false, 'the menu went with its conversation');
 
+    // ---- A message that cannot be kept (a full disk) stays in the message box, with a word why
+    const { TaskManager } = require('../../src/main/tasks');
+    const send0 = TaskManager.prototype.send;
+    TaskManager.prototype.send = function () { TaskManager.prototype.send = send0; throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); };
+    await js(`$('#c-archive') && null`);
+    await send('words that must not be lost');
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(await js(`return $('#composer [data-input]').value`), 'words that must not be lost');
+    assert.match(await js(`return $('#toast').textContent`), /no space/i);
+    await send('words that must not be lost');   // the disk has room again
+    await wait(`all('#chat-timeline .ev.user .bubble').some(b => b.textContent.includes('words that must not be lost')) && $('#composer [data-input]').value === ''`);
+
     await shot('corners');
     assert.deepEqual(errors, []);
-    console.log('Corners: New session before the shell answered, a stale drag, Escape over the reply box and panels, and the model menu passed.');
+    console.log('Corners: New session before the shell answered, a stale drag, Escape over the reply box and panels, the model menu, and a message that could not be kept passed.');
   }
   wc.once('did-finish-load', () => run().then(() => app.exit(0), (err) => { console.error(err); console.error('PAGE', errors); shot('corners-failed').finally(() => app.exit(1)); }));
 });
