@@ -169,10 +169,14 @@
     const sep = ext === 'tsv' ? '\t' : (src.text.split('\n')[0].split(';').length > src.text.split('\n')[0].split(',').length ? ';' : ',');
     const rows = parseCsv(src.text, sep);
     if (!rows.length) { root.innerHTML = '<p class="muted">Empty file.</p>'; return; }
-    const [head, ...body] = rows;
+    const [fullHead, ...body] = rows;
     const num = (s) => /^-?[\d,.]+%?$/.test(s.trim());
     root.className = 'table-wrap';
-    const rowsShown = body.slice(0, 5000).map((cells, i) => ({ cells, n: i + 1 }));
+    // At most 100 columns and 60,000 cells: a 5 MB file of 500 columns made a table of 2.5 million
+    // cells that took this page to 8.7 GB. 5,000 rows still show up to 12 columns.
+    const head = fullHead.slice(0, 100);
+    const rowLimit = Math.max(100, Math.min(5000, Math.floor(60000 / Math.max(1, head.length))));
+    const rowsShown = body.slice(0, rowLimit).map((cells, i) => ({ cells, n: i + 1 }));
     // A column is numeric when every value in it is; its header lines up with the numbers.
     const numeric = head.map((_, j) => rowsShown.some((r) => r.cells[j]?.trim()) && rowsShown.every((r) => !r.cells[j]?.trim() || num(r.cells[j])));
     const cls = (j) => (numeric[j] ? ' class="num"' : '');
@@ -203,7 +207,8 @@
       th.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sort(th); } };
     }
     const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
-    if (body.length > 5000) banner('Showing the first 5,000 rows.');
+    const cut = [body.length > rowsShown.length && `the first ${count(rowsShown.length, 'row')}`, fullHead.length > head.length && `the first ${count(head.length, 'column')}`].filter(Boolean);
+    if (cut.length) banner(`Showing ${cut.join(' and ')}${body.length > 5000 ? '' : ` of ${count(body.length, 'row')} · ${count(fullHead.length, 'column')}`}.`);
     else info(`${count(body.length, 'row')} · ${count(head.length, 'column')}`);
   }
 
