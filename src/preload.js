@@ -4,6 +4,14 @@ ipcRenderer.on('window:traffic-lights', (_event, visible) => {
   document.documentElement.classList.toggle('mac-windowed', visible);
 });
 
+// Zooming in (View > Zoom In) also resizes the page: Olympus keeps it from getting smaller than its
+// layout can take (main.js).
+let fitting = null;
+window.addEventListener('resize', () => {
+  clearTimeout(fitting);
+  fitting = setTimeout(() => ipcRenderer.send('window:fit-zoom'), 150);
+});
+
 if (process.argv.includes('--olympus-dev')) {
   window.addEventListener('DOMContentLoaded', () => {
     document.title = 'Olympus Dev';

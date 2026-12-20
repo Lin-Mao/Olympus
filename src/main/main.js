@@ -176,6 +176,14 @@ app.whenReady().then(async () => {
   handle('drafts:list', () => drafts.list());
   handle('drafts:read', id => drafts.read(id));
   handle('drafts:write', (id, value) => drafts.write(id, value));
+  // At most as much zoom as leaves the page 760 by 480: beyond it the layout no longer fits (200% on the
+  // smallest window left the conversation no height). On a window 1400 wide that is still 184%.
+  ipcMain.on('window:fit-zoom', (event) => {
+    if (!win || win.isDestroyed() || event.sender !== win.webContents) return;
+    const [width, height] = win.getContentSize();
+    const most = Math.max(1, Math.min(width / 760, height / 480));
+    if (event.sender.getZoomFactor() > most + 0.01) event.sender.setZoomFactor(most);
+  });
   ipcMain.on('drafts:flush', (event, id, value) => {
     try { drafts.write(id, value); } catch (err) { console.error('draft:', err.message); }
     event.returnValue = true;

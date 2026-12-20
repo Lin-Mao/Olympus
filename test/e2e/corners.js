@@ -221,6 +221,18 @@ app.once('browser-window-created', (_e, win) => {
       await escape();
     } else console.log('(no dialog to try Tab in)');
 
+    // ---- Zoom stops where the layout still fits (the page keeps at least 760 by 480)
+    const size = win.getSize();
+    win.setSize(900, 560);
+    await sleep(300);
+    wc.setZoomFactor(2);
+    for (let i = 0; i < 30 && wc.getZoomFactor() > 1.2; i++) await sleep(100);
+    assert.ok(wc.getZoomFactor() <= 1.2, `zoom ${wc.getZoomFactor()}`);
+    assert.ok(await js(`return innerWidth >= 755 && innerHeight >= 475 && $('.timeline-wrap, #view-chat').getBoundingClientRect().height > 0`));
+    wc.setZoomFactor(1);
+    win.setSize(...size);
+    await sleep(300);
+
     // ---- A folder typed by hand in Settings: a relative one is refused with the reason, not "Saved"
     await js(`$('.rail-btn[data-view="settings"]').click()`);
     await wait(`$('#view-settings.active [data-k=taskRoot]')`);
@@ -238,7 +250,7 @@ app.once('browser-window-created', (_e, win) => {
 
     await shot('corners');
     assert.deepEqual(errors, []);
-    console.log('Corners: New session before the shell answered, a stale drag, Escape over the reply box and panels, the model menu, a message that could not be kept, Live across a reload, a long paste, a long queue held by Stop, Tab inside a dialog, and a relative folder in Settings passed.');
+    console.log('Corners: New session before the shell answered, a stale drag, Escape over the reply box and panels, the model menu, a message that could not be kept, Live across a reload, a long paste, a long queue held by Stop, Tab inside a dialog, zoom that still fits, and a relative folder in Settings passed.');
   }
   wc.once('did-finish-load', () => run().then(() => app.exit(0), (err) => { console.error(err); console.error('PAGE', errors); shot('corners-failed').finally(() => app.exit(1)); }));
 });
