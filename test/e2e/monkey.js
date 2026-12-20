@@ -264,6 +264,39 @@ app.once('browser-window-created', (_e, win) => {
       if (await js(`return !!$('#quick-ask[open]')`)) await js(`$('#quick-ask [data-close]')?.click()`);
       return `⌘${shift ? '⇧' : ''}${k}`;
     },
+    async dragTab() {
+      // A tab dragged onto another tab, the other group's bar, or into a pane, the way the window gets it.
+      const n = await js(`return all('.ws-group.open .ws-tab').length`);
+      if (!n) return 'no tabs';
+      const from = Math.floor(r() * n);
+      const where = pick(['tab', 'bar', 'pane']);
+      const to = Math.floor(r() * n);
+      await js(`const tabs = all('.ws-group.open .ws-tab'); const src = tabs[${from}]; if (!src) return;
+        const groups = all('.ws-group.open');
+        const target = ${JSON.stringify(where)} === 'tab' ? tabs[${to}] : ${JSON.stringify(where)} === 'bar' ? (groups.at(-1).querySelector('.ws-tabs') || groups.at(-1)) : groups.at(-1).querySelector('.ws-body, .chat-pane, .doc-pane') || groups.at(-1);
+        const dt = new DataTransfer(); const fire = (node, type) => node.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
+        fire(src, 'dragstart'); fire(target, 'dragenter'); fire(target, 'dragover'); fire(target, 'drop'); if (src.isConnected) fire(src, 'dragend');`);
+      return `${from}→${where}${where === 'tab' ? to : ''}`;
+    },
+    async archiveUI() {
+      if (!await js(`return !!$('#c-archive')`)) return 'no button';
+      await js(`$('#c-archive').click()`);
+      await sleep(150);
+      await js(`$('#toast [data-undo], #toast button')?.click?.()`);   // sometimes take it back at once
+      return '';
+    },
+    async deleteUI() {
+      if (!await js(`return !!$('#c-del')`)) return 'no button';
+      const id = await shownIn('#composer [data-input]');
+      await js(`$('#c-del').click()`);
+      await sleep(150);
+      if (r() < 0.3) { await js(`$('.modal-back [data-x]')?.click()`); return 'cancelled'; }
+      await js(`$('.modal-back [data-ok]')?.click()`);
+      await sleep(250);
+      if (id && !await js(`return (await api.tasks.list()).some(t => t.id === ${JSON.stringify(id)})`)) drafts.delete(id);
+      await js(`$('.modal-back [data-x]')?.click()`);   // an error left it open
+      return id ? id.slice(0, 8) : '';
+    },
     async project() {
       // A project made or deleted while its conversations may be open in tabs.
       const list = await js(`return (await api.projects.list()).map(p => p.id)`);
@@ -295,7 +328,7 @@ app.once('browser-window-created', (_e, win) => {
       return '';
     },
   };
-  const weights = { project: 2, shortcut: 5, permission: 2, model: 2, note: 3, live: 2, openRow: 8, newSession: 4, type: 8, send: 9, steer: 2, escape: 4, stopButton: 3, approve: 4, answer: 3, next: 5, view: 4, layout: 4, closeTab: 4,
+  const weights = { dragTab: 4, archiveUI: 2, deleteUI: 2, project: 2, shortcut: 5, permission: 2, model: 2, note: 3, live: 2, openRow: 8, newSession: 4, type: 8, send: 9, steer: 2, escape: 4, stopButton: 3, approve: 4, answer: 3, next: 5, view: 4, layout: 4, closeTab: 4,
     preview: 4, reply: 4, picker: 2, context: 2, resize: 2, rail: 2, quickAsk: 2, remove: 2, archive: 2, find: 2, terminal: 1, reload: 1 };
   const bag = Object.entries(weights).flatMap(([k, n]) => Array(n).fill(k));
 

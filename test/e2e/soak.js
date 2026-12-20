@@ -309,6 +309,11 @@ app.once('browser-window-created', (_e, win) => {
       const p = await js(`return [...window.__pending.values()].map(c => ({ ...c, ms: Date.now() - c.at }))`);
       if (p.length) console.log('PAGE PENDING', JSON.stringify(p).slice(0, 1500));
     }
+    if (process.argv.includes('--count')) {
+      // Every node in the page, by where it is: in the document or not.
+      const c = await js(`const w = document.createTreeWalker(document, NodeFilter.SHOW_ALL); let n = 0; while (w.nextNode()) n++; return { attached: n, elements: document.getElementsByTagName('*').length }`);
+      console.log('COUNT', JSON.stringify(c));
+    }
     if (process.argv.includes('--census')) {
       // Where the elements of the page are: the biggest branches, three levels down.
       const census = await js(`const out = {};
