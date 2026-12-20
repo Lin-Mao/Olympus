@@ -18,7 +18,10 @@ let count = 0;
 
 // SVG text -> { src, width, height }; null when it is not a drawing an <img> can show.
 export function picture(svg) {
-  const parse = (s) => new DOMParser().parseFromString(s, 'image/svg+xml');
+  // The drawing is only ever shown as an image, where nothing in it runs. Parsing it here would still
+  // try its event attributes against this page's policy, so they are renamed first.
+  const inert = (s) => s.replace(/<[^>]+>/g, (tag) => tag.replace(/(\s)on([a-z]+\s*=)/gi, '$1data-on$2'));
+  const parse = (s) => new DOMParser().parseFromString(inert(s), 'image/svg+xml');
   let doc = parse(svg.trim());
   // Agents leave out namespaces that a browser does not miss in a web page.
   if (doc.documentElement.namespaceURI !== 'http://www.w3.org/2000/svg' || doc.querySelector('parsererror')) {

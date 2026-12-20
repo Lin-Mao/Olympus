@@ -229,9 +229,17 @@ export class Workspace {
     t.group = group;
     t.temporary = false;
     this.tabs.splice(before ? this.tabs.indexOf(before) : this.tabs.length, 0, t);
-    if (old !== group && this.active[old] === t.key) this.active[old] = remaining.at(-1)?.key || null;
-    if (old !== group && t.owner && this.view().selected[old] === t.key) {
-      this.view().selected[old] = remaining.findLast(x => x.owner)?.key || null;
+    // What stays in front where it was. A conversation moved aside leaves the one beside it, so two can
+    // be read side by side. A document moved aside leaves its own conversation or another document, but
+    // not a different conversation: that would show one chat while the workspace follows another.
+    if (old !== group && this.active[old] === t.key) {
+      const next = t.chat ? remaining.at(-1)
+        : remaining.find(x => x.chat && x.chat === this.chat) || remaining.findLast(x => !x.chat);
+      this.active[old] = next?.key || null;
+    }
+    const view = t.owner && this.views[t.owner];
+    if (old !== group && view?.selected[old] === t.key) {
+      view.selected[old] = this.tabs.findLast(x => x !== t && x.group === old && x.owner === t.owner)?.key || null;
     }
     this.activate(t);
   }

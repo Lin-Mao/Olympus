@@ -38,7 +38,9 @@ const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 const state = {
   view: 'chat',
-  info: null,
+  // Filled in by the main process once it has read the login shell, which can take seconds. Until then
+  // the window already works, so what it needs at once has a value from the start.
+  info: { platform: navigator.platform.startsWith('Mac') ? 'darwin' : '' },
   settings: null,
   tasks: new Map(),
   shelf: new Map(),           // documents in Artifacts, by id
@@ -2335,8 +2337,12 @@ function setShelf(rows) {
   // Model names for the message box and the Live view (read from the on-disk cache when fresh).
   setTimeout(() => { picker.load("claude"); picker.load("codex"); }, 4000);
   state.settings = await attempt(() => api.settings.get()) || {};
-  state.info = await attempt(() => api.info()) || {};
-  if (state.info.keepAwake) renderKeepAwake(state.info.keepAwake);
+  // Where the agents are comes from the login shell. Sessions are listed meanwhile.
+  const info = attempt(() => api.info()).then((value) => {
+    state.info = { ...state.info, ...(value || {}) };
+    if (state.info.keepAwake) renderKeepAwake(state.info.keepAwake);
+    return state.info;
+  });
   if (state.info.platform !== 'darwin') {
     $('#new-session').title = 'New session outside a project (Ctrl+N)';
   }
@@ -2353,12 +2359,13 @@ function setShelf(rows) {
   await Promise.all([restoreTerminals(), notes.refresh()]);
   workspace.start();
   booted = true;
-  if (state.info.problems?.length) toast(state.info.problems.join(' '), true);
   if (openLater) openFromOutside(openLater);
   api.artifacts.onUpdate((rows) => { setShelf(rows); workspace.shelfChanged(); });
-  if (!state.info.agents?.claude && !state.info.agents?.codex) {
-    toast('Neither claude nor codex was found. Check Settings.', true);
-  }
   setInterval(library.render, 30000);
   refreshTrees(true);
+  const found = await info;
+  if (found.problems?.length) toast(found.problems.join(' '), true);
+  else if (!found.agents?.claude && !found.agents?.codex) {
+    toast('Neither claude nor codex was found. Check Settings.', true);
+  }
 })();

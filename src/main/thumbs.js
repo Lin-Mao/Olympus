@@ -68,7 +68,10 @@ class Thumbs {
       const image = await nativeImage.createThumbnailFromPath(file, { width: WIDTH * 2, height: WIDTH * 2 });
       return image.isEmpty() ? null : image;
     }
-    const job = this.line.then(() => capture(previewUrl(id, rel, kind, v), kind === 'html' ? PAGE : SHEET, SETTLE[kind] || 800));
+    // Pages are drawn one after another, a second or two each. By its turn the conversation may be gone,
+    // and the window waiting for this picture holds on to that conversation until it gets an answer.
+    const job = this.line.then(() => (this.source(id, rel, v) === file && fs.existsSync(file)
+      ? capture(previewUrl(id, rel, kind, v), kind === 'html' ? PAGE : SHEET, SETTLE[kind] || 800) : null));
     this.line = job.catch(() => {});
     return job;
   }
