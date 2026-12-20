@@ -264,6 +264,28 @@ app.once('browser-window-created', (_e, win) => {
       if (await js(`return !!$('#quick-ask[open]')`)) await js(`$('#quick-ask [data-close]')?.click()`);
       return `⌘${shift ? '⇧' : ''}${k}`;
     },
+    async project() {
+      // A project made or deleted while its conversations may be open in tabs.
+      const list = await js(`return (await api.projects.list()).map(p => p.id)`);
+      if (r() < 0.5 || list.length < 2) {
+        const dir = path.join(tmp, 'made-' + Math.floor(r() * 1e6));
+        fs.mkdirSync(dir, { recursive: true });
+        await js(`await api.projects.save({ name: 'Made ' + ${JSON.stringify(path.basename(dir))}, cwd: ${JSON.stringify(dir)}, pinned: true })`);
+        return 'made';
+      }
+      // As a person does: the project's menu, Delete project…, and the button in the dialog.
+      const id = pick(list);
+      if (!await js(`return !!$('[data-project="${id}"] [data-action=menu]')`)) return 'not in the sidebar';
+      await js(`$('[data-project="${id}"] [data-action=menu]').click()`);
+      await sleep(120);
+      const found = await js(`const b = all('.ws-menu button, .ws-menu [role=menuitem]').find(b => /Delete project/.test(b.textContent)); b?.click(); return !!b`);
+      if (!found) { await key('Escape', 'Escape'); return 'no delete item'; }
+      await sleep(120);
+      await js(`$('.modal-back [data-ok]')?.click()`);
+      await sleep(300);
+      await js(`$('.modal-back [data-x]')?.click()`);   // refused: running conversations
+      return `removed ${id}`;
+    },
     async reload() {
       await sleep(1500);   // drafts are saved a moment after typing
       const loaded = new Promise((res) => wc.once('did-finish-load', res));
@@ -273,7 +295,7 @@ app.once('browser-window-created', (_e, win) => {
       return '';
     },
   };
-  const weights = { shortcut: 5, permission: 2, model: 2, note: 3, live: 2, openRow: 8, newSession: 4, type: 8, send: 9, steer: 2, escape: 4, stopButton: 3, approve: 4, answer: 3, next: 5, view: 4, layout: 4, closeTab: 4,
+  const weights = { project: 2, shortcut: 5, permission: 2, model: 2, note: 3, live: 2, openRow: 8, newSession: 4, type: 8, send: 9, steer: 2, escape: 4, stopButton: 3, approve: 4, answer: 3, next: 5, view: 4, layout: 4, closeTab: 4,
     preview: 4, reply: 4, picker: 2, context: 2, resize: 2, rail: 2, quickAsk: 2, remove: 2, archive: 2, find: 2, terminal: 1, reload: 1 };
   const bag = Object.entries(weights).flatMap(([k, n]) => Array(n).fill(k));
 
