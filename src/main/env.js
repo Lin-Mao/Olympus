@@ -65,8 +65,11 @@ async function getEnv(read = readLoginShellEnv) {
 }
 
 function which(cmd, envPath) {
+  cmd = typeof cmd === 'string' ? cmd.trim() : '';
   if (!cmd) return null;
-  if (cmd.includes('/')) return fs.existsSync(cmd) ? cmd : null;
+  // A path typed in Settings: ~ is the home folder, and it has to be a program, not a folder.
+  if (cmd === '~' || cmd.startsWith('~/')) cmd = path.join(require('os').homedir(), cmd.slice(1));
+  if (cmd.includes('/')) { try { return path.isAbsolute(cmd) && fs.statSync(cmd).isFile() ? cmd : null; } catch { return null; } }
   for (const dir of (envPath || '').split(path.delimiter)) {
     if (!dir) continue;
     const full = path.join(dir, cmd);

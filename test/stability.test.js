@@ -884,6 +884,24 @@ test('Codex: a command it no longer runs, though it never said it ended, stops c
   assert.equal(s.background, false);
 });
 
+test('a program path typed in Settings may start with ~ or a space, and a folder is not a program', (t) => {
+  const { which } = require('../src/main/env');
+  const os = require('node:os');
+  const dir = temp(t);
+  const bin = path.join(dir, 'claude');
+  fs.writeFileSync(bin, '#!/bin/sh\n', { mode: 0o755 });
+  assert.equal(which(' ' + bin + ' '), bin);
+  assert.equal(which(dir), null, 'a folder');
+  assert.equal(which('bin/claude'), null, 'relative to wherever Olympus started');
+  assert.equal(which('claude', dir), bin);
+  assert.equal(which('  '), null);
+  const home = process.env.HOME;
+  process.env.HOME = dir;   // os.homedir() reads it
+  t.after(() => { process.env.HOME = home; });
+  assert.equal(os.homedir(), dir);
+  assert.equal(which('~/claude'), bin);
+});
+
 test('folders in settings are full paths, so where Olympus was started does not decide where sessions go', (t) => {
   const { Settings, notesFolder } = require('../src/main/settings');
   const os = require('node:os');
