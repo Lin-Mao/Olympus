@@ -383,3 +383,42 @@ test('A folder and the ones inside it are one place to write, but worktrees kept
   const part = await tm.start({ cwd: path.join(own, 'docs'), prompt: 'part', worktreeMode: 'queue' });
   assert.deepEqual(part.queuedFor, { kind: 'folder', id: mine.id });
 });
+
+test('merging is held back for files still in conflict and for a repository inside the worktree, and discarding keeps submodule history', async (t) => {
+  const { cwd, tm, trash } = setup(t);
+  const task = await tm.start({ cwd, prompt: 'hello', worktreeMode: 'always' });
+  await wait(task);
+  const root = task.worktree.root;
+  for (const r of [root]) { git(r, 'config', 'user.name', 'Test'); git(r, 'config', 'user.email', 'test@example.com'); git(r, 'config', 'commit.gpgSign', 'false'); }
+  // A popped stash that conflicted: no merge in progress, but the file has markers.
+  write(root, 'agent edit\n');
+  git(root, 'stash');
+  write(root, 'other edit\n');
+  git(root, 'commit', '-qam', 'other');
+  try { git(root, 'stash', 'pop'); } catch { /* conflicts, as meant */ }
+  let review = await tm.worktreeAction(task.id, 'review');
+  assert.match(review.blocked, /still in conflict: docs\/paper.md/);
+  await assert.rejects(tm.worktreeAction(task.id, 'commit-merge', review.token), /still in conflict/);
+  assert.equal(read(cwd), 'original\n', 'nothing with markers reached the original');
+  git(root, 'checkout', '--theirs', '--', 'docs/paper.md');
+  git(root, 'reset', '-q');
+  git(root, 'stash', 'drop');
+  // A folder that is a repository of its own.
+  const tool = path.join(root, 'tool');
+  fs.mkdirSync(tool);
+  git(tool, 'init', '-q');
+  fs.writeFileSync(path.join(tool, 'a.txt'), 'code');
+  review = await tm.worktreeAction(task.id, 'review');
+  assert.match(review.blocked, /tool\/ is a Git repository of its own/);
+  fs.rmSync(tool, { recursive: true, force: true });
+  // Submodule history lives in the worktree's own Git folder: it goes to the Trash with the checkout.
+  const own = git(root, 'rev-parse', '--absolute-git-dir');
+  fs.mkdirSync(path.join(own, 'modules', 'lib'), { recursive: true });
+  fs.writeFileSync(path.join(own, 'modules', 'lib', 'HEAD'), 'ref: refs/heads/main\n');
+  const trashed = [];
+  tm.trashItem = async (folder) => { const to = `${trash}-${trashed.length}`; fs.renameSync(folder, to); trashed.push(to); };
+  review = await tm.worktreeAction(task.id, 'review');
+  await tm.worktreeAction(task.id, 'discard', review.token);
+  assert.equal(trashed.length, 2);
+  assert.ok(fs.existsSync(path.join(trashed[1], 'lib', 'HEAD')), 'the submodule history is in the Trash');
+});

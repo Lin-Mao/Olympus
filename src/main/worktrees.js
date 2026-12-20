@@ -166,8 +166,15 @@ async function reviewWorktree(w, paths) {
   const [files, conflicts] = await Promise.all([
     changedFiles(root, since), targetOK ? conflictsWith(root, destination, tip, since, !!changes) : [],
   ]);
+  // Files still in conflict (a stash popped onto edits, say) would be committed with their markers. A new
+  // folder that is a repository of its own would be merged as a bare pointer, without its files.
+  const unresolved = changes ? [...new Set((await git(root, 'ls-files', '-u', '-z')).split('\0').filter(Boolean).map((row) => row.split('\t').slice(1).join('\t')))] : [];
+  const nested = files.filter((f) => f.untracked && (f.path.endsWith('/') || fs.existsSync(path.join(root, f.path, '.git')))).map((f) => f.path);
+  const list = (names) => names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '');
   const blocked = !targetOK ? 'The original folder must still be on its original named branch.'
     : merged && !changes ? 'No changes to merge.'
+    : unresolved.length ? `Some files are still in conflict: ${list(unresolved)}. Resolve them in this session, then review again.`
+    : nested.length ? `${list(nested)} ${nested.length === 1 ? 'is a Git repository' : 'are Git repositories'} of its own. A merge would keep only a pointer, not the files: move ${nested.length === 1 ? 'it' : 'them'} out of the worktree or add ${nested.length === 1 ? 'it' : 'them'} as a submodule, then review again.`
     : conflicts.length ? `There are conflicts with ${target}. Ask this session to merge ${target} and resolve them, then review again.`
     : await status(source) ? 'Commit or stash changes in the original folder before merging.' : '';
   const [pending, index] = changes ? await Promise.all([
@@ -197,9 +204,14 @@ async function changeWorktree(w, action, token, trashItem) {
     // Move the entire checkout (including ignored files) to the system Trash.
     // Git can unregister a missing checkout without forcing a recursive removal.
     if (!trashItem) throw new Error('The system Trash is unavailable.');
+    // Submodules keep their history in the worktree's own Git folder, outside the checkout. Git deletes
+    // that folder with the worktree, for good: it goes to the Trash with the checkout.
+    const own = await git(root, 'rev-parse', '--absolute-git-dir');
+    const modules = path.join(own, 'modules');
     await trashItem(root);
     if (fs.existsSync(root)) throw new Error('The worktree could not be moved to the Trash.');
     w.removed = true;
+    if (fs.existsSync(modules)) await trashItem(modules);
     await git(source, 'worktree', 'remove', root);
     if (review.merged && await head(source) === review.destination) {
       try {
@@ -214,7 +226,8 @@ async function changeWorktree(w, action, token, trashItem) {
   await checkIdleGit(source);
   if (review.changes) {
     if (action !== 'commit-merge') throw new Error('Review the uncommitted files before merging.');
-    if (paths.length) await git(root, '--literal-pathspecs', 'add', '--all', '--', ...paths);
+    // In parts: tens of thousands of new files would not fit on one command line.
+    for (let i = 0; i < paths.length; i += 500) await git(root, '--literal-pathspecs', 'add', '--all', '--', ...paths.slice(i, i + 500));
     await git(root, 'commit', '-m', 'Save work from ' + branch);
   }
   const tip = await head(root);
