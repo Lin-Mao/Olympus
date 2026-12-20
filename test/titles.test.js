@@ -42,6 +42,10 @@ test('older and imported sessions lose whole-sentence titles but keep real ones'
   assert.deepEqual([raw.title, raw.autoTitle], ['分析这篇论文，然后写总结', 'message']);
   const named = tm.create({ prompt: 'go on', title: 'Paper notes', importedEvents });
   assert.deepEqual([named.title, named.autoTitle], ['Paper notes', null]);
+  // A CLI title with an invisible mark in it is still seen as cut from the message.
+  const marked = '能不能帮我\u200B分析这篇论文，然后写总结';
+  const cut = tm.create({ prompt: 'go on', title: marked, importedEvents: [{ kind: 'user', text: marked }] });
+  assert.deepEqual([cut.title, cut.autoTitle], ['分析这篇论文，然后写总结', 'message']);
   // As saved by a version without autoTitle.
   for (const [task, title] of [[raw, message], [named, 'Paper notes']]) {
     const file = path.join(tm.dir, task.id, 'task.json');

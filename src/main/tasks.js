@@ -601,7 +601,7 @@ class TaskManager extends EventEmitter {
     // A session continued from History arrives with its CLI title, often the whole first message.
     const given = plainTitle(opts.title);
     const first = opts.importedEvents?.find((e) => e.kind === 'user')?.text;
-    const source = !given ? prompt : fromMessage(given, first) ? first : '';
+    const source = !given ? prompt : fromMessage(given, plainTitle(first)) ? first : '';   // both without invisible marks
     const title = shortTitle(source) || given || firstFile || 'Attached files';
     // Every conversation gets a folder: the one picked, or a fresh one in the task root that is
     // removed again if nothing is ever saved in it.

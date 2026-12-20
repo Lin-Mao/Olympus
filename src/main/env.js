@@ -84,8 +84,8 @@ function which(cmd, envPath) {
 async function resolveAgents(settings) {
   const env = await getEnv();
   return {
-    claude: which(settings.claudePath || 'claude', env.PATH),
-    codex: which(settings.codexPath || 'codex', env.PATH),
+    claude: which(settings.claudePath?.trim() || 'claude', env.PATH),
+    codex: which(settings.codexPath?.trim() || 'codex', env.PATH),
     shell: env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash'),
   };
 }

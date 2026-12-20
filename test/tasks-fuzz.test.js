@@ -106,7 +106,7 @@ async function runOnce(seed) {
     assert.deepEqual(tm.queue, [], 'the queue is empty');
     assert.deepEqual([...tm.turnInfo.keys()], [], 'no turn is left open');
     const idle = [...tm.live.entries()].filter(([, e]) => !e.session.background);
-    assert.ok(idle.length <= 4, `${idle.length} idle agents kept`);
+    assert.ok(idle.length <= 4, `${idle.length} idle agents kept: ` + JSON.stringify(idle.map(([id, e]) => ({ id: id.slice(0, 6), since: e.idleSince ? Date.now() - e.idleSince : null, timer: !!e.idleTimer, status: tm.tasks.get(id)?.status, turn: tm.turnInfo.has(id), closing: e.closing, closed: e.session.closed, last: tm.events(id).slice(-3).map((v) => v.kind) }))));
     // Every message reached its agent once: the ones of conversations that still exist.
     const got = new Map();
     for (const s of sessions) for (const m of [...s.sent, ...(s.steered || [])]) got.set(m, (got.get(m) || 0) + 1);

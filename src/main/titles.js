@@ -123,4 +123,4 @@ function applyTitle(task, { title, topic, turn }) {
   delete task.pendingTitle;
 }
 
-module.exports = { shortTitle, cleanTitle, plainTitle, fromMessage, columns, TOPICS, routineMessage, applyTitle };
+module.exports = { INVISIBLE, shortTitle, cleanTitle, plainTitle, fromMessage, columns, TOPICS, routineMessage, applyTitle };
