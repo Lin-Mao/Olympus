@@ -1,6 +1,7 @@
 // Manual groups only organize the list. A pin changes where a row is shown,
 // without changing its group or the project in which the note was created.
 import { esc } from './md.js';
+import { noteMime } from './artifact-ref.mjs';
 import { uiIcon } from './preview.js';
 import { menu } from './workspace.js';
 
@@ -287,6 +288,8 @@ export function createNoteList({ api, state, el, modal, attempt, ago, project, b
   // Notes drop into a group. Dragging a group instead inserts it before or
   // after the target section; neither gesture touches the Markdown files.
   function dropTarget(e) {
+    // A drag given up after the list was drawn again never said so (its dragend is not heard here).
+    if (drag && !e.dataTransfer?.types?.includes(noteMime)) drag = null;
     const section = e.target.closest('[data-group]');
     if (!drag || !section) return null;
     const id = section.dataset.group;
@@ -313,7 +316,7 @@ export function createNoteList({ api, state, el, modal, attempt, ago, project, b
     const button = e.target.closest('button[draggable=true]');
     if (!button) return;
     drag = button.dataset.note ? { note: button.dataset.note } : { group: button.closest('[data-group]').dataset.group };
-    e.dataTransfer.setData('application/x-olympus-note', drag.note || drag.group);
+    e.dataTransfer.setData(noteMime, drag.note || drag.group);
     e.dataTransfer.effectAllowed = 'move';
   };
   list.ondragover = e => {

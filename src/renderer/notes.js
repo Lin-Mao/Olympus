@@ -102,6 +102,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
     const doc = { id, title: note.title, base: note.hash, dirty: false, saving: null, view: null, pasting: 0 };
     doc.state = editor.noteState(note.text, {
       image, artifacts: editorLinks, pasted: (files, from, to) => pasteImages(doc, files, from, to),
+      refused: (message) => toast(message, true),
       change(view, next, typed, checkbox) {
         if (view !== doc.view) return;   // a hidden view still has older text
         doc.state = next;

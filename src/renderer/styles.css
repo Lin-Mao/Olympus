@@ -432,8 +432,8 @@ label.field.check > span { display: inline; font-size: 13px; color: var(--text);
 
 /* ---------- Conversations: composer, attachments, artifacts, preview pane ---------- */
 #view-chat { position: relative; }
-#chat-main { position: relative; }
-#chat-main.dropping::after { content: 'Drop to attach'; position: absolute; inset: 8px; border: 2px dashed var(--accent-2); border-radius: 12px; background: color-mix(in srgb, var(--accent-2) 8%, transparent); display: grid; place-items: center; font-size: 15px; color: var(--accent-2); pointer-events: none; z-index: 5; }
+.chat-pane { position: relative; }
+.chat-pane.dropping::after { content: 'Drop to attach'; position: absolute; inset: 8px; border: 2px dashed var(--accent-2); border-radius: 12px; background: color-mix(in srgb, var(--accent-2) 8%, transparent); display: grid; place-items: center; font-size: 15px; color: var(--accent-2); pointer-events: none; z-index: 5; }
 .list-search { padding: 8px 8px 0; }
 .list-search .input { padding: 5px 9px; font-size: 12.5px; }
 .chat-facts { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 6px 22px 8px; border-bottom: 1px solid var(--line); color: var(--text-3); font-size: 12px; }

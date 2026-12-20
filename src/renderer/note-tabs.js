@@ -124,14 +124,21 @@ export function createNoteTabs({ bar, state, project, select, close }) {
     const r = tab.getBoundingClientRect();
     return i + Number(e.clientX > r.left + r.width / 2);
   }
+  const tabMime = 'application/x-olympus-note-tab';
+  // A drag given up after the bar was drawn again never said so (its dragend is not heard here): what
+  // comes over the bar now says by its types whether it is one of these tabs.
+  const dragging = e => {
+    if (drag && !e.dataTransfer?.types?.includes(tabMime)) endDrag();
+    return !!drag;
+  };
   bar.ondragstart = e => {
     drag = idAt(e);
     if (!drag) return;
-    e.dataTransfer.setData('application/x-olympus-note-tab', drag);
+    e.dataTransfer.setData(tabMime, drag);
     e.dataTransfer.effectAllowed = 'move';
   };
   bar.ondragover = e => {
-    if (!drag) return;
+    if (!dragging(e)) return;
     e.preventDefault();
     const i = insertBefore(e);
     for (const [n, tab] of [...bar.children].entries()) {
@@ -140,7 +147,7 @@ export function createNoteTabs({ bar, state, project, select, close }) {
     }
   };
   bar.ondrop = e => {
-    if (!drag) return;
+    if (!dragging(e)) return;
     e.preventDefault();
     const id = drag, before = insertBefore(e), from = kept.indexOf(id);
     endDrag();

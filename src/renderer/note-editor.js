@@ -198,7 +198,10 @@ const outside = Annotation.define();   // a change that comes from the file, not
 
 // Checkbox changes save normally but don't promote a preview tab.
 // The note owns an image paste even if the editor switches tabs before it finishes.
-export function noteState(text, { change, image, pasted, artifacts }) {
+// A note larger than this cannot be saved (notes.js of the main process).
+const MOST = 4 * 1024 * 1024;
+
+export function noteState(text, { change, image, pasted, artifacts, refused }) {
   // [[ opens the picker of what to link to.
   const linking = EditorView.inputHandler.of((view, from, to, text) => {
     if (text !== '[' || view.state.sliceDoc(from - 1, from) !== '[' || view.composing) return false;
@@ -240,7 +243,17 @@ export function noteState(text, { change, image, pasted, artifacts }) {
       }, () => { /* nothing to paste, or not allowed to read it */ });
       return true;
     },
-    drop: (e, view) => { const at = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.doc.length; return keep(e, e.dataTransfer, at, at); },
+    drop: (e, view) => {
+      const at = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.doc.length;
+      if (keep(e, e.dataTransfer, at, at)) return true;
+      // The words of a file dropped here go into the note (the editor does that). Not those of a file that
+      // would make the note too large to save: whatever was written after that would not be kept.
+      const files = [...(e.dataTransfer?.files || [])];
+      if (!files.length || view.state.doc.length + files.reduce((n, f) => n + f.size, 0) <= MOST) return false;
+      e.preventDefault();
+      refused?.(files.length === 1 ? `“${files[0].name}” is too large to put in a note.` : 'These files are too large to put in a note.');
+      return true;
+    },
     mousedown: (e) => {
       const url = (e.metaKey || e.ctrlKey) && e.target.closest?.('.note-link')?.dataset.url;
       if (!url || !/^(https?:|mailto:|www\.)/i.test(url)) return false;

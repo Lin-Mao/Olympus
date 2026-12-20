@@ -260,7 +260,11 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
   }
 
   // Drag a project by its name to move it, with its sessions, above or below another.
+  const projectMime = 'application/x-olympus-project';
   const blockAt = (e) => {
+    // A drag given up after its block was drawn again never said so: that dragend goes to a block no longer
+    // in the list. What comes over the list now says by its types whether it is a project of this window.
+    if (dragged && !e.dataTransfer?.types?.includes(projectMime)) dragged = null;
     const block = e.target.closest?.('.project-block');
     if (!dragged || !block || block.dataset.project === dragged) return null;
     const { top, height } = block.getBoundingClientRect();
@@ -274,7 +278,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     const row = e.target.closest?.('.project-row');
     if (!row) return;
     dragged = row.closest('.project-block').dataset.project;
-    e.dataTransfer.setData('application/x-olympus-project', dragged);
+    e.dataTransfer.setData(projectMime, dragged);
     e.dataTransfer.effectAllowed = 'move';
     row.closest('.project-block').classList.add('dragging');
   };

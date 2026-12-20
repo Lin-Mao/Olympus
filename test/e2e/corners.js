@@ -104,6 +104,42 @@ app.once('browser-window-created', (_e, win) => {
     assert.deepEqual(await tabs(), reordered, 'no tab moved');
     assert.equal(await js(`return !!$('#side.open')`), false, 'nothing split off');
 
+    // ---- A real drag of a file over the conversation, taken away again: the frame leaves with it, also when
+    // the line under the pointer was drawn again meanwhile, as while an agent writes (its dragleave is not heard)
+    {
+      const file = path.join(project.cwd, 'dragged.txt');
+      fs.writeFileSync(file, 'dragged');
+      const data = { items: [], files: [file], dragOperationsMask: 1 };
+      const drag = async (type, x, y) => { await cdp('Input.dispatchDragEvent', { type, x, y, data }); await sleep(80); };
+      const line = await js(`const m = all('#chat-timeline .ev.text *').filter(e => !e.children.length && e.getBoundingClientRect().height > 8).at(-1), r = m.getBoundingClientRect();
+        window.dragLine = m; return { x: Math.round(r.left + Math.min(20, r.width / 2)), y: Math.round(r.top + r.height / 2) }`);
+      const side = await js(`const r = $('#session-list').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }`);
+      const framed = () => js(`return all('.chat-pane.dropping').length`);
+      await drag('dragEnter', line.x, line.y);
+      await drag('dragOver', line.x, line.y);
+      assert.equal(await framed(), 1, 'the conversation says a file can be dropped');
+      assert.match(await js(`return getComputedStyle($('.chat-pane.dropping'), '::after').content`), /Drop to attach/);
+      await drag('dragOver', side.x, side.y);
+      assert.equal(await framed(), 0, 'the frame left with the file');
+      await drag('dragOver', line.x, line.y);
+      assert.equal(await framed(), 1);
+      await js(`const fresh = window.dragLine.cloneNode(true); window.dragLine.replaceWith(fresh)`);
+      await drag('dragOver', line.x, line.y);
+      await drag('dragOver', side.x, side.y);
+      assert.equal(await framed(), 0, 'the frame stayed after the line under the file was drawn again');
+      // Given up over the conversation with nothing said to the page: the frame does not stay for good.
+      await drag('dragOver', line.x, line.y);
+      assert.equal(await framed(), 1);
+      await wait(`!$('.chat-pane.dropping')`, 6000);
+      // And the file dropped is attached once.
+      await drag('dragOver', line.x, line.y);
+      await drag('drop', line.x, line.y);
+      await wait(`all('#composer .att-chip').length === 2`, 3000);   // from-finder.txt before, and this one
+      assert.equal(await framed(), 0);
+      await js(`all('#composer .att-chip .x').at(-1).click()`);
+      await wait(`all('#composer .att-chip').length === 1`, 3000);
+    }
+
     // ---- Escape after clicking inside the reply box, while the agent works: the box closes, the work goes on
     const n = created.length;
     const shown = await js(`return $('#session-list .session-row.selected').dataset.session`);   // moving a tab shows it

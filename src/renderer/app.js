@@ -1421,13 +1421,29 @@ function createChatPane(main, pane) {
 
   // Drop files anywhere on the conversation to attach them.
   (function setupDrop() {
-    let depth = 0;
-    main.addEventListener('dragenter', (e) => { if (e.dataTransfer?.types?.includes('Files')) { depth++; main.classList.add('dropping'); } });
-    main.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) main.classList.remove('dropping'); });
-    main.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files') || workspace.draggingFile()) e.preventDefault(); });
+    // Not by counting what came in and what left: while an agent writes, the line under the pointer is drawn
+    // again and its dragleave is never heard here, so the count stayed one too high and the frame stayed
+    // on the conversation after the file had been taken away.
+    let seen = 0, watch = null;
+    const off = () => { main.classList.remove('dropping'); clearInterval(watch); watch = null; };
+    const over = (e) => {
+      if (!e.dataTransfer?.types?.includes('Files')) return false;
+      seen = Date.now();
+      if (!watch) {
+        main.classList.add('dropping');
+        // The drag left the window from a line that was drawn again that moment: nothing says so.
+        // While a file is over the window the system keeps telling, also when it is held still.
+        watch = setInterval(() => { if (Date.now() - seen > 2500) off(); }, 500);
+      }
+      return true;
+    };
+    main.addEventListener('dragenter', over);
+    main.addEventListener('dragleave', (e) => { if (!main.contains(e.relatedTarget)) off(); });
+    main.addEventListener('dragover', (e) => { if (over(e) || workspace.draggingFile()) e.preventDefault(); });
+    // It went on to another part of the window.
+    document.addEventListener('dragenter', (e) => { if (watch && !main.contains(e.target)) off(); }, true);
     main.addEventListener('drop', (e) => {
-      depth = 0;
-      main.classList.remove('dropping');
+      off();
       if (workspace.dropFile(e, pane)) return;
       if (!e.dataTransfer?.files?.length) return;
       e.preventDefault();
