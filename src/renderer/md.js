@@ -1,6 +1,11 @@
 // Small, safe Markdown renderer for agent output. Everything is HTML-escaped
 // first, so agent text can never inject markup into the app.
 
+// The name of a file as it is shown: the last part of its path, without the marks that are not seen
+// but turn letters around (so that "report[U+202E]gnp.exe" does not read "reportexe.png"), and on one line.
+// Only for showing: the file is still opened, linked and saved under its own name.
+export const fileName = (p) => String(p ?? '').split('/').pop().replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '').replace(/[\x00-\x1f\x7f]+/g, ' ');
+
 export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -46,7 +51,7 @@ function documentLinks(s, keep) {
     const path = localPath(dest.replace(/&(?:lt|gt|amp|quot|#39);/g, entity =>
       ({ '&lt;': '<', '&gt;': '>', '&amp;': '&', '&quot;': '"', '&#39;': "'" })[entity]));
     if (!path) return whole;
-    const text = label || esc(path.split('/').pop() || path);
+    const text = label || esc(fileName(path) || path);
     return keep('<button type="button" class="doc-link" data-local-path="' + esc(path) + '"' +
       (image ? ' data-image-link' : '') + '>' + text + '</button>');
   };
@@ -103,7 +108,7 @@ function fileSlot(line, canPreview) {
   if (/(^|[\\/])\.\.([\\/]|$)/.test(file) || /^(?:[a-z][\w+.-]*:|\/\/|\\|~\/)/i.test(file)) return null;
   // Plain text must not turn into a button that launches an external application.
   if (m[2] && canPreview && !canPreview(file)) return null;
-  return `<div class="file-slot" data-path="${esc(file)}">${esc(file.split('/').pop())}</div>`;
+  return `<div class="file-slot" data-path="${esc(file)}">${esc(fileName(file))}</div>`;
 }
 
 // The code block that starts at line i: [html, the line after it]. It ends at as many signs as it

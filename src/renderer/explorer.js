@@ -1,4 +1,4 @@
-import { esc } from './md.js';
+import { esc, fileName } from './md.js';
 import { artifactMime } from './artifact-ref.mjs';
 import { uiIcon, kindIcon, fileOnDisk } from './preview.js';
 
@@ -92,7 +92,7 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
     const expanded = source && (tree.expanded[source.cwd] ||= []);
     function row(f, depth, scope, cwd) {
       const on = f.folder && expanded?.includes(f.rel);
-      const name = f.name || f.rel.split('/').pop();
+      const name = fileName(f.name || f.rel);
       const path = f.path || fileOnDisk({ cwd }, f.rel);
       const index = files.push({ ...f, path, name, scope, cwd }) - 1;
       return `<button class="tree-row ${f.folder ? 'tree-dir' : 'file'}" data-row="${index}" data-rel="${esc(f.rel)}"
@@ -133,12 +133,12 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
       const all = shelf.here();
       const list = all.filter(a => a.rel.toLowerCase().includes(query));
       return list.map(a => {
-        const index = files.push({ ...a, scope: a.id, name: a.rel.split('/').pop(), artifact: a }) - 1;
+        const index = files.push({ ...a, scope: a.id, name: fileName(a.rel), artifact: a }) - 1;
         const from = state.tasks.get(a.sessionId);
         const about = a.missing ? 'File missing · saved copy' : a.notice ? (a.notice.by ? `Changed in “${a.notice.by}”` : 'Changed outside its session')
           : !from ? 'No session' : from.id === task?.id ? 'This session' : from.title;
         return `<button class="tree-row file kept-row" data-row="${index}" data-rel="${esc(a.rel)}" draggable="true" title="${esc(a.path)}${from ? `\nFrom “${esc(from.title)}”` : ''}">
-          ${kindIcon(a.kind)}<span class="kept-text"><span class="name">${esc(a.rel.split('/').pop())}</span>
+          ${kindIcon(a.kind)}<span class="kept-text"><span class="name">${esc(fileName(a.rel))}</span>
           <span class="kept-about"><span class="${a.missing || a.notice ? 'warn' : ''}">${esc(about)}</span><span>${esc(ago(a.updatedAt))}</span></span></span></button>`;
       }).join('') || note(all.length ? 'No matching files.' : 'Keep documents you will come back to here. Ask for it in a chat, or choose Add to Artifacts in a file’s menu.');
     }

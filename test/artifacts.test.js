@@ -257,3 +257,21 @@ test('inline previews and kinds', () => {
   fs.writeFileSync(path.join(root, 'a.py'), '');
   assert.deepStrictEqual(changedSince(root, new Map()).map((p) => path.basename(p)).sort(), ['a.html', 'a.py']);
 });
+
+test('a name that begins with two dots is in its folder; only ".." leads out of it', (t) => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-dots-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const root = path.join(dir, 'work');
+  fs.mkdirSync(path.join(root, '..drafts'), { recursive: true });
+  for (const rel of ['..dots.md', '...md', 'a..b.md', '..drafts/plan.md', 'range 1..10.txt']) fs.writeFileSync(path.join(root, rel), 'x');
+  fs.writeFileSync(path.join(dir, 'outside.md'), 'secret');
+  fs.symlinkSync(path.join(dir, 'outside.md'), path.join(root, '..link.md'));
+  for (const rel of ['..dots.md', '...md', 'a..b.md', '..drafts/plan.md', 'range 1..10.txt']) {
+    assert.equal(resolveInside(root, rel), path.join(root, rel), rel);
+    assert.equal(relInside(root, path.join(root, rel)), rel, rel);
+  }
+  // What does lead out is still refused: the folder above, a path through it, and a link that points there.
+  for (const rel of ['..', '../outside.md', '..drafts/../../outside.md', 'a/../../outside.md', '..link.md', path.join(dir, 'outside.md')]) assert.equal(resolveInside(root, rel), null, rel);
+  assert.equal(relInside(root, path.join(dir, 'outside.md')), null);
+  assert.equal(relInside(root, root), null);
+});

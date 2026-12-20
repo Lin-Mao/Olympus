@@ -1,4 +1,4 @@
-import { esc } from './md.js';
+import { esc, fileName } from './md.js';
 import { kindOf } from '../document-kind.mjs';
 export { kindOf };
 
@@ -389,7 +389,7 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
       try { rel = decodeURIComponent(u.pathname.replace(/^\/(__view\/)?/, '')); } catch { return; }
       if (rel.split('/').some(x => !x || x === '..' || x === '.')) return;
       const kind = kindOf(rel);
-      if (kind) open({ rel, kind, title: rel.split('/').pop() });
+      if (kind) open({ rel, kind, title: fileName(rel) });
       else toast('Open this file from Files.');
     } else if (e.data.olympus === 'external') {
       // A link, a button or a form of the page that leads to a site (bridge.js). Only for the page you

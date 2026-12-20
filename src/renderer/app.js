@@ -28,7 +28,7 @@ import { replyReader } from './reply-read.mjs';
 import { treeButton, fileList } from './worktree.js';
 import { agentIcon, agentMark, decorateIcons } from './icons.js';
 import { createModelPicker } from './model-picker.js';
-import { esc, renderMarkdown, renderMessage } from './md.js';
+import { esc, fileName, renderMarkdown, renderMessage } from './md.js';
 import { createWorkspace, menu, closeMenu } from './workspace.js';
 import { pageBlocks, kindOf, kindIcon, kindLabel, uiIcon, fileOnDisk } from './preview.js';
 
@@ -1530,12 +1530,12 @@ function createChatPane(main, pane) {
 
   function fileChip(th, f) {
     const k = kindOf(f);
-    return `<button class="file-chip" data-file="${esc(f)}" data-kind="${k || ''}"><span class="ficon">${kindIcon(k)}</span>${esc(f.split('/').pop())}</button>`;
+    return `<button class="file-chip" data-file="${esc(f)}" data-kind="${k || ''}"><span class="ficon">${kindIcon(k)}</span>${esc(fileName(f))}</button>`;
   }
 
   function openFileChip(th, btn) {
     const t = state.tasks.get(th.id);
-    if (btn.dataset.kind) workspace.fromChat(th.id, { rel: btn.dataset.file, kind: btn.dataset.kind, title: btn.dataset.file.split('/').pop() });
+    if (btn.dataset.kind) workspace.fromChat(th.id, { rel: btn.dataset.file, kind: btn.dataset.kind, title: fileName(btn.dataset.file) });
     else if (t) api.openPath(fileOnDisk(t, btn.dataset.file));
   }
 
@@ -1573,7 +1573,7 @@ function createChatPane(main, pane) {
 
   // A file this turn made: for thumbs.js.
   function fileCard(th, turn, file) {
-    const title = file.split('/').pop();
+    const title = fileName(file);
     const kind = kindOf(file);
     return {
       kind, title, rel: file, get: api.preview.thumb,
@@ -1592,7 +1592,7 @@ function createChatPane(main, pane) {
       </button>
       <button class="icon-btn art-keep">${uiIcon('keep')}</button>`);
     node.dataset.key = 'e' + ev.seq;
-    node.firstElementChild.onclick = () => workspace.fromChat(th.id, { rel: ev.rel, kind: ev.fileKind, title: ev.rel.split('/').pop() });
+    node.firstElementChild.onclick = () => workspace.fromChat(th.id, { rel: ev.rel, kind: ev.fileKind, title: fileName(ev.rel) });
     workspace.bookmark(node.lastElementChild, th.id, ev.rel);
     return node;
   }

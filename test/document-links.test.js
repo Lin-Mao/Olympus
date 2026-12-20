@@ -121,3 +121,15 @@ test('Office opens only on confirmation, unknown types and app bundles can only 
   await resolve('example.app', true);
   assert.deepEqual(calls, [doc, doc, 'open ' + doc, app, 'show ' + app]);
 });
+
+test('a file name is shown without the marks that turn its letters around, and on one line', async () => {
+  const { fileName } = await import('../src/renderer/md.js');
+  // Written "report" + U+202E + "gnp.exe": drawn with the mark it reads "reportexe.png".
+  assert.equal(fileName('work/report\u202Egnp.exe'), 'reportgnp.exe');
+  assert.equal(fileName('a\u2066b\u2069\u200F.md'), 'ab.md');
+  assert.equal(fileName('two\nlines\tand a tab.md'), 'two lines and a tab.md');
+  // What belongs to the name stays: other scripts, joined emoji, and names that begin with dots.
+  for (const name of ['中文 文件.md', 'café.md', 'emoji 👨‍👩‍👧.md', '..dots.md', 'a#b?c&d.md', 'مرحبا.md']) assert.equal(fileName('dir/' + name), name);
+  assert.equal(fileName(''), '');
+  assert.equal(fileName(null), '');
+});

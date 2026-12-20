@@ -1,4 +1,4 @@
-import { esc } from './md.js';
+import { esc, fileName } from './md.js';
 import { hasDraft } from './draft.js';
 import { agentIcon } from './icons.js';
 import { createViewer, uiIcon, kindIcon, kindOf, fileOnDisk } from './preview.js';
@@ -91,7 +91,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   async function unkeep(a) {
     const drop = async () => { if (await attempt(() => api.artifacts.remove(a.id).then(() => true))) toast('Removed from Artifacts'); };
     if (a.versions.length < 2 && !a.missing) return drop();
-    const name = esc(a.rel.split('/').pop());
+    const name = esc(fileName(a.rel));
     modal('Remove from Artifacts?', a.missing
       ? `<p class="muted">“${name}” is no longer in its folder: the ${a.versions.length === 1 ? 'version' : `${a.versions.length} versions`} kept here ${a.versions.length === 1 ? 'is' : 'are'} the last copy. ${a.versions.length === 1 ? 'It goes' : 'They go'} to the Trash.</p>`
       : `<p class="muted">“${name}” stays in its folder. The ${a.versions.length} versions kept with it go to the Trash.</p>`, { okLabel: 'Remove', danger: true, onOk: drop });
@@ -121,7 +121,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   }
   function artifactMenu(a) {
     const t = ownerOf(a);
-    const name = a.rel.split('/').pop();
+    const name = fileName(a.rel);
     return [
       ...(t ? [['Open with its session', () => openArtifact(a)]] : []),
       ...(a.kind ? [['Open in its own tab', () => openArtifact(a, { alone: true })]] : []),
@@ -137,7 +137,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     const others = [...state.tasks.values()].filter(t => t.id !== a.sessionId && !t.archived && (t.projectId || null) === projectOf(a))
       .sort((x, y) => (y.updatedAt || 0) - (x.updatedAt || 0));
     if (!others.length) return toast('There is no other session in this project yet.');
-    const back = modal('Move to another session', `<p class="muted">Work on “${esc(a.rel.split('/').pop())}” continues in the session you choose. The file does not move.</p>
+    const back = modal('Move to another session', `<p class="muted">Work on “${esc(fileName(a.rel))}” continues in the session you choose. The file does not move.</p>
       <label class="field"><span>Session</span><select class="input" data-session-choice>${others.map(t => `<option value="${t.id}">${esc(t.title)}</option>`).join('')}</select></label>`, {
       okLabel: 'Move',
       onOk: async () => !!await attempt(() => api.artifacts.move(a.id, back.querySelector('[data-session-choice]').value).then(() => true)),
@@ -668,7 +668,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     // From Artifacts: its own versions, also in a tab that is open already.
     if (existing && scope.startsWith('artifact-') && existing.scope !== scope) Object.assign(existing, { scope, versions: [], v: null });
     w.zoom = null;
-    const doc = { key, scope, cwd: root.cwd, title: file.title || rel.split('/').pop(),
+    const doc = { key, scope, cwd: root.cwd, title: file.title || fileName(rel),
       rel, kind, owner, automatic: auto };
     const tab = w.openFile(doc, { group: target, temporary, background: auto, auto });
     if (auto && mode !== 'tab') w.activate(tab, false);
@@ -681,7 +681,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   }
   function menuForExternal(file, root) {
     const path = fileOnDisk(root, file.rel);
-    if (confirm('Open “' + file.rel.split('/').pop() + '” in its default app?')) api.openPath(path);
+    if (confirm('Open “' + fileName(file.rel) + '” in its default app?')) api.openPath(path);
   }
   // What a conversation shows takes the place of what it showed before, until you keep the tab.
   function fromChat(id, file, options) {

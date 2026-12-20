@@ -1,6 +1,6 @@
 // What a note links to besides Artifacts: other notes and sessions, down to one message. The note keeps
 // only the id (artifact-ref.mjs). Titles, projects and times are looked up here each time it is drawn.
-import { esc } from './md.js';
+import { esc, fileName } from './md.js';
 import { uiIcon, kindIcon } from './preview.js';
 import { agentIcon } from './icons.js';
 import { messageTime } from '../session-pins.mjs';
@@ -83,7 +83,7 @@ export function createNoteLinks({ state, artifacts, menu, toast, attempt, ago, p
     const rows = [
       ...[...state.notes.values()].filter(n => n.id !== self && has(n.title)).map(n => ({ kind: 'note', id: n.id, name: n.title, t: n.updatedAt })),
       ...[...state.tasks.values()].filter(t => has(t.title)).map(t => ({ kind: 'session', id: t.id, name: t.title || 'Untitled session', t: messageTime(t) })),
-      ...[...state.shelf.values()].filter(a => has(a.rel)).map(a => ({ kind: 'artifact', id: a.id, name: a.rel.split('/').pop(), t: a.updatedAt })),
+      ...[...state.shelf.values()].filter(a => has(a.rel)).map(a => ({ kind: 'artifact', id: a.id, name: fileName(a.rel), t: a.updatedAt })),
     ];
     return rows.sort((a, b) => (b.t || 0) - (a.t || 0)).slice(0, 40);
   }

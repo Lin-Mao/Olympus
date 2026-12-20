@@ -15,4 +15,8 @@ function fullFolder(value, what = 'The folder') {
 
 const isFolder = (p) => !!fs.statSync(p, { throwIfNoEntry: false })?.isDirectory();
 
-module.exports = { fullFolder, isFolder, isRoot };
+// Whether a path as written from a folder (path.relative) leads out of it. Only ".." itself does: a
+// name may begin with two dots, and "..notes.md" or "..drafts/plan.md" is in the folder.
+const leaves = (rel) => rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+
+module.exports = { fullFolder, isFolder, isRoot, leaves };

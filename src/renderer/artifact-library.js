@@ -1,8 +1,8 @@
-import { esc } from './md.js';
+import { esc, fileName } from './md.js';
 import { createViewer, kindIcon, kindLabel, uiIcon } from './preview.js';
 import { artifactMime, artifactURL, matchingArtifacts } from './artifact-ref.mjs';
 
-const nameOf = a => a.rel.split('/').pop();
+const nameOf = a => fileName(a.rel);
 const version = a => a.versions.at(-1);
 const iconButton = (action, icon, label) =>
   `<button class="icon-btn" data-${action} title="${esc(label)}" aria-label="${esc(label)}">${uiIcon(icon)}</button>`;

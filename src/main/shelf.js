@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const fs = require('fs');
 const path = require('path');
+const { leaves } = require('./folders');
 const { kindOf, relInside, resolveInside } = require('./artifacts');
 const { writeFileAtomic, readJson, problems, keepAsItWas } = require('./files');
 
@@ -38,7 +39,7 @@ function takeMarks(text) {
 }
 
 const isFile = (p) => !!p && !!fs.statSync(p, { throwIfNoEntry: false })?.isFile();
-const within = (root, p) => { const r = path.relative(root, p); return !r.startsWith('..') && !path.isAbsolute(r); };
+const within = (root, p) => !leaves(path.relative(root, p));
 
 class Shelf extends EventEmitter {
   constructor(dataDir, tasks) {

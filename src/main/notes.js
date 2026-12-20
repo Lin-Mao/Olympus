@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const fs = require('fs');
 const path = require('path');
+const { leaves } = require('./folders');
 const { isUtf8 } = require('buffer');
 const { writeFileAtomic, readJson, problems, keepAsItWas } = require('./files');
 const { INVISIBLE } = require('./titles');
@@ -291,7 +292,7 @@ class Notes extends EventEmitter {
   closedTo(folders) {
     const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
     const root = real(this.dir);
-    const inside = (p) => { const r = path.relative(root, real(p)); return !r.startsWith('..') && !path.isAbsolute(r); };
+    const inside = (p) => !leaves(path.relative(root, real(p)));
     if (folders.some(inside)) return [];
     return [...new Set([this.dir, this.file, `${this.file}.bak`].flatMap((p) => [path.resolve(p), real(p)]))];
   }
@@ -408,7 +409,7 @@ class Notes extends EventEmitter {
       const file = fs.realpathSync(path.resolve(root, String(rel)));
       const back = path.relative(root, file);
       const st = fs.statSync(file);
-      if (back.startsWith('..') || path.isAbsolute(back) || !st.isFile() || st.size > MAX_IMAGE) return null;
+      if (leaves(back) || !st.isFile() || st.size > MAX_IMAGE) return null;
       return `data:${type};base64,${fs.readFileSync(file).toString('base64')}`;
     } catch { return null; }
   }

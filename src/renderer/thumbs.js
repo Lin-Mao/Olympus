@@ -1,7 +1,7 @@
 // Small previews of delivered files where a reply first mentions them. Intermediate
 // files stay in Changes. The pictures come from src/main/thumbs.js
 // and are only asked for once a card is on screen.
-import { esc } from './md.js';
+import { esc, fileName } from './md.js';
 import { blockKind, blockTitle, kindIcon, kindLabel, kindOf } from './preview.js';
 
 const MAX = 6;        // in one turn; the rest are in the cards at the end
@@ -115,7 +115,7 @@ export function showDocumentLinks(md, { localFile, preview, open }) {
   const boundary = node => !node || node.nodeName === 'BR' || (node.nodeType === 3 && !node.textContent.trim());
   for (const link of md.querySelectorAll('button[data-local-path]')) {
     const path = link.dataset.localPath;
-    const name = path.split('/').pop() || path;
+    const name = fileName(path) || path;
     const kind = kindOf(name);
     let button = link;
     if (link.hasAttribute('data-image-link') || (boundary(link.previousSibling) && boundary(link.nextSibling))) {

@@ -8,6 +8,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { leaves } = require('./folders');
 const { writeFileAtomic } = require('./files');
 
 const { kindOf } = require('../document-kind.mjs');
@@ -33,7 +34,7 @@ function relInside(cwd, p) {
   const abs = real(path.isAbsolute(p) ? p : path.join(cwd, p));
   if (!root || !abs) return null;
   const rel = path.relative(root, abs);
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  if (!rel || leaves(rel)) return null;
   return rel.split(path.sep).join('/');
 }
 
@@ -45,7 +46,7 @@ function resolveInside(cwd, rel) {
   const r = real(abs);
   if (!r) return null;
   const back = path.relative(root, r);
-  if (back.startsWith('..') || path.isAbsolute(back)) return null;
+  if (leaves(back)) return null;
   return r;
 }
 
