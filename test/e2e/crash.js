@@ -1,6 +1,6 @@
 // Kill Olympus at random moments while conversations, notes and drafts are being written, then look at
 // what it left: every file whole, and nothing busy when it starts again. Temporary data, in the background.
-// Run with: node test/e2e/crash.js [rounds]
+// Run with: node test/e2e/crash.js [rounds] [--out=…]
 const { spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
 const root = path.resolve(__dirname, '../..');
@@ -37,7 +37,8 @@ function check(round) {
   return problems;
 }
 (async () => {
-  const rounds = Number(process.argv[2] || 12);
+  // A number among the arguments, so that options such as --out= from a runner leave the default.
+  const rounds = Number(process.argv.slice(2).find((a) => /^\d+$/.test(a)) || 12);
   let all = [];
   for (let round = 1; round <= rounds; round++) {
     const child = spawn(electron, [path.join(__dirname, 'crash-child.js'), `--data=${data}`], { env: { ...process.env, OLYMPUS_BACKGROUND: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -62,6 +63,7 @@ function check(round) {
   const busy = tm.list().filter((t) => ['queued', 'running', 'waiting', 'stopping'].includes(t.status));
   console.log(`loaded ${tm.list().length} conversations; busy after loading: ${busy.length}; problems told at start: ${JSON.stringify(files.problems)}`);
   console.log(all.length ? `PROBLEMS: ${all.length}` : 'CRASHES LEFT NOTHING DAMAGED');
-  if (all.length || busy.length) process.exitCode = 1;
+  // Nothing written at all would pass the checks above without testing anything.
+  if (all.length || busy.length || !tm.list().length) process.exitCode = 1;
   process.exit(process.exitCode || 0);
 })();
