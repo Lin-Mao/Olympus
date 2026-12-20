@@ -56,7 +56,11 @@ export function createModelPicker({ api, rememberedModel, getPlan }) {
   const catalogs = {};       // agent -> { models, at, error? }
   const loading = {};
 
+  // Olympus stays open for days: a list that could not be read, or is a day old, is asked for again. The
+  // main process keeps its own copy, so this is cheap.
   function load(agent, refresh = false) {
+    const c = catalogs[agent];
+    if (c && (c.error || !c.at || Date.now() - c.at > 864e5)) loading[agent] = null;
     if (!loading[agent] || refresh) {
       loading[agent] = api.models.list(agent, { refresh }).then((c) => { catalogs[agent] = c; return c; }).catch(() => null);
     }

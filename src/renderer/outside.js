@@ -20,9 +20,13 @@ export function createOutside({ api, el, attempt, toast, tilde, projectOf, openP
   const find = createFind({ main, name: 'find-outside', thread: () => list && { el: list, steps: { reveal() {} }, follow }, leave: () => list.focus() });
 
   // s: { file, agent, and after a search query and at }
+  let asked = 0;
   async function open(s) {
+    const turn = ++asked;
+    const view = document.querySelector('.view.active')?.id;
     const data = await attempt(() => api.search.open(s.file, s.agent, s.query ? s.at : null));
-    if (!data) return;
+    // A long one takes a moment to read. Opening another meanwhile, or going elsewhere, wins.
+    if (!data || turn !== asked || document.querySelector('.view.active')?.id !== view) return;
     if (!data.messages.length) { toast('This session has no messages yet.'); return; }
     file = s.file;
     find.close(false);

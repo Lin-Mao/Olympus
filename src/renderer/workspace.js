@@ -240,19 +240,34 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     el.ondragleave = e => { if (!el.contains(e.relatedTarget)) el.classList.remove('ws-over'); };
     el.ondrop = e => {
       el.classList.remove('ws-over');
-      if (dragTab) {
+      // Taken now: moving the tab draws the bar again, and the tab that was dragged is gone from the page
+      // before its dragend, which then never reaches the document. A later drop of a file from Finder
+      // would move that old tab.
+      const tab = dragTab, file = dragFile;
+      dragTab = dragFile = null;
+      if (tab) {
         e.preventDefault();
         const before = w.tab(e.target.closest('.ws-tab')?.dataset.key);
         const split = !before && !e.target.closest('.ws-head') && !w.current(1 - i) && w.group(i).length > 1;
-        move(dragTab, split ? 1 - i : i, before);
-      } else if (dragFile && !e.defaultPrevented) { e.preventDefault(); openFile(dragFile, { group: i }); }
+        move(tab, split ? 1 - i : i, before);
+      } else if (file && !e.defaultPrevented) { e.preventDefault(); openFile(file, { group: i }); }
     };
     return { el, main, doc, chat, viewer, bar, revealTab, note, noteBox, holder };
   });
-  document.addEventListener('dragend', () => {
+  const dragOver = () => {
     dragTab = dragFile = null;
     for (const p of panes) p.el.classList.remove('ws-over');
-  });
+  };
+  document.addEventListener('dragend', dragOver);
+  // A drop anywhere ends the drag too, after the place it landed on has used it.
+  document.addEventListener('drop', dragOver);
+  // A drag that was given up after its tab or file row was drawn again never said so. Whatever comes in
+  // now, from Finder or from here, says by its types whether it is a tab or a file of this window.
+  document.addEventListener('dragenter', e => {
+    const types = e.dataTransfer?.types || [];
+    if (!types.includes('application/x-olympus-tab')) dragTab = null;
+    if (!types.includes('application/x-olympus-file')) dragFile = null;
+  }, true);
 
   // Save layout and reading positions only. Never persist messages, attachment bytes or credentials here.
   function persist() {
@@ -369,6 +384,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     focusTab(w.focused);
   }
   function move(t, i, before) {
+    if (before === t || !w.tabs.includes(t)) return;   // dropped where it was, or closed meanwhile
     w.zoom = null;
     w.move(t, i, before);
     render();
@@ -957,9 +973,11 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     event(id, ev) { for (const p of panes) p.chat.event(id, ev); },
     draggingFile: () => !!dragFile,
     dropFile(e, i) {
-      if (!dragFile) return false;
+      const file = dragFile;
+      if (!file) return false;
+      dragFile = null;
       e.preventDefault();
-      attach(dragFile, false, i);
+      attach(file, false, i);
       return true;
     },
   };

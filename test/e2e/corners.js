@@ -1,0 +1,144 @@
+// Unlucky moments in the window: clicking New session before Olympus has read the login shell, a drop
+// after a drag whose tab was drawn again, Escape after a click left the focus on the page, and the model
+// menu when its conversation goes away. Temporary data, scripted agents, in the background.
+// Run: npx electron test/e2e/corners.js [--out=/tmp/olympus-corners]
+process.env.OLYMPUS_BACKGROUND = '1';
+const { app } = require('electron');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-corners-'));
+const out = process.argv.find((a) => a.startsWith('--out='))?.slice(6) || tmp;
+fs.mkdirSync(out, { recursive: true });
+app.setPath('userData', tmp);
+Object.assign(process.env, {
+  OLYMPUS_SESSION_FACTORY: path.resolve(__dirname, '../fixtures/fake-session.js'),
+  CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), CODEX_HOME: path.join(tmp, 'codex'),
+});
+const project = { id: 'p1', name: 'Corners', cwd: path.join(tmp, 'Corners'), sources: [], pinned: true };
+fs.mkdirSync(project.cwd, { recursive: true });
+fs.writeFileSync(path.join(tmp, 'projects.json'), JSON.stringify([project]));
+fs.writeFileSync(path.join(tmp, 'settings.json'), JSON.stringify({
+  taskRoot: path.join(tmp, 'sessions'), notifications: false, sessionCards: false, usageCheckMinutes: 0, claudeUsagePolling: false,
+  claudePath: path.join(__dirname, 'bin/claude'), codexPath: path.join(__dirname, 'bin/codex'),
+}));
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+// A login shell that takes its time, as zsh with a big profile does.
+const env = require('../../src/main/env');
+const started = Date.now();
+const getEnv = env.getEnv;
+env.getEnv = async (...args) => { await new Promise((r) => setTimeout(r, Math.max(0, started + 4000 - Date.now()))); return getEnv(...args); };
+const { LiveMonitor, Traffic } = require('../../src/main/live');
+LiveMonitor.prototype.discover = async () => {};
+Traffic.prototype.start = () => {};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+app.once('browser-window-created', (_e, win) => {
+  const wc = win.webContents;
+  wc.setBackgroundThrottling(false);
+  const errors = [];
+  wc.on('console-message', (e) => { if ((e.level ?? e.params?.level) === 'error') errors.push(e.message || e.params?.message); });
+  const js = (code) => wc.executeJavaScript(`(async () => { const $ = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)], api = window.olympus; ${code} })()`);
+  const wait = async (condition, ms = 10000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (await js(`return !!(${condition})`)) return;
+    throw Error('Timeout: ' + condition);
+  };
+  const cdp = (method, params) => wc.debugger.sendCommand(method, params);
+  const escape = async () => {
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await sleep(120);
+  };
+  const shot = async (name) => fs.writeFileSync(path.join(out, name + '.png'), (await wc.capturePage()).toPNG());
+  const send = (text, box = '#composer [data-input]') => js(`const t = $(${JSON.stringify(box)}); t.focus(); t.value = ${JSON.stringify(text)}; t.dispatchEvent(new Event('input', { bubbles: true }));
+    t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+  const status = (id) => js(`return (await api.tasks.list()).find(t => t.id === ${JSON.stringify(id)})?.status`);
+  const { created } = require('../fixtures/fake-session');
+
+  async function run() {
+    wc.debugger.attach('1.3');
+    // ---- New session before the login shell has answered: a message box, not an empty pane
+    await wait(`$('#new-session')`);
+    assert.ok(Date.now() - started < 4000, 'the shell is still being read');
+    await js(`$('#new-session').click()`);
+    await wait(`$('#composer [data-input]')`, 3000);
+    assert.deepEqual(errors, []);
+    await wait(`$('[data-project="p1"] [data-action=workspace]')`, 15000);
+
+    // Two conversations in the project, as tabs side by side in one group.
+    await js(`$('[data-project="p1"] [data-action=workspace]').click()`);
+    await wait(`$('#composer [data-input]')`);
+    await send('first conversation');
+    await wait(`$('#chat-timeline .ev.text')`);
+    const a = await js(`return (await api.tasks.list())[0].id`);
+    await js(`$('#primary-group [data-ws=new]').click()`);
+    await wait(`$('.add-menu [data-add=session]')`);
+    await js(`$('.add-menu [data-add=session]').click()`);
+    await wait(`$('#composer [data-input]') && !$('#chat-timeline .ev.user')`);
+    await send('second conversation');
+    await wait(`$('#chat-timeline .ev.text')`);
+    const b = await js(`return (await api.tasks.list()).find(t => t.id !== ${JSON.stringify(a)}).id`);
+    const tabs = () => js(`return all('#primary-group .ws-tab').map(t => t.dataset.key)`);
+
+    // ---- A drop after a drag whose tab was drawn again (its dragend never reaches the page)
+    const before = await tabs();
+    await js(`const dt = new DataTransfer(), fire = (n, type) => n.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
+      const from = $('#primary-group .ws-tab[data-key="chat:${a}"]'), to = $('#primary-group .ws-tab[data-key="chat:${b}"]');
+      fire(from, 'dragstart'); fire(to, 'dragover'); fire(to, 'drop');`);   // no dragend: the bar was drawn again
+    await sleep(200);
+    const reordered = await tabs();
+    assert.deepEqual([...reordered].sort(), [...before].sort());
+    // Now a file from Finder onto the conversation: it is attached, and no tab moves or splits off.
+    await js(`const dt = new DataTransfer(); dt.items.add(new File(['words'], 'from-finder.txt', { type: 'text/plain' }));
+      const chat = $('#primary-group .chat-pane');
+      for (const type of ['dragenter', 'dragover', 'drop']) chat.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));`);
+    await sleep(300);
+    assert.deepEqual(await tabs(), reordered, 'no tab moved');
+    assert.equal(await js(`return !!$('#side.open')`), false, 'nothing split off');
+
+    // ---- Escape after clicking inside the reply box, while the agent works: the box closes, the work goes on
+    const n = created.length;
+    const shown = await js(`return $('#session-list .session-row.selected').dataset.session`);   // moving a tab shows it
+    await send('work on it');
+    await wait(`$('#chat-timeline .working')`);
+    const s = created.slice(n).find((x) => x.next) || created.at(-1);
+    await js(`const r = document.createRange(); const m = all('#chat-timeline .ev.text .md').at(-1); r.selectNodeContents(m); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r)`);
+    await wait(`$('.ask-btn:not([hidden])')`);
+    await js(`$('.ask-btn').click()`);
+    await wait(`$('.reply-box textarea')`);
+    await js(`$('.reply-box textarea').value = 'half a thought'; $('.reply-box .rb-quote').click(); document.activeElement.blur()`);
+    assert.equal(await js(`return document.activeElement === document.body`), true);
+    await escape();
+    assert.equal(await js(`return !!$('.reply-box')`), false, 'Escape closed the reply box');
+    assert.equal(await status(shown), 'running', 'and did not stop the agent');
+    // The context panel, opened by a click, also closes with Escape without stopping anything.
+    if (await js(`return !!$('#composer [data-context]:not([hidden])')`)) {
+      await js(`$('#composer [data-context]').click()`);
+      await wait(`$('#ctx-pop')`);
+      await js(`document.activeElement.blur()`);
+      await escape();
+      assert.equal(await js(`return !!$('#ctx-pop')`), false);
+      assert.equal(await status(shown), 'running');
+    }
+    // Escape on its own stops it, as before.
+    await escape();
+    await wait(`(await api.tasks.list()).find(t => t.id === ${JSON.stringify(shown)}).status === 'stopped'`);
+    while (s?.next) { s.next(); if (!s.next) break; await sleep(20); break; }
+
+    // ---- The model menu of one conversation, when another is opened from a notification
+    await js(`$('#composer [data-model]').click()`);
+    await wait(`$('#model-pop')`);
+    const other = shown === a ? b : a;
+    win.webContents.send('app:open', { id: other });
+    await wait(`$('[data-session="${other}"].selected')`);
+    await sleep(200);
+    assert.equal(await js(`return !!$('#model-pop')`), false, 'the menu went with its conversation');
+
+    await shot('corners');
+    assert.deepEqual(errors, []);
+    console.log('Corners: New session before the shell answered, a stale drag, Escape over the reply box and panels, and the model menu passed.');
+  }
+  wc.once('did-finish-load', () => run().then(() => app.exit(0), (err) => { console.error(err); console.error('PAGE', errors); shot('corners-failed').finally(() => app.exit(1)); }));
+});
+require('../../src/main/main');

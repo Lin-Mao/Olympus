@@ -106,4 +106,9 @@ export function openReplyBox({ quote, source = '', reply = '', anchor, range, ag
 }
 
 // What was written is kept (see close). owner: only if it belongs to this pane.
-export function closeReplyBox(owner) { if (current && (!owner || current.owner === owner)) current.close(); }
+// Returns whether one was open.
+export function closeReplyBox(owner) {
+  if (!current || (owner && current.owner !== owner)) return false;
+  current.close();
+  return true;
+}

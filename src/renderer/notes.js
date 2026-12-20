@@ -25,12 +25,18 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
 
   // ---------- documents ----------
 
+  // Pasted screenshots are megabytes each as data: URLs. Keep the recent ones, up to a size.
+  let pictureChars = 0;
   async function image(path) {
     if (!pictures.has(path)) {
       const url = await api.notes.image(path).catch(() => null);
       if (!url) return null;
-      pictures.set(path, url);
-      if (pictures.size > 60) pictures.delete(pictures.keys().next().value);
+      if (!pictures.has(path)) { pictures.set(path, url); pictureChars += url.length; }
+      while (pictures.size > 1 && (pictures.size > 60 || pictureChars > 48e6)) {
+        const [old, value] = pictures.entries().next().value;
+        pictures.delete(old);
+        pictureChars -= value.length;
+      }
     }
     return pictures.get(path);
   }
@@ -66,9 +72,23 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
     }
   }
 
+  // Every note opened since launch would stay with its text, syntax tree and undo steps. Those not on
+  // screen and saved are let go, looked at longest ago first, and read again when opened.
+  const KEEP_DOCS = 20;
+  function trimDocs() {
+    for (const doc of [...docs.values()]) {
+      if (docs.size <= KEEP_DOCS) return;
+      if (!doc.view && !doc.dirty && !doc.saving && !doc.pasting) docs.delete(doc.id);
+    }
+  }
   const loading = new Map();
   function load(id) {
-    if (docs.has(id)) return Promise.resolve(docs.get(id));
+    if (docs.has(id)) {
+      const doc = docs.get(id);
+      docs.delete(id);
+      docs.set(id, doc);   // most recent last
+      return Promise.resolve(doc);
+    }
     if (!loading.has(id)) loading.set(id, read(id).finally(() => loading.delete(id)));
     return loading.get(id);
   }
@@ -90,6 +110,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
       },
     });
     docs.set(id, doc);
+    trimDocs();
     return doc;
   }
 

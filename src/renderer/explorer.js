@@ -77,7 +77,8 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
   async function refresh() {
     clearTimeout(timer);
     const token = ++revision;
-    if (el.hidden || state.view !== 'chat') return;
+    // Not while nobody can see it: a window left minimized for days would read folders every few seconds.
+    if (el.hidden || state.view !== 'chat' || document.hidden) return;
     const ctx = context();
     const { task, w } = ctx;
     const tree = w.tree;
@@ -192,6 +193,7 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
     if (!query && !changes) timer = setTimeout(refresh, 3500);
   }
   function schedule() { clearTimeout(timer); revision++; timer = setTimeout(refresh, 160); }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(); });
   picker.onchange = () => { context().w.tree.root = picker.value; save(); render(); };
   field.oninput = () => {
     // Never activate a stale result if Enter follows typing before IPC returns.

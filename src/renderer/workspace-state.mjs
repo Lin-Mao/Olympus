@@ -222,7 +222,8 @@ export class Workspace {
   }
 
   move(t, group, before) {
-    if (before === t) return;
+    if (before === t || !this.tabs.includes(t)) return;
+    if (before && !this.tabs.includes(before)) before = undefined;
     const old = t.group;
     const remaining = this.group(old).filter(x => x !== t);
     this.tabs.splice(this.tabs.indexOf(t), 1);

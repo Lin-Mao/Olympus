@@ -400,6 +400,20 @@ document.addEventListener('keydown', (e) => {
     tokenDetails.hidePopover();
     return;
   }
+  // What is open on top closes first, also when the click that opened it left the focus on the page:
+  // Escape must never stop the agent instead.
+  if (e.key === 'Escape' && (e.target === document.body || e.target.closest?.('.draft-editor textarea, .composer2 button, .chat-head, .reply-box')
+      || !e.target.closest?.('input, textarea, select, [contenteditable=true]'))) {
+    const pop = $('#ctx-pop, #usage-pop');
+    const menus = $$('.pv-menu.open');
+    if (pop || menus.length || closeReplyBox()) {
+      e.preventDefault();
+      pop?.remove();
+      for (const m of menus) m.classList.remove('open');
+      for (const b of $$('[data-menu][aria-expanded=true]')) b.setAttribute('aria-expanded', 'false');
+      return;
+    }
+  }
   if (e.key === 'Escape' && state.view === 'chat' && !e.repeat && !$('.modal-back, #model-pop, #ctx-pop, #usage-pop')
       && (e.target === document.body || e.target.closest?.('.draft-editor textarea, .composer2 button, .chat-head'))) {
     if (workspace.closeFind()) { e.preventDefault(); return; }
@@ -624,7 +638,12 @@ function createChatPane(main, pane) {
     if (!force && next === tab) { if (focus) checkReply(); return; }
     // While its message box is still there to take what was written in it.
     closeReplyBox(main);
-    if (selected !== next?.chat) draftStorage.flush(selected);
+    if (selected !== next?.chat) {
+      draftStorage.flush(selected);
+      // The model menu belongs to the session it was opened for. Left open, it would set the next one's.
+      if (document.querySelector('#model-pop')) picker.close();
+      CSS.highlights?.delete('quote-at');
+    }
     thread?.follow.remember();
     if (next !== tab) find.close(false);
     tab = next;
@@ -1040,6 +1059,7 @@ function createChatPane(main, pane) {
         value: modelValue(),
         locked: !!t,
         onChange: async (v) => {
+          if (composerKey() !== key) { picker.close(); return false; }   // this pane shows another session now
           if (!t) {
             const draft = state.newConv;
             Object.assign(draft, { agent: v.agent, model: v.model, effort: v.effort, fast: v.fast, fastTier: v.fastTier, ultracode: v.ultracode });
@@ -1870,6 +1890,10 @@ api.tasks.onRemoved((id) => {
   state.drafts.delete(id);
   state.unfolded.delete(id);
   workspace.forget(id);
+  // Closing its pane closes a reply box beside it, which keeps what was written in the draft of the
+  // session that is gone now.
+  state.drafts.delete(id);
+  draftStorage.forget(id);
   library.render();
   renderAttention();
 });
@@ -1966,6 +1990,8 @@ async function closeTerm(id) {
     t.pane.remove();
     state.terms.delete(id);
     earlyOutput.delete(id);
+    closedTerms.add(id);
+    if (closedTerms.size > 50) closedTerms.delete(closedTerms.values().next().value);
     workspace.othersChanged();
     library.render();
   };
@@ -1974,9 +2000,15 @@ async function closeTerm(id) {
 }
 
 const earlyOutput = new Map();   // terminal id -> what arrived before it was mounted here
+const closedTerms = new Set();   // output still on its way when one was closed is not kept for later
 api.terms.onData((id, data, at) => {
   const t = state.terms.get(id);
-  if (!t) { earlyOutput.set(id, [...(earlyOutput.get(id) || []), { data, at }]); return; }
+  if (!t) {
+    if (closedTerms.has(id)) return;
+    if (!earlyOutput.has(id)) earlyOutput.set(id, []);
+    earlyOutput.get(id).push({ data, at });
+    return;
+  }
   t.term.write(data);
 });
 api.terms.onExit((id, code) => {
