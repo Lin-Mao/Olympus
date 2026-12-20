@@ -53,7 +53,10 @@ class ArtifactStore {
   constructor(tasksDir) { this.tasksDir = tasksDir; }
 
   // Documents in Artifacts keep their versions apart from any conversation (shelf.js).
+  // The id names a folder that can be deleted with all in it: only an id of the shape Olympus makes is
+  // used, never one that could name the conversations folder or the data folder ('', '..').
   dir(id) {
+    if (typeof id !== 'string' || !/^(artifact-)?[\w-]+$/.test(id)) throw new Error('This document is not one of Olympus.');
     return id.startsWith('artifact-') ? path.join(path.dirname(this.tasksDir), 'artifacts', id, 'versions') : path.join(this.tasksDir, id, 'versions');
   }
 

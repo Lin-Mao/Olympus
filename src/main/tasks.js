@@ -325,7 +325,8 @@ class TaskManager extends EventEmitter {
   // either it is left out, and you are told, rather than quietly gone from the list.
   readRecord(id) {
     const file = path.join(this.dir, id, 'task.json');
-    const parse = (f) => { const t = JSON.parse(fs.readFileSync(f, 'utf8')); if (!t?.id) throw Error('Unexpected contents.'); return t; };
+    // The id names the folder deleting the conversation removes: it must be this folder's own name.
+    const parse = (f) => { const t = JSON.parse(fs.readFileSync(f, 'utf8')); if (!t || t.id !== id) throw Error('Unexpected contents.'); return t; };
     try { return parse(file); } catch (err) {
       if (['ENOENT', 'ENOTDIR'].includes(err.code)) return null;   // not a conversation's folder
       try {

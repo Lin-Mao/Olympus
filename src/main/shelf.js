@@ -48,7 +48,8 @@ class Shelf extends EventEmitter {
     this.store = tasks.artifacts;
     const read = readJson(this.file, [], { optional: true });
     // An entry without its id, file or folder cannot be shown or opened; one would stop the whole list.
-    this.items = read.filter((a) => a && typeof a === 'object' && typeof a.id === 'string' && typeof a.rel === 'string' && typeof a.cwd === 'string');
+    this.items = read.filter((a) => a && typeof a === 'object' && typeof a.id === 'string' && /^artifact-[\w-]+$/.test(a.id)
+      && typeof a.rel === 'string' && typeof a.cwd === 'string');
     if (this.items.length < read.length) problems.push(`${read.length - this.items.length} ${read.length - this.items.length === 1 ? 'entry' : 'entries'} in artifacts.json could not be read and ${read.length - this.items.length === 1 ? 'was' : 'were'} left out.`);
     this.seen = new Map();   // id -> size and time of the file when it was last compared
   }
@@ -110,12 +111,17 @@ class Shelf extends EventEmitter {
     this.write();
   }
 
-  // Only the entry and its saved versions. The file itself stays.
+  // Only the entry and its saved versions. The file itself stays. The versions go to the Trash: when the
+  // file is gone they are the last copy of it.
   remove(id) {
     this.must(id);
+    const dir = path.dirname(this.store.dir(id));
     this.write(this.items.filter((a) => a.id !== id));
-    fs.rmSync(path.dirname(this.store.dir(id)), { recursive: true, force: true });
     this.seen.delete(id);
+    if (!fs.existsSync(dir)) return;
+    const trash = this.tasks.trashItem;
+    if (trash) trash(dir).catch(() => fs.rmSync(dir, { recursive: true, force: true }));
+    else fs.rmSync(dir, { recursive: true, force: true });
   }
 
   opened(id) {

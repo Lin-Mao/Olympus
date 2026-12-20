@@ -943,11 +943,13 @@ test('a damaged entry in the notes or artifacts index is left out, and the rest 
   const notes = new Notes({ dataDir: dir, folder: () => path.join(dir, 'Notes'), trashItem: async () => {}, hasProject: () => false, watch: false });
   assert.deepEqual(notes.list().map((n) => n.title), ['Good']);
   assert.deepEqual(notes.groups.map((g) => g.name), ['Group']);
-  fs.writeFileSync(path.join(dir, 'artifacts.json'), JSON.stringify([null, { id: 'a' }, { id: 'b', rel: 'Notes/Good.md', cwd: dir, sessionId: null }]));
+  fs.writeFileSync(path.join(dir, 'artifacts.json'), JSON.stringify([null, { id: 'artifact-a' }, { id: '..', rel: 'x', cwd: dir }, { id: 'artifact-b', rel: 'Notes/Good.md', cwd: dir, sessionId: null }]));
   const tm = new TaskManager(dir, { get: () => ({ taskRoot: path.join(dir, 'w'), maxParallel: 1, idleMinutes: 30 }) }, { sessionFactory: (task) => fake.createSession(task) });
   t.after(() => tm.stopAll());
   assert.equal(tm.shelf.list().length, 1);
   assert.equal(files.problems.length - before, 3);
+  assert.throws(() => tm.artifacts.dir('..'), /not one of Olympus/);
+  assert.throws(() => tm.artifacts.dir(''), /not one of Olympus/);
 });
 
 test('a preview page that keeps going elsewhere cannot keep opening the browser', () => {
@@ -987,4 +989,21 @@ test('a terminal pouring out output sends it to the window in batches, and a new
   const sentBefore = got.at(-1).at;
   assert.equal(restored.at, sentBefore, 'what it read was all sent before');
   await until(() => got.some((g) => g.at > sentBefore && g.data.includes('LATER')) || restored.text.includes('LATER\r\n'), 6000);
+});
+
+test('a conversation record whose id is not its folder is not read, so deleting it can only remove its folder', async (t) => {
+  const tm = manager(t);
+  const a = tm.create({ prompt: 'one' });
+  await until(() => a.status === 'done');
+  tm.stopAll();
+  const record = JSON.parse(fs.readFileSync(path.join(tm.dir, a.id, 'task.json'), 'utf8'));
+  for (const bad of ['..', '', '../..', 'someone-else']) {
+    fs.writeFileSync(path.join(tm.dir, a.id, 'task.json'), JSON.stringify({ ...record, id: bad }));
+    fs.rmSync(path.join(tm.dir, a.id, 'task.json.bak'), { force: true });
+    const again = tm.load();
+    assert.ok(![...again.tasks.keys()].includes(bad), `not read with id ${JSON.stringify(bad)}`);
+    assert.equal(again.tasks.size, 0);
+    again.stopAll();
+  }
+  assert.ok(fs.existsSync(tm.dir));
 });

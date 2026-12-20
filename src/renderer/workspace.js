@@ -88,8 +88,11 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   }
   async function unkeep(a) {
     const drop = async () => { if (await attempt(() => api.artifacts.remove(a.id).then(() => true))) toast('Removed from Artifacts'); };
-    if (a.versions.length < 2) return drop();
-    modal('Remove from Artifacts?', `<p class="muted">“${esc(a.rel.split('/').pop())}” stays in its folder. The ${a.versions.length} versions kept with it are deleted.</p>`, { okLabel: 'Remove', danger: true, onOk: drop });
+    if (a.versions.length < 2 && !a.missing) return drop();
+    const name = esc(a.rel.split('/').pop());
+    modal('Remove from Artifacts?', a.missing
+      ? `<p class="muted">“${name}” is no longer in its folder: the ${a.versions.length === 1 ? 'version' : `${a.versions.length} versions`} kept here ${a.versions.length === 1 ? 'is' : 'are'} the last copy. ${a.versions.length === 1 ? 'It goes' : 'They go'} to the Trash.</p>`
+      : `<p class="muted">“${name}” stays in its folder. The ${a.versions.length} versions kept with it go to the Trash.</p>`, { okLabel: 'Remove', danger: true, onOk: drop });
   }
   // The session it belongs to on the left, the document on the right. alone: only the document, as
   // large as it gets.
