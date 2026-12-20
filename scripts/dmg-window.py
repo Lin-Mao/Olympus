@@ -6,7 +6,7 @@ from ds_store import DSStore
 from mac_alias import Alias
 from mac_alias.alias import TargetInfo, VolumeInfo, ALIAS_KIND_FILE, ALIAS_EJECTABLE_DISK
 
-WIDTH, HEIGHT, TITLE_BAR = 640, 400, 32     # what background.svg is drawn for, plus Finder's title bar
+WIDTH, HEIGHT, TITLE_BAR = 640, 420, 32     # what background.svg is drawn for, plus Finder's title bar
 VOLUME, FOLDER, FILE = 'Olympus', '.background', 'background.tiff'
 
 # Finder finds the picture by volume name and path: dates and file numbers differ in every build.
@@ -32,12 +32,12 @@ with DSStore.open(str(out), 'w+') as d:
     d['.']['icvp'] = {
         'viewOptionsVersion': 1, 'backgroundType': 2, 'backgroundImageAlias': picture.to_bytes(),
         'backgroundColorRed': 1.0, 'backgroundColorGreen': 1.0, 'backgroundColorBlue': 1.0,
-        'arrangeBy': 'none', 'iconSize': 128.0, 'textSize': 13.0, 'labelOnBottom': True,
+        'arrangeBy': 'none', 'iconSize': 120.0, 'textSize': 13.0, 'labelOnBottom': True,
         'gridSpacing': 100.0, 'gridOffsetX': 0.0, 'gridOffsetY': 0.0,
         'showIconPreview': True, 'showItemInfo': False,
     }
-    d['Olympus.app']['Iloc'] = (170, 175)
-    d['Applications']['Iloc'] = (470, 175)
+    d['Olympus.app']['Iloc'] = (170, 190)
+    d['Applications']['Iloc'] = (470, 190)
     # When Finder shows hidden files, the installer's own support files go below the window.
     for i, name in enumerate(('.background', '.VolumeIcon.icns', '.DS_Store', '.fseventsd')):
         d[name]['Iloc'] = (120 + 130 * i, 700)

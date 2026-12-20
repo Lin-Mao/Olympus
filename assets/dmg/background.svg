@@ -1,13 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="660" height="430" viewBox="0 0 660 430">
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="450" viewBox="0 0 660 450">
+  <!-- The installer window. It shows 640 by 420; the rest is spare, so no edge shows if Finder sizes
+       it differently. Finder draws the two icons at (170, 190) and (470, 190) with their names under
+       them, see scripts/dmg-window.py. With Finder's path bar on, the lowest 28 points are covered:
+       nothing to read goes below y = 340. After a change: npx electron scripts/dmg-background.cjs -->
   <defs>
     <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FBF8F4"/>
-      <stop offset="1" stop-color="#EFE8DF"/>
+      <stop offset="0" stop-color="#FDFBF7"/>
+      <stop offset="1" stop-color="#F3EEE6"/>
     </linearGradient>
+    <filter id="soft" x="-30%" y="-10%" width="160%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#242037" flood-opacity=".18"/>
+    </filter>
   </defs>
-  <!-- The window shows 640 by 400; the rest is spare, so no edge shows if Finder sizes it differently. -->
-  <rect width="660" height="430" fill="url(#paper)"/>
-  <!-- The icons sit at (170, 175) and (470, 175); see scripts/dmg-window.py. -->
-  <path d="M 280 175 H 360 M 346 161 L 361 175 L 346 189" fill="none" stroke="#242037" stroke-opacity=".5" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="320" y="340" text-anchor="middle" font-family="-apple-system, system-ui, sans-serif" font-size="15" font-weight="500" fill="#242037" fill-opacity=".72">Drag Olympus to Applications to install</text>
+  <rect width="660" height="450" fill="url(#paper)"/>
+  <!-- Mount Olympus, far away at the foot of the page -->
+  <path d="M0 374 L70 362 L150 370 L240 358 L300 351 L320 345 L342 353 L410 360 L490 368 L570 360 L660 368 V450 H0Z" fill="#ECE5F5"/>
+  <path d="M0 394 L90 380 L180 390 L270 375 L350 386 L440 373 L530 386 L660 375 V450 H0Z" fill="#DFD6EF"/>
+  <path d="M0 414 L100 400 L200 410 L300 396 L390 408 L480 394 L570 406 L660 396 V450 H0Z" fill="#D1C6E9"/>
+  <!-- the icon's own tile, hanging in the margin clear of the Finder icons -->
+  <rect x="552" y="-16" width="44" height="86" rx="13" fill="#242037" filter="url(#soft)"/>
+  <g transform="translate(550.79 18.50) scale(0.0371)" fill="#F0EAE2"><path d="M 289.4 901 C 328 769 365 640 405 515 C 412.8 490.5 423 476.5 444 464.7 L 604.5 374.2 C 618 366.6 635.6 366.6 649.2 374.2 L 809.8 464.7 C 830.9 476.6 840.1 490.8 847.6 515 C 887 642 925 772 962 901 H 864.5 C 834 790 804 679 771.5 568 C 766.8 552 760.8 545.8 743.5 534 C 710.5 511.5 675.3 488.8 642 469.3 C 631.9 463.4 623.3 463.4 613 469.3 C 579.5 488.6 539 516.2 505 539 C 488.8 549.9 485.7 552.7 480 571 C 447 681 417 792 387.5 901 Z"/><path d="M 430.8 901 L 629.5 666.9 H 679.2 L 514 901 Z"/></g>
+  <!-- "Install Olympus" is 260 wide in this font, and "Olympus" its last 147: the stroke lies under the name -->
+  <path d="M299 61 Q380 60 455 57 l-3 12 Q400 67 297 72Z" fill="#D9CFF6"/>
+  <text x="320" y="64" text-anchor="middle" font-family="'Iowan Old Style', Georgia, serif" font-size="34" font-weight="700" fill="#242037">Install Olympus</text>
+  <text x="320" y="97" text-anchor="middle" font-family="'Helvetica Neue', -apple-system, sans-serif" font-size="16" fill="#4d4a63">Drag Olympus to the Applications folder.</text>
+  <!-- from one icon to the other, with room for their shadows -->
+  <path d="M254 194 Q320 160 386 192 M376 175 L386 192 L367 195" fill="none" stroke="#51468a" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="320" y="318" text-anchor="middle" font-family="'Helvetica Neue', -apple-system, sans-serif" font-size="14" fill="#625f78">Updating? Choose “Replace” when prompted.</text>
 </svg>
