@@ -110,7 +110,7 @@ class ClaudeSession extends EventEmitter {
           this.emit('fast', { state: msg.fast_mode_state, reason: msg.fast_mode_disabled_reason || null });
         }
         if (msg.type === 'system' && msg.subtype === 'background_tasks_changed') {
-          const names = (msg.tasks || []).filter((t) => !t.ambient).map((t) => t.description || 'Background work');
+          const names = (Array.isArray(msg.tasks) ? msg.tasks : []).filter((t) => t && !t.ambient).map((t) => (typeof t.description === 'string' && t.description) || 'Background work');
           this.background = names.length > 0;
           this.emit('background', names);
         }

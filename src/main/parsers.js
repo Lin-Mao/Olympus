@@ -43,7 +43,9 @@ function toolResultText(content) {
   return content == null ? '' : JSON.stringify(content);
 }
 
-function claudeToolSummary(name, input = {}) {
+function claudeToolSummary(name, given = {}) {
+  // Another version of the CLI may send fields of another kind: only text counts.
+  const input = Object.fromEntries(Object.entries(given && typeof given === 'object' ? given : {}).filter(([, v]) => typeof v === 'string'));
   switch (name) {
     case 'Bash': return input.command || '';
     case 'Read': case 'Write': case 'Edit': case 'MultiEdit': case 'NotebookEdit':
@@ -68,9 +70,13 @@ class ClaudeParser {
   }
 
   // The Agent SDK yields the same message objects that `claude -p --output-format stream-json` prints.
+  // A message or block of a shape this does not know (another version of the CLI) is passed over: an
+  // error here would end the conversation, and a lost result would leave its turn running for good.
   parseEvent(ev) {
     const out = [];
     if (!ev || typeof ev !== 'object') return out;
+    const blocks = (content) => (Array.isArray(content) ? content.filter((b) => b && typeof b === 'object') : []);
+    const str = (x) => (typeof x === 'string' ? x : '');
     switch (ev.type) {
       case 'rate_limit_event':
         if (ev.rate_limit_info) out.push({ kind: 'rate_limit', info: ev.rate_limit_info });
@@ -80,37 +86,37 @@ class ClaudeParser {
         break;
       case 'assistant': {
         if (ev.parent_tool_use_id) break; // subagent chatter; the parent tool call already shows it
-        const content = (ev.message && ev.message.content) || [];
-        for (const block of content) {
-          if (block.type === 'text' && block.text && block.text.trim()) out.push({ kind: 'text', text: block.text });
-          else if (block.type === 'thinking' && block.thinking) out.push({ kind: 'thinking', text: block.thinking });
-          else if (block.type === 'tool_use') {
-            if (block.name === 'TodoWrite' && Array.isArray(block.input && block.input.todos)) {
-              out.push({
-                kind: 'todo',
-                items: block.input.todos.map((t) => ({ text: t.content || t.activeForm || '', done: t.status === 'completed', active: t.status === 'in_progress' })),
-              });
-            } else {
-              out.push({ kind: 'tool', id: block.id, name: block.name, summary: claudeToolSummary(block.name, block.input), detail: clipInput(block.input) });
+        for (const block of blocks(ev.message?.content)) {
+          try {
+            if (block.type === 'text' && str(block.text).trim()) out.push({ kind: 'text', text: block.text });
+            else if (block.type === 'thinking' && str(block.thinking)) out.push({ kind: 'thinking', text: block.thinking });
+            else if (block.type === 'tool_use') {
+              if (block.name === 'TodoWrite' && Array.isArray(block.input && block.input.todos)) {
+                out.push({
+                  kind: 'todo',
+                  items: blocks(block.input.todos).map((t) => ({ text: str(t.content) || str(t.activeForm), done: t.status === 'completed', active: t.status === 'in_progress' })),
+                });
+              } else {
+                out.push({ kind: 'tool', id: block.id, name: str(block.name), summary: claudeToolSummary(block.name, block.input), detail: clipInput(block.input) });
+              }
             }
-          }
+          } catch { /* this block only */ }
         }
         break;
       }
       case 'user': {
         if (ev.parent_tool_use_id) break;
-        const content = (ev.message && ev.message.content) || [];
-        if (Array.isArray(content)) {
-          for (const block of content) {
+        for (const block of blocks(ev.message?.content)) {
+          try {
             if (block.type === 'tool_result') {
               out.push({ kind: 'tool_result', id: block.tool_use_id, text: clip(toolResultText(block.content)), isError: !!block.is_error });
             }
-          }
+          } catch { /* this block only */ }
         }
         break;
       }
       case 'result': {
-        const usage = ev.usage || {};
+        const usage = ev.usage && typeof ev.usage === 'object' ? ev.usage : {};
         out.push({
           kind: 'usage',
           costUsd: ev.total_cost_usd,
@@ -122,7 +128,8 @@ class ClaudeParser {
           durationMs: ev.duration_ms,
         });
         const isError = !!ev.is_error || (ev.subtype && ev.subtype !== 'success');
-        out.push({ kind: 'result', text: ev.result || (isError ? (ev.errors || []).filter((e) => typeof e === 'string' && !e.startsWith('[ede_diagnostic]')).join('\n') || `Stopped: ${ev.subtype}` : ''), isError });
+        const errors = Array.isArray(ev.errors) ? ev.errors.filter((e) => typeof e === 'string' && !e.startsWith('[ede_diagnostic]')) : [];
+        out.push({ kind: 'result', text: str(ev.result) || (isError ? errors.join('\n') || `Stopped: ${ev.subtype}` : ''), isError });
         if (ev.session_id) out.push({ kind: 'session', sessionId: ev.session_id });
         break;
       }

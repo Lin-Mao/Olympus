@@ -67,3 +67,29 @@ test('missing directories are fine', () => {
   const r = history.listSessions({ CLAUDE_CONFIG_DIR: '/nope', CODEX_HOME: '/nope2' });
   assert.deepStrictEqual(r.sessions, []);
 });
+
+test('a transcript with lines of shapes the reader does not know still opens, without them', () => {
+  const fsx = require('fs'), osx = require('os'), px = require('path');
+  const { messages, sessionMeta } = require('../src/main/history');
+  const dir = fsx.mkdtempSync(px.join(osx.tmpdir(), 'olympus-hist-odd-'));
+  const claude = px.join(dir, 'c.jsonl');
+  fsx.writeFileSync(claude, [
+    { type: 'user', sessionId: 's', cwd: '/w', message: { content: 'First question' } },
+    { type: 'assistant', message: { content: { type: 'text', text: 'not a list' } } },
+    { type: 'assistant', message: { content: [null, { type: 'text', text: 5 }, { type: 'text', text: 'An answer' }] } },
+    [1, 2], 'just a string', null,
+    { type: 'user', message: { content: [{ type: 'text', text: { odd: true } }] } },
+  ].map((x) => JSON.stringify(x)).join('\n') + '\n');
+  assert.deepEqual(messages(claude, 'claude').map((m) => m.text), ['First question', 'An answer']);
+  assert.equal(sessionMeta(claude, 'claude').title, 'First question');
+  const codex = px.join(dir, 'x.jsonl');
+  fsx.writeFileSync(codex, [
+    { type: 'session_meta', payload: { id: 'c', cwd: '/w' } },
+    { type: 'event_msg', payload: { type: 'user_message', message: 'Add sync' } },
+    { type: 'event_msg', payload: { type: 'user_message', message: { odd: true } } },
+    { type: 'event_msg', payload: { type: 'agent_message', message: ['x'] } },
+    { type: 'event_msg', payload: { type: 'agent_message', message: 'Done' } },
+  ].map((x) => JSON.stringify(x)).join('\n') + '\n');
+  assert.deepEqual(messages(codex, 'codex').map((m) => m.text), ['Add sync', 'Done']);
+  fsx.rmSync(dir, { recursive: true, force: true });
+});

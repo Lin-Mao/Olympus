@@ -74,3 +74,20 @@ test('what a tool was given is kept short in the log, as what it returned is', (
   assert.match(ev.detail.content, /more characters\)$/);
   assert.equal(ev.detail.edits.length, 51);
 });
+
+test('messages of a shape the parser does not know are passed over, and a result always ends the turn', () => {
+  const p = new ClaudeParser();
+  const odd = [
+    { type: 'assistant', message: { content: { type: 'text', text: 'not a list' } } },
+    { type: 'assistant', message: { content: [null, 5, { type: 'text', text: 7 }, { type: 'text', text: 'kept' }, { type: 'tool_use', id: 't', name: 'Bash', input: null }, { type: 'tool_use', id: 'u', name: 'Bash', input: { command: ['ls', '-l'] } }] } },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'TodoWrite', input: { todos: [null, { content: 'one', status: 'completed' }] } }] } },
+    { type: 'user', message: { content: [null, { type: 'tool_result', tool_use_id: 't', content: { weird: true } }] } },
+  ];
+  const out = odd.flatMap((ev) => p.parseEvent(ev));
+  assert.deepEqual(out.filter((e) => e.kind === 'text').map((e) => e.text), ['kept']);
+  assert.deepEqual(out.filter((e) => e.kind === 'tool').map((e) => e.summary), ['', '']);
+  assert.deepEqual(out.find((e) => e.kind === 'todo').items, [{ text: 'one', done: true, active: false }]);
+  for (const result of [{ type: 'result', errors: 'not a list', is_error: true, subtype: 'error_during_execution' }, { type: 'result', result: { odd: 1 }, usage: 5 }]) {
+    assert.ok(p.parseEvent(result).some((e) => e.kind === 'result'), JSON.stringify(result));
+  }
+});

@@ -24,7 +24,8 @@ function parseLines(text) {
   const out = [];
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
-    try { out.push(JSON.parse(line)); } catch { /* skip */ }
+    // A line of another shape than expected, from another version of the CLI, is skipped like a broken one.
+    try { const o = JSON.parse(line); if (o && typeof o === 'object' && !Array.isArray(o)) out.push(o); } catch { /* skip */ }
   }
   return out;
 }
@@ -35,7 +36,7 @@ function textOf(content) {
     return content.map((c) => {
       if (!c) return '';
       if (typeof c === 'string') return c;
-      if (c.type === 'text' || c.type === 'input_text' || c.type === 'output_text') return c.text || '';
+      if (c.type === 'text' || c.type === 'input_text' || c.type === 'output_text') return typeof c.text === 'string' ? c.text : '';
       return '';
     }).filter(Boolean).join('\n');
   }
@@ -44,12 +45,12 @@ function textOf(content) {
 
 // Messages that are machine-generated scaffolding rather than something the person typed.
 function isScaffold(text) {
-  const t = (text || '').trim();
+  const t = typeof text === 'string' ? text.trim() : '';
   return !t || t.startsWith('<') || t.startsWith('# AGENTS.md') || t.startsWith('Caveat:') || t.startsWith('[Request interrupted');
 }
 
 function oneLine(s, n = 140) {
-  const t = (s || '').replace(/\s+/g, ' ').trim();
+  const t = (typeof s === 'string' ? s : '').replace(/\s+/g, ' ').trim();
   return t.length > n ? t.slice(0, n - 1) + '…' : t;
 }
 
@@ -70,7 +71,7 @@ function claudeMeta(file) {
   const lines = parseLines(readHead(file));
   let cwd = null; let sessionId = path.basename(file, '.jsonl'); let title = null; let first = null; let startedAt = null; let gitBranch = null;
   let count = 0; let subagent = false;
-  for (const ev of lines) {
+  for (const ev of lines) try {
     if (ev.type === 'summary' && ev.summary && !title) title = ev.summary;
     if ((ev.type === 'custom-title' || ev.type === 'ai-title') && (ev.customTitle || ev.title)) title = ev.customTitle || ev.title;
     if (ev.cwd && !cwd) cwd = ev.cwd;
@@ -83,28 +84,29 @@ function claudeMeta(file) {
       if (!isScaffold(t)) { count += 1; if (!first) first = t; }
     }
     if (ev.type === 'assistant') count += 1;
-  }
+  } catch { /* one line of an unexpected shape */ }
   return { agent: 'claude', sessionId, cwd, title: oneLine(title || first || '(no messages)'), firstMessage: oneLine(first, 400), gitBranch, subagent: subagent && !first, startedAt, messagesInHead: count };
 }
 
 function claudeTranscript(file) {
   const items = [];
-  for (const ev of parseLines(fs.readFileSync(file, 'utf8'))) {
+  const text = (x) => (typeof x === 'string' ? x : '');
+  for (const ev of parseLines(fs.readFileSync(file, 'utf8'))) try {
     const t = Date.parse(ev.timestamp) || null;
     if (ev.isSidechain) continue;
     if (ev.type === 'user' && ev.message && !ev.isMeta) {
       const content = ev.message.content;
       if (typeof content === 'string') { if (!isScaffold(content)) items.push({ role: 'user', text: content, t }); continue; }
-      for (const b of content || []) {
-        if (b.type === 'text' && !isScaffold(b.text)) items.push({ role: 'user', text: b.text, t });
+      for (const b of Array.isArray(content) ? content : []) {
+        if (b?.type === 'text' && !isScaffold(b.text)) items.push({ role: 'user', text: text(b.text), t });
       }
     } else if (ev.type === 'assistant' && ev.message) {
-      for (const b of ev.message.content || []) {
-        if (b.type === 'text' && b.text && b.text.trim()) items.push({ role: 'assistant', text: b.text, t });
-        else if (b.type === 'tool_use') items.push({ role: 'tool', text: `${b.name}: ${oneLine(claudeToolSummary(b.name, b.input), 200)}`, t });
+      for (const b of Array.isArray(ev.message.content) ? ev.message.content : []) {
+        if (b?.type === 'text' && text(b.text).trim()) items.push({ role: 'assistant', text: b.text, t });
+        else if (b?.type === 'tool_use') items.push({ role: 'tool', text: `${text(b.name)}: ${oneLine(claudeToolSummary(b.name, b.input), 200)}`, t });
       }
     }
-  }
+  } catch { /* one line of an unexpected shape */ }
   return items;
 }
 
@@ -113,7 +115,7 @@ function claudeTranscript(file) {
 function codexMeta(file) {
   const lines = parseLines(readHead(file));
   let cwd = null; let sessionId = null; let first = null; let startedAt = null; let title = null; let count = 0; let model = null; let subagent = false;
-  for (const ev of lines) {
+  for (const ev of lines) try {
     const p = ev.payload || {};
     if (ev.type === 'session_meta') {
       sessionId = p.id || sessionId; cwd = p.cwd || cwd; startedAt = Date.parse(p.timestamp || ev.timestamp) || startedAt;
@@ -130,7 +132,8 @@ function codexMeta(file) {
       const t = textOf(p.content);
       if (!isScaffold(t)) first = t;
     }
-  }
+  } catch { /* one line of an unexpected shape */ }
+  if (typeof first !== 'string') first = null;
   if (!sessionId) {
     const m = path.basename(file).match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
     sessionId = m ? m[1] : path.basename(file, '.jsonl');
@@ -143,12 +146,12 @@ function codexTranscript(file) {
   let sawEventMessages = false;
   const lines = parseLines(fs.readFileSync(file, 'utf8'));
   for (const ev of lines) if (ev.type === 'event_msg' && (ev.payload || {}).type === 'user_message') { sawEventMessages = true; break; }
-  for (const ev of lines) {
+  for (const ev of lines) try {
     const p = ev.payload || {};
     const t = Date.parse(ev.timestamp) || null;
     if (sawEventMessages && ev.type === 'event_msg') {
       if (p.type === 'user_message' && !isScaffold(p.message)) items.push({ role: 'user', text: p.message, t });
-      else if (p.type === 'agent_message' && p.message) items.push({ role: 'assistant', text: p.message, t });
+      else if (p.type === 'agent_message' && typeof p.message === 'string' && p.message) items.push({ role: 'assistant', text: p.message, t });
     } else if (!sawEventMessages && ev.type === 'response_item' && p.type === 'message') {
       const text = textOf(p.content);
       if (p.role === 'user' && !isScaffold(text)) items.push({ role: 'user', text, t });
@@ -160,9 +163,9 @@ function codexTranscript(file) {
         const a = typeof p.arguments === 'string' ? JSON.parse(p.arguments) : (p.arguments || p.action || {});
         summary = Array.isArray(a.command) ? a.command.join(' ') : (a.command || a.cmd || p.input || '');
       } catch { summary = p.arguments || p.input || ''; }
-      items.push({ role: 'tool', text: `${p.name || 'shell'}: ${oneLine(String(summary), 200)}`, t });
+      items.push({ role: 'tool', text: `${typeof p.name === 'string' ? p.name : 'shell'}: ${oneLine(String(summary), 200)}`, t });
     }
-  }
+  } catch { /* one line of an unexpected shape */ }
   return items;
 }
 
