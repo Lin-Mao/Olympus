@@ -191,7 +191,7 @@ class SessionCards {
   async write(id, turn) {
     const task = this.tasks.get(id);
     if (!task || task.turns !== turn || this.abort.signal.aborted) return null;
-    const events = this.tasks.events(id);
+    const events = this.tasks.eventsAround ? this.tasks.eventsAround(id) : this.tasks.events(id);
     const prompt = digest(task, events);
     if (!prompt) return null;
     const { title, topic, ...card } = parseCard(await this.run(task.agent, prompt, this.abort.signal));

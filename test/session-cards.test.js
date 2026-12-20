@@ -277,3 +277,33 @@ test('a slow result cannot rename a newer turn or swallow its card', async t => 
   assert.equal(task.card.goal, 'Current');
   assert.equal(task.pendingTitle, undefined);
 });
+
+test('a card of a long conversation reads only the start and the end of its log', async (t) => {
+  const { TaskManager } = require('../src/main/tasks');
+  const { digest } = require('../src/main/session-cards');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-around-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const tm = new TaskManager(dir, { get: () => ({ taskRoot: path.join(dir, 'w'), maxParallel: 1, idleMinutes: 30 }) }, { sessionFactory: () => { throw Error('not needed'); } });
+  const id = 'long-one';
+  fs.mkdirSync(path.join(tm.dir, id), { recursive: true });
+  const lines = [];
+  let seq = 0;
+  const add = (e) => lines.push(JSON.stringify({ ...e, seq: ++seq, t: seq }));
+  add({ kind: 'user', text: 'Build the routing simulator — 路由' });
+  for (let i = 0; i < 3000; i++) { add({ kind: 'user', text: `step ${i}` }); add({ kind: 'tool', name: 'Bash', summary: 'make', id: 'b' + i }); add({ kind: 'tool_result', id: 'b' + i, text: 'x'.repeat(900) }); add({ kind: 'text', text: `done ${i} ✓` }); }
+  add({ kind: 'user', text: 'and now the last thing' });
+  add({ kind: 'tool', name: 'Write', summary: '/w/final.py', id: 'w' });
+  add({ kind: 'text', text: 'Wrote final.py. Shall I run it?' });
+  fs.writeFileSync(path.join(tm.dir, id, 'events.jsonl'), lines.join('\n') + '\n');
+  const around = tm.eventsAround(id);
+  const all = tm.events(id);
+  assert.ok(all.length > 12000 && around.length < all.length / 3);
+  assert.equal(around[0].text, 'Build the routing simulator — 路由');
+  assert.deepEqual(around.slice(-3).map((e) => e.kind), ['user', 'tool', 'text']);
+  for (let i = 1; i < around.length; i++) assert.ok(around[i].seq > around[i - 1].seq, 'in order, nothing twice');
+  const task = { title: 'x', autoTitle: null, turns: 3002 };
+  const a = digest(task, around), b = digest(task, all);
+  for (const part of ['First message from the user:\nBuild the routing simulator — 路由', 'Latest message from the user:\nand now the last thing', 'Files changed in the last turn: /w/final.py']) {
+    assert.ok(a.includes(part) && b.includes(part), part);
+  }
+});

@@ -342,6 +342,25 @@ class TaskManager extends EventEmitter {
     } catch { return []; }
   }
 
+  // The start and the end of a conversation's log, for what needs its first message and its last turn
+  // (session cards). A long conversation's log can be tens of MB: read whole after every turn, it would
+  // hold up everything else in this process.
+  eventsAround(id, head = 64 * 1024, tail = 1024 * 1024) {
+    let fd;
+    try { fd = fs.openSync(path.join(this.dir, id, 'events.jsonl'), 'r'); } catch { return []; }
+    try {
+      const size = fs.fstatSync(fd).size;
+      if (size <= head + tail) return this.events(id);
+      const read = (from, n) => { const b = Buffer.alloc(n); return b.subarray(0, fs.readSync(fd, b, 0, n, from)).toString('utf8'); };
+      const parse = (text) => text.split('\n').flatMap((line) => { try { const e = JSON.parse(line); return e?.kind ? [e] : []; } catch { return []; } });
+      const start = read(0, head), end = read(size - tail, tail);
+      const first = parse(start.slice(0, start.lastIndexOf('\n')));   // whole lines only, at both cuts
+      const last = parse(end.slice(end.indexOf('\n') + 1));
+      const seen = first.at(-1)?.seq ?? 0;
+      return [...first, ...last.filter((e) => (e.seq || 0) > seen)];
+    } finally { fs.closeSync(fd); }
+  }
+
   // Operational activity is separate from the sidebar's message time.
   // flush: make sure it is on the disk. That takes a moment, so only where a session begins or a turn ends.
   save(task, at = task.updatedAt || Date.now(), { flush = false } = {}) {
@@ -1443,14 +1462,17 @@ class TaskManager extends EventEmitter {
     e.idleSince = Date.now();
     this.trimIdle(id);
     const minutes = Math.max(1, Number(this.settings.get().idleMinutes) || 60);
-    e.idleTimer = setTimeout(async () => {
+    e.idleTimer = setTimeout(() => {
       const t = this.tasks.get(id);
       if (!t || BUSY.has(t.status)) return;
       // Sleeping would end the commands and agents it left running, if they still run.
-      if (e.session.background) await Promise.resolve(e.session.settleBackground?.()).catch(() => {});
-      const now = this.tasks.get(id);
-      if (this.live.get(id) !== e || !now || BUSY.has(now.status)) return;
-      if (e.session.background) this.scheduleIdle(id); else this.closeSession(id);
+      const decide = () => {
+        const now = this.tasks.get(id);
+        if (this.live.get(id) !== e || !now || BUSY.has(now.status)) return;
+        if (e.session.background) this.scheduleIdle(id); else this.closeSession(id);
+      };
+      if (e.session.background && e.session.settleBackground) e.session.settleBackground().catch(() => {}).then(decide);
+      else decide();
     }, minutes * 60000);
     if (e.idleTimer.unref) e.idleTimer.unref();
   }

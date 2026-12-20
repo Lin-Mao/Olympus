@@ -55,6 +55,7 @@ class Thumbs {
           if (!image || !fs.existsSync(path.dirname(dir))) return;
           fs.mkdirSync(dir, { recursive: true });
           fs.writeFileSync(out, image.resize({ width: WIDTH, quality: 'best' }).toJPEG(84));
+          prune(dir);
         }).finally(() => this.busy.delete(out));
         this.busy.set(out, job);
       }
@@ -75,6 +76,16 @@ class Thumbs {
     this.line = job.catch(() => {});
     return job;
   }
+}
+
+// A file changed again and again gets a new picture each time: keep the newest ones of a conversation.
+const KEEP = 200;
+function prune(dir) {
+  let names;
+  try { names = fs.readdirSync(dir).filter((n) => n.endsWith('.jpg')); } catch { return; }
+  if (names.length <= KEEP) return;
+  const aged = names.map((n) => { try { return [n, fs.statSync(path.join(dir, n)).mtimeMs]; } catch { return [n, 0]; } }).sort((a, b) => a[1] - b[1]);
+  for (const [n] of aged.slice(0, aged.length - KEEP)) fs.rmSync(path.join(dir, n), { force: true });
 }
 
 async function capture(url, size, settle) {
