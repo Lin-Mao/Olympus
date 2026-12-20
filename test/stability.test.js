@@ -884,6 +884,22 @@ test('Codex: a command it no longer runs, though it never said it ended, stops c
   assert.equal(s.background, false);
 });
 
+test('a message taken back just as the turn before it ends leaves the agent to rest, not alive for good', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'slow one', cwd: temp(t) });
+  await working(task);
+  tm.send(task.id, 'two');
+  assert.equal(task.pending.length, 1);
+  // The turn ends with a message waiting, so the next turn is about to start: take it back right then.
+  const take = (x) => { if (x.id === task.id && x.status === 'done' && x.pending.length) { tm.off('task', take); tm.removePending(task.id, x.pending[0].id); } };
+  tm.on('task', take);
+  await until(() => task.status === 'done' && !task.pending.length);
+  await new Promise((r) => setTimeout(r, 150));
+  const e = tm.live.get(task.id);
+  assert.ok(e, 'the agent is still there');
+  assert.ok(e.idleTimer && e.idleSince, 'and rests with its timer, so it is closed in time and counted');
+});
+
 test('the preview bridge goes right after the doctype, quickly, whatever stands before it', () => {
   const { withBridge } = require('../src/main/preview');
   const mark = (html) => withBridge(html).replace(/<script src="[^"]*bridge\.js"><\/script>/, '[B]');

@@ -831,7 +831,14 @@ class TaskManager extends EventEmitter {
 
   kick(id) {
     const task = this.tasks.get(id);
-    if (!task || !(task.pending.length || this.reporting.has(id)) || (BUSY.has(task.status) && task.status !== 'queued')) return;
+    if (!task) return;
+    if (!(task.pending.length || this.reporting.has(id)) || (BUSY.has(task.status) && task.status !== 'queued')) {
+      // Nothing to send after all (the message was taken back as its turn was about to start): the agent
+      // rests, as after any turn. Left without its timer it would stay, uncounted, until Olympus quits.
+      const e = this.live.get(id);
+      if (e && !e.idleTimer && !e.closing && !BUSY.has(task.status) && !this.turnInfo.has(id)) this.scheduleIdle(id);
+      return;
+    }
     delete task.archived;
     const wait = this.waitReason(task);
     if (wait) {
