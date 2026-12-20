@@ -18,18 +18,20 @@ class CodexRpc extends EventEmitter {
     this.child.stdout.on('data', (d) => lines.push(d));
     this.child.stderr.on('data', (d) => { this.stderrTail = (this.stderrTail + d).slice(-4000); });
     this.child.stdin.on('error', () => {});
-    const done = (code, err) => {
+    const done = (code, err, signal) => {
       if (this.exited) return;
       this.exited = true;
       // A last line can be a request, which nobody is left to answer.
       try { lines.flush(); } catch { /* exited */ }
-      const reason = err ? err.message : (this.stderrTail.trim().split('\n').slice(-6).join('\n') || `codex app-server exited (${code}).`);
+      // Ended from outside (out of memory, Activity Monitor) it has no exit code, only a signal.
+      const how = signal ? `was ended by ${signal}` : `exited with code ${code}`;
+      const reason = err ? err.message : (this.stderrTail.trim().split('\n').slice(-6).join('\n') || `codex app-server ${how}.`);
       for (const { reject } of this.calls.values()) reject(new Error(reason));
       this.calls.clear();
       this.emit('exit', { code, error: reason });
     };
     this.child.on('error', (err) => done(null, err));
-    this.child.on('close', (code) => done(code));
+    this.child.on('close', (code, signal) => done(code, null, signal));
   }
 
   onLine(line) {
