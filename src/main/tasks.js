@@ -76,16 +76,24 @@ const cleanModel = (m) => (typeof m === 'string' && /^[\w.:@/-]{0,100}$/.test(m.
 // What an agent says went wrong, as a person can read it. A gateway between it and its API answers with
 // a whole page: the agent passes that on as it came, markup and all, sixty thousand characters of it.
 // What stood before the page and the page's title say enough, and nothing is longer than a screenful.
+// A page begins with its first tags one after the other. "expected <html> at line 1, found <body>" is a
+// sentence about a page, and stays whole.
+const PAGE = /<!doctype\s{1,20}html[^<>]{0,200}>\s{0,200}<(?:html|head|body|title|meta|!--)|<html[^<>]{0,200}>\s{0,200}<(?:head|body|title|meta|script|style|link|!--)/i;
+const CUT = /… \([\d,]+ more characters\)$/;
 function readable(text) {
   let s = typeof text === 'string' ? text : text == null ? '' : String(text);
-  const at = s.search(/<!doctype\s+html|<html[\s>]/i);
+  const at = s.search(PAGE);
   if (at >= 0) {
-    const title = /<title[^>]*>([^<]{1,200})<\/title>/i.exec(s)?.[1].replace(/\s+/g, ' ').trim();
+    // In the page's beginning only, and with no pattern that can try again from every "<title" of a
+    // hostile page: this runs in the main process, for every error.
+    const title = /<title[^<>]{0,200}>([^<]{1,200})<\/title>/i.exec(s.slice(at, at + 20000))?.[1].replace(/\s+/g, ' ').trim();
     s = `${s.slice(0, at).trimEnd()} ${title ? `(an error page: ${title})` : '(an error page)'}`.trim();
   }
-  return s.length > 2000 ? `${s.slice(0, 2000).trimEnd()}… (${(s.length - 2000).toLocaleString('en-US')} more characters)` : s;
+  // What was shortened before (the same text comes by as an event and again as the end of the turn) is not cut again.
+  return s.length > 2000 && !CUT.test(s) ? `${s.slice(0, 2000).trimEnd()}… (${(s.length - 2000).toLocaleString('en-US')} more characters)` : s;
 }
 
+const RETRY_SHOWN_MS = 20000;   // how long "trying again" stays after the try it announced has begun
 const BUSY = new Set(['queued', 'running', 'waiting', 'stopping']);
 const KNOWN = new Set([...BUSY, 'done', 'failed', 'stopped']);   // every status a saved conversation can have
 
@@ -1290,10 +1298,17 @@ class TaskManager extends EventEmitter {
       // part of the conversation, so not in its log.
       if (ev.kind === 'retry') {
         t.retrying = { attempt: ev.attempt, max: ev.max, status: ev.status };
+        // The agent says so before each try, and nothing when one of them gets through: a long answer that
+        // had begun would still read "trying again" until its first part was whole. After the wait it
+        // announced and a while more with no further word, the try is taken to have been heard.
+        clearTimeout(entry.retryTimer);
+        entry.retryTimer = setTimeout(() => { const now = task(); if (now?.retrying) { delete now.retrying; this.emit('task', now); } }, Math.min(ev.delayMs || 0, 120000) + (this.retryShownMs ?? RETRY_SHOWN_MS));
+        entry.retryTimer.unref?.();
         this.emit('task', t);
         return;
       }
-      if (t.retrying) { delete t.retrying; this.emit('task', t); }
+      if (t.retrying) { delete t.retrying; clearTimeout(entry.retryTimer); this.emit('task', t); }
+      if (ev.kind === 'alive') return;   // Codex hears from its API again: nothing to show but that
       if (ev.kind === 'result' && ev.isError && t.sessionId && LOST.test(ev.text || '')) return;   // turnEnd takes care of it
       if (ev.kind === 'error' || (ev.kind === 'result' && ev.isError)) ev.text = readable(ev.text);
       const current = this.turnInfo.get(id);
@@ -1347,15 +1362,19 @@ class TaskManager extends EventEmitter {
       this.report(id);
     });
     // What it left running when a turn ended, as short descriptions.
-    on('background', (names) => {
+    // nobody: the agent says that nothing at all is left of its work in the background, also none of the
+    // kind that is not listed. Only Claude says so.
+    on('background', (names, nobody) => {
       const t = task(); if (!t) return;
       if (names.length) t.background = names.slice(0, 5); else delete t.background;
+      entry.nobody = nobody === true;
       // What is asked between turns is asked by work in the background. With none of it left, nobody
       // waits for the answer any more (the agent ended what asked, and did not take the question back):
       // left open, the conversation would wait for you, with its folder and its queue, for nothing.
-      if (!names.length && t.status === 'waiting' && !this.turnInfo.has(id) && t.openRequests?.length) {
-        entry.session.cancelPending?.('Withdrawn: the work that asked has ended.');
-        for (const rid of [...(t.openRequests || [])]) this.resolveRequest(id, rid, { decision: 'cancelled' });
+      // An empty list alone does not say that: what asks need not be on it, and to decline for work
+      // that still waits is worse than to ask you once too often.
+      if (entry.nobody && t.status === 'waiting' && !this.turnInfo.has(id) && t.openRequests?.length) {
+        this.withdraw(id, entry);
         return;
       }
       this.save(t);
@@ -1390,6 +1409,8 @@ class TaskManager extends EventEmitter {
       // What work in the background asked, and the agent still waits to hear, outlives the turn: dropped
       // here, nobody could answer it any more and that work would wait for good.
       t.openRequests = (t.openRequests || []).filter((r) => entry.session.pending?.has(r));
+      // Unless the agent said during the turn that none of that work is left.
+      if (t.openRequests.length && entry.nobody) this.withdraw(id, entry);
       if (turn && !isError && !interrupted && t.status === 'running' && this.settings.get().memoryMode !== 'native') {
         try {
           const change = collect(this.memory, t, turn);
@@ -1445,6 +1466,12 @@ class TaskManager extends EventEmitter {
       if (t.ownFolder && !BUSY.has(t.status)) removeIfEmpty(t.cwd);
       this.save(t);
     });
+  }
+
+  // The agent ended the work that asked and did not take its questions back: nobody waits for an answer.
+  withdraw(id, entry) {
+    entry.session.cancelPending?.('Withdrawn: the work that asked has ended.');
+    for (const rid of [...(this.tasks.get(id)?.openRequests || [])]) this.resolveRequest(id, rid, { decision: 'cancelled' });
   }
 
   resolveRequest(id, requestId, response) {

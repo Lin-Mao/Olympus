@@ -110,6 +110,8 @@ function endpoint() {
       // While Codex reconnects that is said beside "working", and is no part of the conversation.
       assert.ok(!after.some((e) => /Reconnecting/.test(String(e.text || ''))), `${kind}: reconnecting is not written into the log: ${shown.slice(0, 160)}`);
       if (['refused', 'page', 'error', 'broken'].includes(kind) && r.asked > 2) assert.ok(trying && trying.attempt >= 1, `${kind}: it is said that Codex is trying again: ${JSON.stringify(trying)}`);
+      // And what the endpoint answered, where it did answer: an error page is not "the API does not answer".
+      if (trying && { page: 502, limited: 429 }[kind]) assert.equal(trying.status, { page: 502, limited: 429 }[kind], `${kind}: the status the endpoint gave: ${JSON.stringify(trying)}`);
       // Well again: the same conversation goes on, with what waits in its queue taken out of the way first.
       fault = null;
       for (const res of hanging) res.destroy();

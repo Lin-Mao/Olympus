@@ -1645,6 +1645,44 @@ test('an agent that tries its API again is shown as trying while that lasts, and
   assert.ok(!fs.readFileSync(path.join(tm.dir, again.id, 'task.json'), 'utf8').includes('retrying'));
 });
 
+test('trying again is no longer said once the agent is heard again, or some time after the try it announced', async (t) => {
+  const tm = manager(t);
+  tm.retryShownMs = 150;
+  const task = tm.create({ prompt: 'slow one' });
+  await working(task);
+  const before = tm.events(task.id).length;
+  // Codex hears from its API again: a message has begun, with nothing of it to show yet.
+  last().emit('event', { kind: 'retry', attempt: 1, max: 5, status: 502 });
+  assert.ok(task.retrying);
+  last().emit('event', { kind: 'alive' });
+  assert.equal(task.retrying, undefined);
+  assert.equal(tm.events(task.id).length, before, 'neither is part of the conversation');
+  // Claude says nothing when a try gets through: after the wait it announced and a while more, it is not shown as trying.
+  last().emit('event', { kind: 'retry', attempt: 2, max: 10, status: 529, delayMs: 100 });
+  await new Promise((r) => setTimeout(r, 120));
+  assert.ok(task.retrying, 'still within the wait it announced');
+  await until(() => !task.retrying, 2000);
+  // Each new try starts the time again.
+  last().emit('event', { kind: 'retry', attempt: 3, max: 10, status: 529, delayMs: 0 });
+  await new Promise((r) => setTimeout(r, 100));
+  last().emit('event', { kind: 'retry', attempt: 4, max: 10, status: 529, delayMs: 0 });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(task.retrying, { attempt: 4, max: 10, status: 529 });
+  await until(() => task.status === 'done', 8000);
+  // What Codex says while it reconnects: the count from its words, the answer of the API from beside them.
+  const { CodexMapper } = require('../src/main/sessions/codex-session');
+  const retry = (error) => new CodexMapper().notification('error', { willRetry: true, error })[0];
+  assert.deepEqual(retry({ message: 'Reconnecting... 2/5', codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 502 } }, additionalDetails: 'unexpected status 502 Bad Gateway' }), { kind: 'retry', attempt: 2, max: 5, status: 502 });
+  assert.deepEqual(retry({ message: 'Reconnecting... 1/5', additionalDetails: 'unexpected status 429 Too Many Requests: slow down' }), { kind: 'retry', attempt: 1, max: 5, status: 429 });
+  assert.deepEqual(retry({ message: 'Reconnecting... 3/5', codexErrorInfo: 'other' }), { kind: 'retry', attempt: 3, max: 5, status: 0 });
+  // Numbers that are no count, and a message made to be slow to read.
+  assert.deepEqual(retry({ message: 'stream closed at https://10.0.0.1/2024/v1' }), { kind: 'retry', attempt: 0, max: 0, status: 0 });
+  const began = Date.now();
+  retry({ message: '1'.repeat(200000) });
+  retry({ message: 'Reconnecting ' + '1 / '.repeat(50000), additionalDetails: 'status '.repeat(50000) });
+  assert.ok(Date.now() - began < 500, `took ${Date.now() - began} ms`);
+});
+
 test('what the second look at the day\'s fixes found: an unknown count stays unknown, trying again is forgotten with the agent', async (t) => {
   const tm = manager(t);
   const task = tm.create({ prompt: 'slow one' });
@@ -1711,8 +1749,15 @@ test('a question of work in the background is taken back when that work has ende
   session.emit('request', { id: 'r1', requestKind: 'approval', title: 'Run a command?' });
   await until(() => task.status === 'waiting');
   assert.deepEqual(task.openRequests, ['r1']);
-  // The agent ends that work and says only that none is left. Nobody waits for the answer any more.
+  // The list is empty, but the agent does not say that nothing at all is left (Codex never does; Claude
+  // has work it does not list): what asked may still wait, and the question stays.
   session.emit('background', []);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(task.status, 'waiting');
+  assert.deepEqual(task.openRequests, ['r1']);
+  session.emit('background', ['a subagent']);
+  // The agent ends that work and says only that none is left. Nobody waits for the answer any more.
+  session.emit('background', [], true);
   await until(() => task.status === 'done');
   assert.deepEqual(task.openRequests, []);
   assert.match(session.cancelled, /has ended/);
@@ -1725,6 +1770,23 @@ test('a question of work in the background is taken back when that work has ende
   session.emit('background', ['another one', 'and a second']);
   assert.equal(task.status, 'waiting');
   assert.deepEqual(task.openRequests, ['r2']);
+  session.emit('background', [], true);
+  await until(() => task.status === 'done');
+  // Asked during a turn, and the work that asked ended in the same turn: the turn's end does not leave
+  // the conversation waiting for you.
+  tm.send(task.id, 'slow two');
+  await working(task, 'slow two');
+  const again = last();
+  again.pending = new Map([['r3', {}]]);
+  again.cancelPending = (why) => { again.cancelled = why; again.pending.clear(); };
+  again.emit('background', ['a third']);
+  again.emit('request', { id: 'r3', requestKind: 'approval', title: 'Once more?' });
+  await until(() => task.status === 'waiting');
+  again.emit('background', [], true);
+  assert.deepEqual(task.openRequests, ['r3'], 'not while the turn goes on: the agent itself may still take it back');
+  await until(() => task.status === 'done', 8000);
+  assert.deepEqual(task.openRequests, []);
+  assert.match(again.cancelled, /has ended/);
 });
 
 test('what an agent says went wrong is shown as words: no page of markup, nothing of sixty thousand characters', async (t) => {
@@ -1734,8 +1796,19 @@ test('what an agent says went wrong is shown as words: no page of markup, nothin
   assert.equal(readable('<HTML><body>no title</body></html>'), '(an error page)');
   assert.equal(readable('API Error: Request rejected (429) · This request would exceed your rate limit.'), 'API Error: Request rejected (429) · This request would exceed your rate limit.');
   assert.equal(readable('compare List<T> with x<y and Q&A'), 'compare List<T> with x<y and Q&A', 'only a page is taken for a page');
+  // A sentence about a page is no page.
+  const about = 'Could not parse index.html: expected <html> at line 1, found <body>. Fix the file and run again.';
+  assert.equal(readable(about), about);
+  assert.equal(readable('expected <!DOCTYPE html> first'), 'expected <!DOCTYPE html> first');
+  assert.equal(readable('502: <html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body><center><h1>502 Bad Gateway</h1></center></body></html>'), '502: (an error page: 502 Bad Gateway)');
+  assert.equal(readable('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title lang="en">Sign in</title></head></html>'), '(an error page: Sign in)');
   const long = readable('e'.repeat(70000));
   assert.ok(long.length < 2100 && long.endsWith('(68,000 more characters)'));
+  assert.equal(readable(long), long, 'what was shortened is not cut again');
+  // A page made to be slow to read: this runs in the main process.
+  const began = Date.now();
+  for (const hostile of ['<html><head>' + '<title '.repeat(100000), '<html><head><title>' + 'x'.repeat(500000), '<html '.repeat(100000), '<!doctype html' + ' '.repeat(300000), '<html>' + ' '.repeat(300000) + 'x']) readable(hostile);
+  assert.ok(Date.now() - began < 1000, `a hostile page took ${Date.now() - began} ms`);
   assert.equal(readable(undefined), '');
   assert.equal(readable(42), '42');
   // In a conversation: the error line and what the list shows.

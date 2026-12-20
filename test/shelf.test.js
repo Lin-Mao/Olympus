@@ -188,6 +188,26 @@ test('a document from a removed worktree follows a merge that changed it, and an
   assert.deepEqual([a.cwd, a.missing], [cwd, false]);
 });
 
+test('a name with brackets in it is that name to Git, not a pattern another file answers to', async (t) => {
+  const { tm, cwd, dir } = setup(t);
+  const root = path.join(dir, 'tree');
+  fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root, 'report[1].html'), 'the report from the worktree');
+  const task = await done(tm, tm.create({ cwd: root, prompt: 'hello' }));
+  tm.shelf.add(task.id, path.join(root, 'report[1].html'));
+  fs.rmSync(root, { recursive: true });
+  // In the original folder Git keeps report1.html, and ignores report[1].html, an older one.
+  const git = (...args) => require('child_process').execFileSync('git', ['-C', cwd, '-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgSign=false', ...args], { stdio: 'ignore' });
+  git('init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(cwd, '.gitignore'), 'report\\[1\\].html\n');
+  fs.writeFileSync(path.join(cwd, 'report1.html'), 'another report, kept by Git');
+  fs.writeFileSync(path.join(cwd, 'report[1].html'), 'an older report that Git does not keep');
+  git('add', '-A'); git('commit', '-qm', 'reports');
+  assert.equal(require('child_process').execFileSync('git', ['-C', cwd, 'ls-files'], { encoding: 'utf8' }).includes('report[1]'), false, 'the test: the file is ignored');
+  task.worktree = { root, source: cwd, removed: true, merged: true };
+  assert.equal(tm.shelf.list()[0].missing, true, 'the document became the older file that Git does not keep');
+});
+
 test('a document whose saved versions cannot be read does not take the list down with it', async (t) => {
   const { tm, cwd } = setup(t);
   for (const name of ['good.md', 'bad.md']) fs.writeFileSync(path.join(cwd, name), name);

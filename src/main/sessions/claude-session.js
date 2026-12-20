@@ -110,9 +110,10 @@ class ClaudeSession extends EventEmitter {
           this.emit('fast', { state: msg.fast_mode_state, reason: msg.fast_mode_disabled_reason || null });
         }
         if (msg.type === 'system' && msg.subtype === 'background_tasks_changed') {
-          const names = (Array.isArray(msg.tasks) ? msg.tasks : []).filter((t) => t && !t.ambient).map((t) => (typeof t.description === 'string' && t.description) || 'Background work');
+          const all = (Array.isArray(msg.tasks) ? msg.tasks : []).filter(Boolean);
+          const names = all.filter((t) => !t.ambient).map((t) => (typeof t.description === 'string' && t.description) || 'Background work');
           this.background = names.length > 0;
-          this.emit('background', names);
+          this.emit('background', names, all.length === 0);
         }
         // Claude goes on by itself when a background command or agent finishes.
         if (msg.type === 'assistant' && !msg.parent_tool_use_id && !this.turnActive && !this.input.closed) {

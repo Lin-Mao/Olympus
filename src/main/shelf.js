@@ -40,12 +40,14 @@ function takeMarks(text) {
 
 const isFile = (p) => !!p && !!fs.statSync(p, { throwIfNoEntry: false })?.isFile();
 const within = (root, p) => !leaves(path.relative(root, p));
-// Whether Git keeps this file in the checkout it is in. Any doubt (no Git, not a checkout, too slow) is a no.
+// Whether Git keeps this file in the checkout it is in: true, false, or null when Git could not say (no
+// Git, not a checkout, too slow). The name is taken as it is: "report[1].html" is not a pattern that
+// "report1.html" would answer to.
 function tracked(repo, file) {
   try {
-    require('child_process').execFileSync('git', ['-C', repo, 'ls-files', '--error-unmatch', '--', path.relative(fs.realpathSync(repo), file)], { stdio: 'ignore', timeout: 4000 });
+    require('child_process').execFileSync('git', ['--literal-pathspecs', '-C', repo, 'ls-files', '--error-unmatch', '--', path.relative(fs.realpathSync(repo), file)], { stdio: 'ignore', timeout: 4000 });
     return true;
-  } catch { return false; }
+  } catch (err) { return err?.status === 1 ? false : null; }
 }
 
 class Shelf extends EventEmitter {
@@ -61,6 +63,7 @@ class Shelf extends EventEmitter {
     if (this.items.length < read.length) problems.push(`${read.length - this.items.length} ${read.length - this.items.length === 1 ? 'entry' : 'entries'} in artifacts.json could not be read and ${read.length - this.items.length === 1 ? 'was' : 'were'} left out.${keepAsItWas(this.file)}`);
     this.seen = new Map();   // id -> size and time of the file when it was last compared
     this.unlike = new Map(); // id -> the file in the original folder that was found not to be its last version
+    this.unsure = new Map(); // id -> when Git could not say whether that file is the document
   }
 
   write(items = this.items) {
@@ -131,6 +134,7 @@ class Shelf extends EventEmitter {
     this.write(this.items.filter((a) => a.id !== id));
     this.seen.delete(id);
     this.unlike.delete(id);
+    this.unsure.delete(id);
     if (!fs.existsSync(dir)) return;
     const trash = this.tasks.trashItem;
     // Its saved versions may be the only copies of what the document was. When the Trash refuses
@@ -203,15 +207,21 @@ class Shelf extends EventEmitter {
     // also where the merge joined it with other changes to the same file. A file Git does not keep
     // (ignored, as built reports often are) did not: the one of that name in the original folder is an
     // older one, and the document must not quietly become it.
-    if (!(w.merged && tracked(w.source, file))) {
+    // Git could not say a moment ago: not asked at every look (it may take seconds), but again later.
+    if (this.unsure.get(a.id) > Date.now() - 30000) return false;
+    const kept = w.merged ? tracked(w.source, file) : false;
+    if (!kept) {
       let last;
       try { last = this.store.index(a.id).files[a.rel]?.at(-1); } catch { return false; }
       if (last?.hash && crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 24) !== last.hash) {
-        this.unlike.set(a.id, stamp);
+        // Remembered as another file only when that is known. Where Git gave no answer, the file may
+        // be the document after all, joined with other changes by the merge.
+        if (kept === false) this.unlike.set(a.id, stamp); else this.unsure.set(a.id, Date.now());
         return false;
       }
     }
     this.unlike.delete(a.id);
+    this.unsure.delete(a.id);
     a.cwd = cwd;
     return true;
   }

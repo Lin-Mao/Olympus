@@ -46,6 +46,9 @@ const get = (url) => new Promise((res, rej) => http.get(url, (r) => { let b = ''
     for (let i = 0; i < 100 && !(await js('return !!(window.olympus && document.querySelector("#composer [data-input]"))').catch(() => false)); i++) await sleep(200);
     const info = await js('return await api.info()');
     out.steps.info = { version: info.version, platform: info.platform, packaged: !/node_modules\/electron/.test(page.url) };
+    if (!out.steps.info.packaged || !/\.app\/Contents\/Resources\/app(\.asar)?\//.test(page.url)) fail('this is not the packaged app: ' + page.url);
+    // What goes wrong in the page from here on is counted.
+    await js(`window.__errs = []; window.addEventListener('error', e => window.__errs.push(String(e.message))); window.addEventListener('unhandledrejection', e => window.__errs.push(String(e.reason?.message || e.reason)))`);
     // The settings it reads are the temporary ones, and nothing of the real home.
     const settings = await js('return await api.settings.get()');
     if (!settings.taskRoot.startsWith(tmp)) fail('not the temporary profile: ' + settings.taskRoot);
@@ -66,7 +69,7 @@ const get = (url) => new Promise((res, rej) => http.get(url, (r) => { let b = ''
       for (let i = 0; i < 150 && !said; i++) { await sleep(200); said = await js(`const e = await api.tasks.events(${JSON.stringify(id)}); return e.filter(x => x.kind === 'text').map(x => x.text).find(t => t.includes('Tool said')) || ''`); }
       out.steps.tool = said.slice(0, 120);
       if (!said) fail('the approved command gave no reply');
-    }
+    } else fail('no approval was asked for the command: ' + asked);
     // 3. A terminal: the pseudo-terminal helper works from inside the package.
     const term = await js(`window.pkgOut = ''; api.terms.onData((id, d) => { window.pkgOut += d; }); const t = await api.terms.create({ kind: 'shell', cwd: ${JSON.stringify(proj)} }); api.terms.write(t.id, 'echo pkg-$((40+2))\\n'); return t.id`);
     let seen = false;
@@ -84,7 +87,10 @@ const get = (url) => new Promise((res, rej) => http.get(url, (r) => { let b = ''
     // 6. The folder name helper (a Swift script kept on disk) and the model list.
     out.steps.models = await js(`try { const m = await api.models.list('claude'); return (m.models || []).length + ' models' + (m.error ? ', error: ' + m.error : '') } catch (e) { return 'ERR ' + e.message }`);
     out.steps.files = await js(`return (await api.workspace.browse(${JSON.stringify(id)}, {})).rows.map(r => r.name)`);
-    out.pageErrors = await js(`return (window.__errs || []).length`);
+    if (/^ERR/.test(out.steps.models)) fail('the model list: ' + out.steps.models);
+    if (!Array.isArray(out.steps.files) || !out.steps.files.includes('readme.md')) fail('the files of the conversation are not listed: ' + JSON.stringify(out.steps.files));
+    out.pageErrors = await js(`return window.__errs`);
+    if (!Array.isArray(out.pageErrors) || out.pageErrors.length) fail('errors in the page: ' + JSON.stringify(out.pageErrors).slice(0, 400));
     ws.close();
     // 7. Quit as the Dock's Quit does, and it is gone, with its agents.
     child.kill('SIGTERM');

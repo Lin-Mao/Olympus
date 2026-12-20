@@ -100,8 +100,12 @@ class CodexMapper {
       // Said beside "working" while it lasts, as for Claude (tasks.js): five lines of "Reconnecting" for
       // every request that failed were kept in the conversation for good.
       if (p.willRetry) {
-        const m = /(\d+)\s*\/\s*(\d+)/.exec(e.message || '');
-        const status = Number(/\bstatus (\d{3})\b/.exec(e.message || '')?.[1]) || 0;
+        const said = typeof e.message === 'string' ? e.message.slice(0, 500) : '';
+        const m = /Reconnecting\D{0,20}(\d{1,3})\s{0,3}\/\s{0,3}(\d{1,3})/.exec(said);
+        // What the API answered is beside the message, not in it.
+        const info = e.codexErrorInfo && typeof e.codexErrorInfo === 'object' ? Object.values(e.codexErrorInfo).find((v) => Number.isInteger(v?.httpStatusCode)) : null;
+        const more = typeof e.additionalDetails === 'string' ? e.additionalDetails.slice(0, 500) : '';
+        const status = info?.httpStatusCode || Number(/\bstatus (\d{3})\b/.exec(`${said} ${more}`)?.[1]) || 0;
         return [{ kind: 'retry', attempt: m ? Number(m[1]) : 0, max: m ? Number(m[2]) : 0, status }];
       }
       return [{ kind: 'error', text: e.message || JSON.stringify(e) }];
@@ -390,7 +394,15 @@ class CodexSession extends EventEmitter {
       return;
     }
     this.track(method, p.item);
-    for (const ev of this.mapper.notification(method, p)) this.emit('event', ev);
+    const events = this.mapper.notification(method, p);
+    // After "Reconnecting", the first word of an item says that Codex hears from its API again. A message
+    // that has only begun shows nothing by itself, and the notice would stay until its first item was whole.
+    if (events.some((ev) => ev.kind === 'retry')) this.retried = true;
+    else if (this.retried && method.startsWith('item/')) {
+      this.retried = false;
+      if (!events.length) this.emit('event', { kind: 'alive' });
+    }
+    for (const ev of events) this.emit('event', ev);
   }
 
   onRequest(method, params, rpcId) {
