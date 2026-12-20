@@ -249,7 +249,8 @@ class TaskManager extends EventEmitter {
       try {
         const t = this.readRecord(id);
         if (!t) continue;
-        if (BUSY.has(t.status)) { t.status = 'stopped'; t.error = 'Olympus was closed while this conversation was working.'; }
+        const interrupted = BUSY.has(t.status);
+        if (interrupted) { t.status = 'stopped'; t.error = 'Olympus was closed while this conversation was working.'; }
         delete t.queuedFor;
         delete t.background;
         t.openRequests = [];
@@ -288,6 +289,14 @@ class TaskManager extends EventEmitter {
         if (last) t.updatedAt = last;
         if (t.ownFolder) removeIfEmpty(t.cwd);
         this.tasks.set(t.id, t);
+        // Said where it is read, once: the record is saved stopped.
+        if (interrupted) {
+          if (t.pending.length) t.heldAt = Date.now();
+          try {
+            this.appendEvent(t, { kind: 'note', text: `Olympus was closed while this conversation was working, so it stopped there.${t.pending.length ? ' What was queued is kept: send it, or write again, to go on.' : ''}`, keep: true });
+            this.save(t);
+          } catch (err) { console.error('task:', err.message); }
+        }
       } catch { /* ignore broken entries */ }
     }
   }

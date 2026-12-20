@@ -846,3 +846,25 @@ test('a request between turns, from work in the background, leaves the conversat
   await until(() => a.status === 'done' && !a.openRequests.length);
   assert.equal(tm.live.get(a.id)?.session, s, 'the agent goes on');
 });
+
+test('a conversation cut off by quitting says so where it is read, once, and keeps its queue held', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'slow one' });
+  await working(task);
+  tm.send(task.id, 'next one');
+  // Quit without the turn ending: the record says it was running.
+  const record = path.join(tm.dir, task.id, 'task.json');
+  const saved = JSON.parse(fs.readFileSync(record, 'utf8'));
+  assert.equal(saved.status, 'running');
+  tm.stopAll();
+  const again = tm.load();
+  const back = again.tasks.get(task.id);
+  assert.equal(back.status, 'stopped');
+  assert.ok(back.heldAt);
+  assert.deepEqual(back.pending.map((p) => p.text), ['next one']);
+  assert.match(texts(again, task.id, 'note').at(-1), /closed while this conversation was working.*queued is kept/);
+  again.stopAll();
+  const third = tm.load();
+  assert.equal(texts(third, task.id, 'note').filter((x) => /closed while/.test(x)).length, 1, 'said once');
+  third.stopAll();
+});

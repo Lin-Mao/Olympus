@@ -881,7 +881,8 @@ function createChatPane(main, pane) {
       $('.foot', m).insertAdjacentHTML('beforeend', `<button class="btn primary" data-merge ${reason ? 'disabled' : ''}>${changes ? 'Commit &amp; merge…' : 'Merge…'}</button>`);
     }
     const apply = async (action, question) => {
-      if (!confirm(question)) return;
+      // Merging or discarding ends the agent of this session, and what it left running in the background.
+      if (!stopsWork(state.tasks.get(t.id)) || !confirm(question)) return;
       $$('button', m).forEach((b) => { b.disabled = true; });
       const result = await attempt(() => api.tasks.worktree(t.id, action, review.token));
       m.remove();
@@ -1147,7 +1148,8 @@ function createChatPane(main, pane) {
       const pendingId = midTurn && !text && !atts.length ? current.pending?.[0]?.id : undefined;
       if (sending.has(key) || (!text && !atts.length && !pendingId)) return;
       if (midTurn && current.status !== 'running') {
-        toast(current.status === 'waiting' ? 'Answer the request above first.' : 'No turn is running yet. Press Enter to queue.');
+        toast({ waiting: 'Answer the request above first.', stopping: 'This turn is stopping. Press Enter to queue.' }[current.status]
+          || 'No turn is running yet. Press Enter to queue.');
         return;
       }
       if (!t && nc.autonomy === 'full' && !confirm('Full access turns off all permission checks and the sandbox. Start anyway?')) return;

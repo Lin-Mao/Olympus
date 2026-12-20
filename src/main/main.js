@@ -232,8 +232,9 @@ app.whenReady().then(async () => {
   handle('projects:reorder', (ids) => tasks.projects.reorder(ids));
   handle('projects:save', (input) => tasks.projects.save(input));
   handle('projects:remove', async (id) => {
-    if (tasks.list().some(t => t.projectId === id && ['running','waiting','queued','stopping'].includes(t.status))) {
-      throw Error('Finish the project’s running conversations first.');
+    // Its sessions start again without the project's instructions, which would end commands left running.
+    if (tasks.list().some(t => t.projectId === id && (['running','waiting','queued','stopping'].includes(t.status) || t.background?.length))) {
+      throw Error('Finish the project’s running conversations and their background commands first.');
     }
     const file = tasks.memory.file(id);
     if (fs.existsSync(file)) await shell.trashItem(file);

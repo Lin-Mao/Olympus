@@ -217,6 +217,42 @@ app.once('browser-window-created', (_e, win) => {
       await js(`return api.terms.close(${JSON.stringify(info.id)})`);
       return '';
     },
+    async permission() {
+      const v = pick(['read', 'ask', 'edits', 'auto']);
+      await js(`const s = $('#composer [data-level]'); if (s && !s.disabled) { s.value = ${JSON.stringify(v)}; s.dispatchEvent(new Event('change', { bubbles: true })); }`);
+      return v;
+    },
+    async model() {
+      await js(`$('#composer [data-model]')?.click()`);
+      await sleep(150);
+      const n = await js(`return all('#model-pop .mp-row').length`);
+      if (!n) { await key('Escape', 'Escape'); return 'no list'; }
+      await js(`all('#model-pop .mp-row')[${Math.floor(r() * 3)}]?.click()`);
+      await sleep(80);
+      if (await js(`return !!$('#model-pop')`)) await key('Escape', 'Escape');
+      return '';
+    },
+    async note() {
+      await js(`$('[data-view=notes]').click()`);
+      await sleep(120);
+      if (r() < 0.4) await js(`await api.notes.create(null, 'Monkey ' + Math.random().toString(36).slice(2, 6), null)`);
+      await sleep(150);
+      const n = await js(`return all('.note-row').length`);
+      if (!n) return 'no notes';
+      await js(`all('.note-row')[${Math.floor(r() * 4)}]?.click()`);
+      await sleep(200);
+      if (await js(`return !!$('.notes-main .cm-content')`)) {
+        await js(`$('.notes-main .cm-content').focus()`);
+        await cdp('Input.insertText', { text: pick(['words ', '\n## Heading\n', '| a | b |\n|---|---|\n', '```\ncode', '- [ ] task\n', '中文 ']) });
+      }
+      return '';
+    },
+    async live() {
+      await js(`$('[data-view=live]').click()`);
+      await sleep(150);
+      await js(`const rows = all('#view-live .live-row'); rows[Math.floor(Math.random() * rows.length)]?.click()`);
+      return '';
+    },
     async reload() {
       await sleep(1500);   // drafts are saved a moment after typing
       const loaded = new Promise((res) => wc.once('did-finish-load', res));
@@ -226,7 +262,7 @@ app.once('browser-window-created', (_e, win) => {
       return '';
     },
   };
-  const weights = { openRow: 8, newSession: 4, type: 8, send: 9, steer: 2, escape: 4, stopButton: 3, approve: 4, answer: 3, next: 5, view: 4, layout: 4, closeTab: 4,
+  const weights = { permission: 2, model: 2, note: 3, live: 2, openRow: 8, newSession: 4, type: 8, send: 9, steer: 2, escape: 4, stopButton: 3, approve: 4, answer: 3, next: 5, view: 4, layout: 4, closeTab: 4,
     preview: 4, reply: 4, picker: 2, context: 2, resize: 2, rail: 2, quickAsk: 2, remove: 2, archive: 2, find: 2, terminal: 1, reload: 1 };
   const bag = Object.entries(weights).flatMap(([k, n]) => Array(n).fill(k));
 
@@ -280,7 +316,11 @@ app.once('browser-window-created', (_e, win) => {
 
   async function run() {
     wc.debugger.attach('1.3');
+    // A native dialog from a window in the background could come to the front: answer them here.
+    const quiet = () => js(`window.confirm = () => Math.random() < 0.5; window.alert = () => {}; window.prompt = () => null;`);
+    wc.on('did-finish-load', () => { quiet().catch(() => {}); });
     if (!await waitFor(`$('[data-project="p0"]')`, 20000)) throw Error('did not start');
+    await quiet();
     console.log(`seed ${SEED}, ${STEPS} steps`);
     for (let step = 1; step <= STEPS; step++) {
       const name = pick(bag);
