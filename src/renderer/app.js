@@ -1683,7 +1683,13 @@ function createChatPane(main, pane) {
       case 'usage':
         return;
       case 'result':
-        if (ev.isError) { steps.stop(); node = div('ev error', esc(ev.text || 'The agent reported an error.')); break; }
+        if (ev.isError) {
+          steps.stop();
+          // Codex says what went wrong, and ends the turn with the same words: shown once.
+          if (ev.text && th.turn.failed === ev.text) break;
+          node = div('ev error', esc(ev.text || 'The agent reported an error.'));
+          break;
+        }
         finished = true;
         // Both CLIs repeat the final assistant message as the result; show it once.
         if (!ev.text || th.turn.answer === ev.text.trim()) break;
@@ -1703,6 +1709,7 @@ function createChatPane(main, pane) {
         if (!ev.keep) role = 'aside';
         node = div('ev note', esc(ev.text)); break;
       case 'error':
+        th.turn.failed = ev.text;
         node = div('ev error', esc(ev.text)); break;
       default:
         return;

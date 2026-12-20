@@ -97,7 +97,13 @@ class CodexMapper {
     if (method === 'error') {
       const e = p.error || p;
       // Transient failures Codex retries by itself ("Reconnecting... 2/5") are status, not errors.
-      if (p.willRetry) return [{ kind: 'note', text: e.message || 'Retrying…' }];
+      // Said beside "working" while it lasts, as for Claude (tasks.js): five lines of "Reconnecting" for
+      // every request that failed were kept in the conversation for good.
+      if (p.willRetry) {
+        const m = /(\d+)\s*\/\s*(\d+)/.exec(e.message || '');
+        const status = Number(/\bstatus (\d{3})\b/.exec(e.message || '')?.[1]) || 0;
+        return [{ kind: 'retry', attempt: m ? Number(m[1]) : 0, max: m ? Number(m[2]) : 0, status }];
+      }
       return [{ kind: 'error', text: e.message || JSON.stringify(e) }];
     }
     return [];

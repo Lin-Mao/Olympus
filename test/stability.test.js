@@ -1726,3 +1726,26 @@ test('a question of work in the background is taken back when that work has ende
   assert.equal(task.status, 'waiting');
   assert.deepEqual(task.openRequests, ['r2']);
 });
+
+test('what an agent says went wrong is shown as words: no page of markup, nothing of sixty thousand characters', async (t) => {
+  const { readable } = require('../src/main/tasks');
+  const page = '<!doctype html><html><head><title>502 Bad\n Gateway</title></head><body>' + '<p>The gateway is not well.</p>'.repeat(2000) + '</body></html>';
+  assert.equal(readable('unexpected status 502 Bad Gateway: ' + page), 'unexpected status 502 Bad Gateway: (an error page: 502 Bad Gateway)');
+  assert.equal(readable('<HTML><body>no title</body></html>'), '(an error page)');
+  assert.equal(readable('API Error: Request rejected (429) · This request would exceed your rate limit.'), 'API Error: Request rejected (429) · This request would exceed your rate limit.');
+  assert.equal(readable('compare List<T> with x<y and Q&A'), 'compare List<T> with x<y and Q&A', 'only a page is taken for a page');
+  const long = readable('e'.repeat(70000));
+  assert.ok(long.length < 2100 && long.endsWith('(68,000 more characters)'));
+  assert.equal(readable(undefined), '');
+  assert.equal(readable(42), '42');
+  // In a conversation: the error line and what the list shows.
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'slow one' });
+  await working(task);
+  last().emit('event', { kind: 'error', text: 'unexpected status 502 Bad Gateway: ' + page });
+  last().turnActive = false;
+  last().emit('turnEnd', { isError: true, text: 'unexpected status 502 Bad Gateway: ' + page });
+  await until(() => task.status === 'failed');
+  assert.equal(task.error, 'unexpected status 502 Bad Gateway: (an error page: 502 Bad Gateway)');
+  assert.ok(tm.events(task.id).every((e) => String(e.text || '').length < 3000));
+});

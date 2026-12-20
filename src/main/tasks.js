@@ -73,6 +73,19 @@ function normalizeEffort(agent, effort) {
 }
 const cleanModel = (m) => (typeof m === 'string' && /^[\w.:@/-]{0,100}$/.test(m.trim()) ? m.trim() : '');
 
+// What an agent says went wrong, as a person can read it. A gateway between it and its API answers with
+// a whole page: the agent passes that on as it came, markup and all, sixty thousand characters of it.
+// What stood before the page and the page's title say enough, and nothing is longer than a screenful.
+function readable(text) {
+  let s = typeof text === 'string' ? text : text == null ? '' : String(text);
+  const at = s.search(/<!doctype\s+html|<html[\s>]/i);
+  if (at >= 0) {
+    const title = /<title[^>]*>([^<]{1,200})<\/title>/i.exec(s)?.[1].replace(/\s+/g, ' ').trim();
+    s = `${s.slice(0, at).trimEnd()} ${title ? `(an error page: ${title})` : '(an error page)'}`.trim();
+  }
+  return s.length > 2000 ? `${s.slice(0, 2000).trimEnd()}… (${(s.length - 2000).toLocaleString('en-US')} more characters)` : s;
+}
+
 const BUSY = new Set(['queued', 'running', 'waiting', 'stopping']);
 const KNOWN = new Set([...BUSY, 'done', 'failed', 'stopped']);   // every status a saved conversation can have
 
@@ -1282,6 +1295,7 @@ class TaskManager extends EventEmitter {
       }
       if (t.retrying) { delete t.retrying; this.emit('task', t); }
       if (ev.kind === 'result' && ev.isError && t.sessionId && LOST.test(ev.text || '')) return;   // turnEnd takes care of it
+      if (ev.kind === 'error' || (ev.kind === 'result' && ev.isError)) ev.text = readable(ev.text);
       const current = this.turnInfo.get(id);
       // A reply can end with a request for Artifacts and a memory proposal, in either order.
       const spoken = ['text', 'result'].includes(ev.kind);
@@ -1359,6 +1373,7 @@ class TaskManager extends EventEmitter {
     on('rateLimits', (snap) => this.emit('rateLimit', 'codex', snap));
     on('turnEnd', async ({ isError, text, interrupted }) => {
       { const t = task(); if (t) delete t.retrying; }
+      if (isError) text = readable(text);
       const t = task(); if (!t) return;
       // A completion notification can race the steer acknowledgement. Only drain
       // the next queued message once a successful promotion has removed it.
@@ -1843,4 +1858,4 @@ class TaskManager extends EventEmitter {
   }
 }
 
-module.exports = { TaskManager, slugify };
+module.exports = { TaskManager, slugify, readable };
