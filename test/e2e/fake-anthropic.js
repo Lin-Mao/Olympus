@@ -1,6 +1,7 @@
 // A tiny stand-in for the Anthropic Messages API, so the real Claude Code binary can be driven
 // end to end without an account. Behaviour depends on the latest user text:
 //   contains "run ls"   -> asks to use the Bash tool, then summarises its output
+//   contains "run in background" -> starts `sleep 120` with the Bash tool in the background
 //   contains "ask me"   -> calls AskUserQuestion, then repeats the answer
 //   otherwise           -> replies "Echo: <text>"
 const http = require('http');
@@ -26,6 +27,7 @@ function plan(body) {
   // Olympus's session card request (src/main/session-cards.js).
   if (text.startsWith('<conversation>')) return { text: JSON.stringify({ title: /slowly/.test(text) ? 'Mixture of experts' : '', goal: 'Learn how <b>mixture of experts</b> works', progress: 'Explained routing and active experts' }) };
   const userText = text.replace(/<[^>]+>[\s\S]*?<\/[^>]+>/g, '').trim();
+  if (/run in background/i.test(userText) && hasTool('Bash')) return { tool: { name: 'Bash', input: { command: 'sleep 120', description: 'Wait in the background', run_in_background: true } } };
   if (/run ls/i.test(userText) && hasTool('Bash')) return { tool: { name: 'Bash', input: { command: 'touch made-by-claude.txt && ls', description: 'Create a file and list files' } } };
   if (/ask me/i.test(userText) && hasTool('AskUserQuestion')) {
     return { tool: { name: 'AskUserQuestion', input: { questions: [{ question: 'Which format do you want?', header: 'Format', multiSelect: false, options: [{ label: 'Markdown', description: 'Plain text' }, { label: 'LaTeX', description: 'For the paper' }] }] } } };

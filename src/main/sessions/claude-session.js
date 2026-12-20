@@ -136,7 +136,7 @@ class ClaudeSession extends EventEmitter {
           if (ev.kind === 'result' && !ev.isError && (this.steers.size || msg.queued_turn_count > 0)) continue;
           // The end of what it did by itself, about background work, just before it reads your message.
           if (ev.kind === 'result' && !ev.isError && msg.origin?.kind === 'task-notification' && this.sent.size) continue;
-          if (ev.kind === 'result' && this.steers.size) { this.giveBack(); this.close(); }
+          if (ev.kind === 'result' && this.steers.size && !this.background) { this.giveBack(); this.close(); }
           this.emit('event', ev);
           if (ev.kind === 'result') {
             this.turnActive = false;
@@ -264,8 +264,10 @@ class ClaudeSession extends EventEmitter {
   async interrupt() {
     this.cancelPending('Stopped by the user.');
     // An SDK interrupt can leave unread user messages running. Resume the saved
-    // session next time instead of letting those start after Stop.
-    if (this.steers.size) { this.giveBack(); this.close(); return; }
+    // session next time instead of letting those start after Stop. Not while commands it left running
+    // in the background go on: closing would end them too, and Stop ends only the turn. Then Claude
+    // keeps the message and answers it next, as a turn of its own that Stop can end in turn.
+    if (this.steers.size && !this.background) { this.giveBack(); this.close(); return; }
     if (this.query && !this.closed) { try { await this.query.interrupt(); } catch { /* already idle */ } }
   }
 
