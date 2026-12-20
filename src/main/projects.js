@@ -6,7 +6,7 @@ const { Worker } = require('worker_threads');
 const { isUtf8 } = require('buffer');
 const { isProjectColor } = require('../project-colors.mjs');
 const { projectItems, activeContext, contextUsage, RULE_LIMIT, KNOWLEDGE_LIMIT } = require('../project-context.mjs');
-const { writeFileAtomic, readJson } = require('./files');
+const { writeFileAtomic, readJson, problems } = require('./files');
 
 function checkedContext(input) {
   if (!Array.isArray(input?.rules) || !Array.isArray(input?.knowledge)) throw new Error('Invalid project context.');
@@ -96,8 +96,15 @@ function projectContext(project) {
 class Projects {
   constructor(dataDir) {
     this.file = path.join(dataDir, 'projects.json');
-    this.items = readJson(this.file, []);
-    for (const item of this.items) if (!isProjectColor(item.color)) delete item.color;
+    const read = readJson(this.file, []);
+    // An entry without its id or name (edited by hand, another version) cannot be shown or kept apart from
+    // the others; left in, it would keep any project from being saved.
+    this.items = read.filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string' && p.name.trim());
+    if (this.items.length < read.length) problems.push(`${read.length - this.items.length === 1 ? 'A project' : `${read.length - this.items.length} projects`} in projects.json could not be read and ${read.length - this.items.length === 1 ? 'is' : 'are'} left out.`);
+    for (const item of this.items) {
+      if (!isProjectColor(item.color)) delete item.color;
+      if (typeof item.cwd !== 'string') item.cwd = '';
+    }
   }
 
   get(id) {

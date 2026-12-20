@@ -656,3 +656,17 @@ test('projects keep the order they were dragged into, also after editing and a r
   tm.projects.save({ name: 'AA', pinned: true });
   assert.deepEqual(names(load()), ['C', 'A', 'B', 'AA']);
 });
+
+test('a project entry without its id or name is left out and reported, and the others can still be saved', (t) => {
+  const { Projects } = require('../src/main/projects');
+  const files = require('../src/main/files');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-proj-odd-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'projects.json'), JSON.stringify([{ id: 'a', name: 'Good', cwd: dir }, { id: 'b' }, null, { name: 'No id' }, { id: 'c', name: 'Odd folder', cwd: 5 }]));
+  const before = files.problems.length;
+  const p = new Projects(dir);
+  assert.deepEqual(p.items.map((x) => x.id), ['a', 'c']);
+  assert.equal(p.items[1].cwd, '');
+  assert.match(files.problems.slice(before).join(' '), /3 projects in projects.json could not be read/);
+  assert.equal(p.save({ name: 'Another', cwd: dir }).name, 'Another');
+});
