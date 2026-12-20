@@ -236,6 +236,39 @@ function fixture(t) {
   return { tasks, id, cwd };
 }
 
+test('a conversation in a subfolder of a project lists that folder from its own root', async t => {
+  const { tasks, id, cwd } = fixture(t);
+  fs.mkdirSync(path.join(cwd, 'sub', 'deep'));
+  const old = new Date(Date.now() - 60000);
+  fs.utimesSync(path.join(cwd, 'sub'), old, old);   // settled: its listing is kept
+  const inner = '22222222-2222-4222-8222-222222222222';
+  const get = tasks.get;
+  tasks.get = key => (key === inner ? { id: inner, cwd: path.join(cwd, 'sub') } : get(key));
+  assert.deepEqual((await browse(tasks, 'project-' + id, { dir: 'sub' })).rows.map(r => r.rel), ['sub/deep', 'sub/paper.md']);
+  // The same folder on disk, asked for by the conversation that works in it.
+  const own = await browse(tasks, inner);
+  assert.deepEqual(own.rows.map(r => r.rel), ['deep', 'paper.md']);
+  assert.deepEqual((await browse(tasks, inner, { dir: own.rows[0].rel })).rows, []);
+  // And the project still gets its own.
+  assert.deepEqual((await browse(tasks, 'project-' + id, { dir: 'sub' })).rows.map(r => r.rel), ['sub/deep', 'sub/paper.md']);
+});
+
+test('Find files reaches every name of a folder too large to list', async t => {
+  const { tasks, id, cwd } = fixture(t);
+  const many = path.join(cwd, 'frames');
+  fs.mkdirSync(many);
+  for (let i = 0; i < 26000; i++) fs.writeFileSync(path.join(many, `f${String(i).padStart(5, '0')}.png`), '');
+  // Wherever the disk keeps them in its own order: the first, one in the middle and the last.
+  for (const name of ['f00000.png', 'f13131.png', 'f25999.png']) {
+    const found = await browse(tasks, 'project-' + id, { query: name });
+    assert.deepEqual(found.rows.map(r => r.rel), ['frames/' + name], name);
+  }
+  // Many matches are still cut at 500, and say so.
+  const cut = await browse(tasks, 'project-' + id, { query: 'f1' });
+  assert.equal(cut.rows.length, 500);
+  assert.equal(cut.truncated, true);
+});
+
 test('a folder of thousands of files shows the first ones, its folders first, and says how many more', async t => {
   const { tasks, id, cwd } = fixture(t);
   for (let i = 0; i < 2100; i++) fs.writeFileSync(path.join(cwd, `frame_${String(i).padStart(4, '0')}.png`), '');

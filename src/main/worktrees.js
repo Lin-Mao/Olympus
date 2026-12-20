@@ -212,6 +212,8 @@ async function changeWorktree(w, action, token, trashItem) {
     await trashItem(root);
     if (fs.existsSync(root)) throw new Error('The worktree could not be moved to the Trash.');
     w.removed = true;
+    // All of its work is in the folder it came from: documents kept from it are found there (shelf.js).
+    w.merged = !!review.merged && !review.changes;
     if (fs.existsSync(modules)) await trashItem(modules);
     await git(source, 'worktree', 'remove', root);
     if (review.merged && await head(source) === review.destination) {

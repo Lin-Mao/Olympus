@@ -35,7 +35,9 @@ async function browse(tasks, id, { dir = '', query = '', hidden = false } = {}) 
   if (!term) {
     const folder = resolveInside(root.cwd, dir);
     const mtimeMs = folder && (await fs.promises.stat(folder).catch(() => null))?.mtimeMs;
-    const key = `${folder}\0${hidden}`;
+    // Also by where it is under its root: a conversation in a subfolder of a project reads the same
+    // folder, but its rows say where they are from its own root.
+    const key = `${folder}\0${dir}\0${hidden}`;
     const known = mtimeMs && listed.get(key);
     if (known && known.mtimeMs === mtimeMs) return known.result;
     const result = await read(root, dir, term, hidden);
@@ -65,7 +67,7 @@ async function read(root, dir, term, hidden) {
     try { items = await fs.promises.readdir(folder, { withFileTypes: true }); }
     catch (err) { if (parent === dir) throw err; continue; }
     for (const item of items) {
-      if (term && (++visited > 25000 || rows.length >= 500)) return { rows, truncated: true };
+      if (term && rows.length >= 500) return { rows, truncated: true };
       const name = item.name;
       if (!hidden && (name.startsWith('.') || skip.has(name))) continue;
       const folder = item.isDirectory();
@@ -75,6 +77,10 @@ async function read(root, dir, term, hidden) {
       if (term && !name.toLowerCase().includes(term)) continue;
       rows.push({ name, rel, folder, kind: folder ? null : kindOf(name) });
     }
+    // The limit is on how many folders a search goes on to, not on the names of one folder: those are
+    // in memory already, and a list cut at 2000 says the rest can be found here.
+    visited += items.length;
+    if (term && visited > 25000 && queue.length) return { rows, truncated: true };
   }
   rows.sort((a, b) => b.folder - a.folder || collator.compare(a.name, b.name));
   // A folder of many thousand files (frames, a dataset) was drawn whole and again every few seconds:

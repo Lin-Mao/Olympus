@@ -149,3 +149,50 @@ test('after a worktree is merged and removed, the document is found in the origi
   const [a] = tm.shelf.list();
   assert.deepEqual([a.cwd, a.missing], [cwd, false]);
 });
+
+test('a document from a removed worktree follows a merge that changed it, and an unmerged one is read once', async (t) => {
+  const { tm, cwd, dir } = setup(t);
+  const root = path.join(dir, 'tree');
+  fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root, 'plan.md'), 'plan from the worktree');
+  fs.writeFileSync(path.join(cwd, 'plan.md'), 'the merge joined it with other changes');
+  const task = await done(tm, tm.create({ cwd: root, prompt: 'hello' }));
+  tm.shelf.add(task.id, path.join(root, 'plan.md'));
+  fs.rmSync(root, { recursive: true });
+  // Discarded without a merge: the file in the original folder is another one. It is compared once,
+  // not at every look at the list.
+  task.worktree = { root, source: cwd, removed: true };
+  let reads = 0;
+  const readFileSync = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (file, ...rest) => { if (String(file).endsWith(path.join('Work', 'plan.md'))) reads++; return readFileSync(file, ...rest); });
+  for (let i = 0; i < 5; i++) assert.equal(tm.shelf.list()[0].missing, true);
+  assert.equal(reads, 1);
+  // It changes: looked at again, once.
+  fs.writeFileSync(path.join(cwd, 'plan.md'), 'changed again, and longer');
+  for (let i = 0; i < 3; i++) assert.equal(tm.shelf.list()[0].missing, true);
+  assert.equal(reads, 2);
+  // Its branch was merged when the worktree was put away: the document is the file there.
+  task.worktree.merged = true;
+  const [a] = tm.shelf.list();
+  assert.deepEqual([a.cwd, a.missing], [cwd, false]);
+});
+
+test('a document whose saved versions cannot be read does not take the list down with it', async (t) => {
+  const { tm, cwd } = setup(t);
+  for (const name of ['good.md', 'bad.md']) fs.writeFileSync(path.join(cwd, name), name);
+  const task = await done(tm, tm.create({ cwd, prompt: 'hello' }));
+  const good = tm.shelf.add(task.id, path.join(cwd, 'good.md')).item;
+  const bad = tm.shelf.add(task.id, path.join(cwd, 'bad.md')).item;
+  const index = path.join(tm.artifacts.dir(bad.id), 'index.json');
+  fs.writeFileSync(index, '{"files":{"bad.md":[{"n":1');
+  fs.rmSync(index + '.bak', { force: true });
+  t.mock.method(console, 'error', () => {});
+  const rows = tm.shelf.list();
+  assert.deepEqual(rows.map((r) => [r.rel, r.versions.length > 0]).sort(), [['bad.md', false], ['good.md', true]]);
+  // The others go on as before, and the damaged one can be taken out.
+  fs.writeFileSync(path.join(cwd, 'good.md'), 'changed');
+  assert.equal(tm.shelf.list().find((r) => r.id === good.id).versions.length, 2);
+  tm.shelf.opened(good.id);
+  tm.shelf.remove(bad.id);
+  assert.deepEqual(tm.shelf.list().map((r) => r.rel), ['good.md']);
+});

@@ -52,6 +52,7 @@ class Shelf extends EventEmitter {
       && typeof a.rel === 'string' && typeof a.cwd === 'string');
     if (this.items.length < read.length) problems.push(`${read.length - this.items.length} ${read.length - this.items.length === 1 ? 'entry' : 'entries'} in artifacts.json could not be read and ${read.length - this.items.length === 1 ? 'was' : 'were'} left out.`);
     this.seen = new Map();   // id -> size and time of the file when it was last compared
+    this.unlike = new Map(); // id -> the file in the original folder that was found not to be its last version
   }
 
   write(items = this.items) {
@@ -75,9 +76,12 @@ class Shelf extends EventEmitter {
   }
 
   rows() {
+    // One document whose list of versions cannot be read is shown without them. The others are not
+    // its business, and it must stay in the list to be opened or removed.
+    const versions = (a) => { try { return this.store.versions(a.id, a.rel).map((v) => v.n); } catch { return []; } };
     return this.items.map((a) => ({
       ...a, projectId: this.project(a), path: path.join(a.cwd, a.rel), kind: kindOf(a.rel),
-      missing: !isFile(resolveInside(a.cwd, a.rel)), versions: this.store.versions(a.id, a.rel).map((v) => v.n),
+      missing: !isFile(resolveInside(a.cwd, a.rel)), versions: versions(a),
     })).sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
@@ -178,10 +182,23 @@ class Shelf extends EventEmitter {
     if (!w?.removed || !within(w.root, a.cwd)) return false;
     const cwd = path.join(w.source, path.relative(w.root, a.cwd));
     const file = resolveInside(cwd, a.rel);
-    if (!isFile(file)) return false;
-    let last;
-    try { last = this.store.index(a.id).files[a.rel]?.at(-1); } catch { return false; }
-    if (last?.hash && crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 24) !== last.hash) return false;
+    const st = file && fs.statSync(file, { throwIfNoEntry: false });
+    if (!st?.isFile()) return false;
+    // Its branch was merged when the worktree was put away: the work is in the original folder, also
+    // where the merge joined it with other changes to the same file.
+    if (!w.merged) {
+      // This is asked at every look at the list. A file found to be another one is not read again
+      // until it changes.
+      const stamp = `${file}\0${st.size}/${st.mtimeMs}`;
+      if (this.unlike.get(a.id) === stamp) return false;
+      let last;
+      try { last = this.store.index(a.id).files[a.rel]?.at(-1); } catch { return false; }
+      if (last?.hash && crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 24) !== last.hash) {
+        this.unlike.set(a.id, stamp);
+        return false;
+      }
+    }
+    this.unlike.delete(a.id);
     a.cwd = cwd;
     return true;
   }
