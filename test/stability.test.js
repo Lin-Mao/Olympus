@@ -966,3 +966,25 @@ test('a preview page that keeps going elsewhere cannot keep opening the browser'
   assert.equal(go('https://other.example/'), true);
   assert.equal(opened.length, 3);
 });
+
+test('a terminal pouring out output sends it to the window in batches, and a new window gets it once', async (t) => {
+  const { TerminalManager } = require('../src/main/terminals');
+  const terms = new TerminalManager({ get: () => ({}) }, { update() {} });
+  t.after(() => terms.closeAll());
+  const info = await terms.create({ kind: 'shell', cwd: os.tmpdir() });
+  const got = [];
+  terms.on('data', (id, data, at) => { if (id === info.id) got.push({ data, at }); });
+  await sleep(500);
+  got.length = 0;
+  terms.write(info.id, 'i=0; while [ $i -lt 20000 ]; do echo "line $i"; i=$((i+1)); done; echo END-OF-IT\n');
+  await until(() => got.map((g) => g.data).join('').includes('END-OF-IT\r\n'), 15000);
+  assert.ok(got.length < 400, `${got.length} messages for 20,000 lines`);
+  // Everything sent, in order, and nothing twice: the positions say how much came before.
+  for (let i = 1; i < got.length; i++) assert.equal(got[i].at, got[i - 1].at + got[i].data.length);
+  // A window that opens now gets what there is, and only later output after it.
+  terms.write(info.id, 'echo LATER\n');
+  const [restored] = terms.restore();
+  const sentBefore = got.at(-1).at;
+  assert.equal(restored.at, sentBefore, 'what it read was all sent before');
+  await until(() => got.some((g) => g.at > sentBefore && g.data.includes('LATER')) || restored.text.includes('LATER\r\n'), 6000);
+});

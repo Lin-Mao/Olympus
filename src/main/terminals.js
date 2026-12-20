@@ -48,7 +48,11 @@ class TerminalManager extends EventEmitter {
   list() { return [...this.terms.values()].map((t) => t.info); }
 
   // What a new window needs to show the terminals that are there already.
-  restore() { return [...this.terms.values()].map(({ info, cols, rows, text, at }) => ({ info, cols, rows, text, at })); }
+  // Output still gathered for the window goes out first, so a new window does not get it twice.
+  restore() {
+    for (const t of this.terms.values()) t.flush?.();
+    return [...this.terms.values()].map(({ info, cols, rows, text, at }) => ({ info, cols, rows, text, at }));
+  }
 
   // Terminals with something going on: an agent, or a shell that is not just at its prompt. A shell
   // hands the terminal to the command it runs, also when that is a script for the same shell.
@@ -103,15 +107,32 @@ class TerminalManager extends EventEmitter {
     };
     const term = { proc, info, cols, rows, text: '', at: 0 };
     this.terms.set(id, term);
+    // A program that writes without pause (a noisy build, `yes`) sends thousands of pieces a second. They
+    // go to the window together, a few dozen times a second, instead of each as a message of its own.
+    let batch = '';
+    let timer = null;
+    const flush = term.flush = () => {
+      clearTimeout(timer);
+      timer = null;
+      if (!batch || !this.terms.has(id)) { batch = ''; return; }
+      const data = batch;
+      batch = '';
+      this.emit('data', id, data, term.at);
+    };
     proc.onData((data) => {
       if (!this.terms.has(id)) return;
       term.at += data.length;
       term.text += data;
       // Start at a line, so as not to cut a control sequence in half.
       if (term.text.length > KEEP * 2) term.text = term.text.slice(term.text.indexOf('\n', term.text.length - KEEP) + 1).slice(-KEEP);
-      this.emit('data', id, data, term.at);
+      batch += data;
+      // What is typed shows at once; what pours out, every 16 ms or 256 KB.
+      if (batch.length > 262144) flush();
+      else timer ||= setTimeout(flush, batch.length === data.length && data.length < 256 ? 0 : 16);
     });
     proc.onExit(({ exitCode }) => {
+      clearTimeout(timer);
+      flush();   // its last words before it says it ended
       info.exited = true; info.exitCode = exitCode;
       this.emit('exit', id, exitCode);
     });
