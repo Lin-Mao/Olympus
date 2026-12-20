@@ -154,9 +154,28 @@ async function drive(win) {
   assert.equal(await js(`document.querySelector('.reply-box')`), null);
   assert.equal(await js(`document.querySelector('#composer .q-chip .q-src').textContent`), 'notes.md');
   assert.equal(await js(`document.querySelector('#composer .q-chip .q-label').textContent`), 'How does this compare with the other model?');
+  // The file and a little of the passage: enough to tell chips apart. A long reply does not squeeze the passage out.
+  assert.deepEqual(await js(`(() => { const q = document.querySelector('#composer .q-chip .q-quote'); return [q.textContent, q.scrollWidth - q.clientWidth > 12]; })()`), ['DeepSeek-V3', false]);
   await shot('5-quote-chip');
   await js(`document.querySelector('#composer .q-chip .q-x').click()`);
   assert.equal(await js(`document.querySelector('#composer .q-chip')`), null);
+  // A long passage is quoted whole. Past 50,000 characters it is cut, and says so.
+  const longQuote = async (length) => {
+    await inFrame(`(() => { document.querySelector('#long-quote')?.remove(); const p = Object.assign(document.createElement('p'), { id: 'long-quote', textContent: 'x'.repeat(${length}) }); p.style.cssText = 'overflow-wrap:anywhere;height:40px;overflow:hidden'; document.body.prepend(p); scrollTo(0, 0);
+      const rg = document.createRange(); rg.selectNodeContents(p); const s = getSelection(); s.removeAllRanges(); s.addRange(rg); document.dispatchEvent(new MouseEvent('mouseup')); return true; })()`);
+    await waitFor(`document.querySelector('.ask-btn')`);
+    await js(`document.querySelector('#toast').className = ''`);
+    await js(`document.querySelector('.ask-btn').click()`);
+    await waitFor(`document.activeElement?.matches('.reply-box textarea')`);
+    const got = await js(`[document.querySelector('.reply-box .rb-quote').textContent.length, document.querySelector('#toast.show')?.textContent || '']`);
+    await js(`document.querySelector('.reply-box textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    await waitFor(`!document.querySelector('.reply-box')`);
+    return got;
+  };
+  assert.deepEqual(await longQuote(12000), [12000, '']);
+  assert.deepEqual(await longQuote(50010), [50000, 'Only the first 50,000 characters are quoted']);
+  await inFrame(`(() => { document.querySelector('#long-quote').remove(); getSelection().removeAllRanges(); return true; })()`);
+  assert.equal(await js(`document.querySelector('#composer .q-chip')`), null, 'nothing was written: nothing is kept');
   // The code block of the document has a copy button. A real click on it in the frame: the frame may
   // copy then, and what it copies is the code alone. The command is only asked whether it would run,
   // so the clipboard is left as it is: you may be using it.

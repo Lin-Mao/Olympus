@@ -57,6 +57,9 @@ const LINES = {
   quote: '<path stroke="none" fill="currentColor" d="M4 19c2-1.5 3.1-3.4 3-5.5A4 4 0 1 1 11 9c0 5-2.3 8.9-6.1 11.3Zm10 0c2-1.5 3.1-3.4 3-5.5A4 4 0 1 1 21 9c0 5-2.3 8.9-6.1 11.3Z"/>',
 };
 export const uiIcon = (name, cls = '') => `<svg class="ui-ico ${cls}" viewBox="0 0 24 24" aria-hidden="true">${LINES[name]}</svg>`;
+// The most of a selection in a document that is quoted. More than that is a matter for the file itself.
+const QUOTE_MOST = 50000;
+
 export function quoteButton() {
   const button = document.createElement('button');
   button.className = 'ask-btn';
@@ -332,7 +335,10 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
       if (Number.isFinite(x) && Number.isFinite(y) && !frame.classList.contains('loading')) { st().scroll[frame.dataset.place] = { x, y }; save(); }
     } else if (e.data.olympus === 'selection') {
       hideAsk();
-      const text = String(e.data.text || '').trim();
+      // A page in the frame is not ours: it is held to the same length here (bridge.js).
+      const all = String(e.data.text || '');
+      const text = all.slice(0, QUOTE_MOST).trim();
+      const cut = !!e.data.cut || all.length > QUOTE_MOST;
       if (!onAsk || !text || !e.data.rect) return;
       const fr = frame.getBoundingClientRect();
       const r = e.data.rect;
@@ -340,7 +346,12 @@ export function createViewer({ api, el, getTask, onAsk, open, toast, attempt, sa
       askBtn = quoteButton();
       // Where it is on screen, for the reply box. The page scrolls on its own, so this is where it was.
       const at = { left: fr.left + r.x, top: fr.top + r.y, right: fr.left + r.x + r.w, bottom: fr.top + r.y + r.h };
-      askBtn.onclick = () => { const it = current(); hideAsk(); onAsk(text, it, at); };
+      askBtn.onclick = () => {
+        const it = current();
+        hideAsk();
+        onAsk(text, it, at);
+        if (cut) toast(`Only the first ${QUOTE_MOST.toLocaleString('en-US')} characters are quoted`);
+      };
       document.body.appendChild(askBtn);
       const { width, height } = askBtn.getBoundingClientRect();
       const left = fr.left + r.x + (r.w - width) / 2;

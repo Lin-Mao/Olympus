@@ -5,6 +5,8 @@
   if (window.parent === window) return;
   const post = (m) => window.parent.postMessage(m, '*');
   let shown = false;
+  // The most of a selection that is quoted, as in preview.js of the app. `cut` says there was more.
+  const MOST = 50000;
 
   // Links open in your browser. Only for a click: a page that does so by itself could go on forever.
   const open = window.open;
@@ -16,7 +18,7 @@
     if (!text) { if (shown) { shown = false; post({ olympus: 'selection', text: '' }); } return; }
     const r = sel.getRangeAt(0).getBoundingClientRect();
     shown = true;
-    post({ olympus: 'selection', text: text.slice(0, 4000), rect: { x: r.left, y: r.top, w: r.width, h: r.height } });
+    post({ olympus: 'selection', text: text.slice(0, MOST), cut: text.length > MOST, rect: { x: r.left, y: r.top, w: r.width, h: r.height } });
   }
 
   // Keep the reading position when the pane reloads this file.

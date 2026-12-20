@@ -491,9 +491,10 @@ label.field.check > span { display: inline; font-size: 13px; color: var(--text);
 .q-src { flex: none; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent-2); font-weight: 600; }
 .q-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .q-label.q-only { color: var(--text-2); font-style: italic; }
-/* What a reply is to, before it. Both give way when the chip is full, the quote first. */
-.q-quote { flex: 0 2 auto; min-width: 3em; max-width: 13.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
-.q-quote + .q-label { flex: 0 1 auto; min-width: 2.2em; padding-left: 7px; border-left: 1px solid var(--line-strong); font-weight: 550; }
+/* What a reply is to, before it. When the chip is full both give way, the reply more: it is the
+   quote that tells one chip from another. */
+.q-quote { flex: 0 1 auto; min-width: 2em; max-width: 13.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.q-quote + .q-label { flex: 0 3 auto; min-width: 2.2em; padding-left: 7px; border-left: 1px solid var(--line-strong); font-weight: 550; }
 .q-x { flex: none; width: 26px; height: 100%; border: 0; border-left: 1px solid var(--line); background: none; color: var(--text-2); font-size: 15px; cursor: pointer; }
 .q-x:hover { background: var(--bg-4); color: var(--text); }
 .reply-box { position: fixed; z-index: 45; width: min(420px, calc(100vw - 16px)); padding: 10px 12px 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); box-shadow: 0 8px 28px light-dark(#2b234726, #0008); animation: pv-pop .12s ease-out; }

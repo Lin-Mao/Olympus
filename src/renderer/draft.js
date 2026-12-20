@@ -8,6 +8,8 @@
 const joined = (...texts) => texts.map(s => (s || '').trim()).filter(Boolean).join('\n\n');
 const whole = n => Number.isInteger(n) && n >= 0;
 const placed = at => (whole(at?.seq) && whole(at?.n) ? { at: { seq: at.seq, n: at.n } } : {});
+// As much as a tooltip is read.
+const clip = s => (s.length > 600 ? s.slice(0, 600).trimEnd() + '…' : s);
 // On one line, and no longer than a chip can show.
 const brief = s => s.replace(/\s+/g, ' ').trim().slice(0, 200);
 
@@ -86,7 +88,7 @@ export function mountDraft(root, saved, onChange, onEdit, onPoint) {
       // What it replies to comes first: several replies may all say "yes".
       if (replied) open.append(Object.assign(document.createElement('span'), { className: 'q-quote', textContent: brief(chip.text) }));
       open.append(Object.assign(document.createElement('span'), { className: 'q-label' + (replied ? '' : ' q-only'), textContent: brief(label) }));
-      open.title = (chip.source ? chip.source + '\n' : '') + '“' + chip.text.trim() + '”' + (replied ? '\n\n' + chip.reply.trim() : '') + '\n\nClick to edit';
+      open.title = (chip.source ? chip.source + '\n' : '') + '“' + clip(chip.text.trim()) + '”' + (replied ? '\n\n' + clip(chip.reply.trim()) : '') + '\n\nClick to edit';
       open.setAttribute('aria-label', replied ? `Edit reply “${brief(chip.reply).slice(0, 80)}” to “${brief(chip.text).slice(0, 80)}”` : 'Reply to quote: ' + brief(chip.text).slice(0, 80));
       open.onclick = () => onEdit?.(chip, box);
       box.onpointerenter = open.onfocus = () => onPoint?.(chip);
