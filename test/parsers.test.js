@@ -62,3 +62,15 @@ test('SDK messages parse the same way, plus rate-limit events', () => {
   assert.strictEqual(ev.info.utilization, 0.3);
   assert.deepStrictEqual(p.parseEvent({ type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }] } }), [{ kind: 'text', text: 'hi' }]);
 });
+
+test('what a tool was given is kept short in the log, as what it returned is', () => {
+  const { ClaudeParser } = require('../src/main/parsers');
+  const big = 'x'.repeat(300000);
+  const [ev] = new ClaudeParser().parseEvent({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't', name: 'Write',
+    input: { file_path: '/w/big.txt', content: big, edits: Array.from({ length: 80 }, () => ({ old_string: big, new_string: 'y' })) } }] } });
+  assert.equal(ev.summary, '/w/big.txt');
+  assert.equal(ev.detail.file_path, '/w/big.txt');
+  assert.ok(JSON.stringify(ev.detail).length < 120000);
+  assert.match(ev.detail.content, /more characters\)$/);
+  assert.equal(ev.detail.edits.length, 51);
+});

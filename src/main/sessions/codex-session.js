@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const { CodexRpc } = require('./codex-rpc');
 const notesTool = require('./notes-tool');
 const { codexPolicy, codexProfiles, PROFILES } = require('./policy');
-const { clip } = require('../parsers');
+const { clip, clipInput } = require('../parsers');
 
 // The command itself, without the shell it is run with.
 const shellCommand = (s) => {
@@ -60,7 +60,7 @@ class CodexMapper {
     if (method === 'item/started') {
       switch (item.type) {
         case 'commandExecution': return [{ kind: 'tool', id: item.id, name: 'Shell', summary: item.command || '', ...commandActions(item) }];
-        case 'mcpToolCall': return [{ kind: 'tool', id: item.id, name: `${item.server || 'mcp'}.${item.tool || ''}`, summary: '', detail: item.arguments }];
+        case 'mcpToolCall': return [{ kind: 'tool', id: item.id, name: `${item.server || 'mcp'}.${item.tool || ''}`, summary: '', detail: clipInput(item.arguments) }];
         case 'webSearch': return [{ kind: 'tool', id: item.id, name: 'WebSearch', summary: item.query || '' }];
         case 'fileChange': this.changes.set(item.id, item.changes || []); return [];
         default: return [];

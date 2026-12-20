@@ -316,6 +316,8 @@ class ClaudeSession extends EventEmitter {
 
   close() {
     if (this.closed) return;
+    // Claude Code takes a moment to go. Meanwhile this session must not be given another message.
+    this.closing = true;
     this.cancelPending('The conversation was closed.');
     this.input.end();
     try { this.query?.close(); } catch { /* gone */ }

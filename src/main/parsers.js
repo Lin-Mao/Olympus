@@ -24,6 +24,17 @@ function clip(s, n = MAX_RESULT_CHARS) {
   return s.length > n ? s.slice(0, n) + `\n… (${s.length - n} more characters)` : s;
 }
 
+// What a tool was given, for its step in the conversation. A file written or edited comes whole, and
+// can be megabytes: kept short, like what tools return. The log is read again at every start.
+function clipInput(input, depth = 0) {
+  if (!input || typeof input !== 'object' || depth > 4) return input;
+  const entries = Array.isArray(input) ? input.slice(0, 50).map((v, i) => [i, v]) : Object.entries(input);
+  const out = Array.isArray(input) ? [] : {};
+  for (const [k, v] of entries) out[k] = typeof v === 'string' ? clip(v, 2000) : clipInput(v, depth + 1);
+  if (Array.isArray(input) && input.length > 50) out.push(`… (${input.length - 50} more)`);
+  return out;
+}
+
 function toolResultText(content) {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
@@ -80,7 +91,7 @@ class ClaudeParser {
                 items: block.input.todos.map((t) => ({ text: t.content || t.activeForm || '', done: t.status === 'completed', active: t.status === 'in_progress' })),
               });
             } else {
-              out.push({ kind: 'tool', id: block.id, name: block.name, summary: claudeToolSummary(block.name, block.input), detail: block.input });
+              out.push({ kind: 'tool', id: block.id, name: block.name, summary: claudeToolSummary(block.name, block.input), detail: clipInput(block.input) });
             }
           }
         }
@@ -139,4 +150,4 @@ class LineBuffer {
   flush() { if (this.buf.trim()) this.onLine(this.buf); this.buf = ''; }
 }
 
-module.exports = { ClaudeParser, LineBuffer, claudeToolSummary, clip };
+module.exports = { ClaudeParser, LineBuffer, claudeToolSummary, clip, clipInput };

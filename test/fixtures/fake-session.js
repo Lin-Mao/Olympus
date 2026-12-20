@@ -182,6 +182,10 @@ class FakeSession extends EventEmitter {
     setTimeout(() => fn(r), 10);
     return true;
   }
+  cancelPending() {
+    for (const id of this.pending.keys()) this.emit('requestCancelled', id);
+    this.pending.clear();
+  }
   async interrupt() {
     for (const id of this.pending.keys()) this.emit('requestCancelled', id);
     this.pending.clear();

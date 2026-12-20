@@ -26,7 +26,7 @@ const { Shelf } = require('./shelf');
 const { saveUploads, checkUploads, uploadPath, withAttachmentNote, safeName, PREFIX: UPLOADS } = require('./attachments');
 const { folderKeywords, englishKeywords, slugify } = require('./folder-name');
 const { shortTitle, fromMessage, applyTitle } = require('./titles');
-const { writeFileAtomic } = require('./files');
+const { writeFileAtomic, problems } = require('./files');
 
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
@@ -103,6 +103,9 @@ function exchanges(events, limit = Infinity) {
 }
 
 const ACTIVE = new Set(['running', 'waiting', 'stopping']);
+// Agent processes kept for conversations that are not working. Each is a few hundred MB; past this many
+// the one idle longest sleeps at once, as it would after idleMinutes, and the next message wakes it.
+const MAX_IDLE_AGENTS = 4;
 
 function canonical(dir) {
   try { return fs.realpathSync.native(dir); } catch { return path.resolve(dir); }   // native: one spelling on disks that ignore case
@@ -244,7 +247,8 @@ class TaskManager extends EventEmitter {
   load() {
     for (const id of fs.readdirSync(this.dir)) {
       try {
-        const t = JSON.parse(fs.readFileSync(path.join(this.dir, id, 'task.json'), 'utf8'));
+        const t = this.readRecord(id);
+        if (!t) continue;
         if (BUSY.has(t.status)) { t.status = 'stopped'; t.error = 'Olympus was closed while this conversation was working.'; }
         delete t.queuedFor;
         delete t.background;
@@ -288,6 +292,26 @@ class TaskManager extends EventEmitter {
     }
   }
 
+  // A conversation's record, or its last good copy when it was damaged (a crash, a full disk). Without
+  // either it is left out, and you are told, rather than quietly gone from the list.
+  readRecord(id) {
+    const file = path.join(this.dir, id, 'task.json');
+    const parse = (f) => { const t = JSON.parse(fs.readFileSync(f, 'utf8')); if (!t?.id) throw Error('Unexpected contents.'); return t; };
+    try { return parse(file); } catch (err) {
+      if (['ENOENT', 'ENOTDIR'].includes(err.code)) return null;   // not a conversation's folder
+      try {
+        const t = parse(`${file}.bak`);
+        fs.copyFileSync(file, `${file}.damaged-${Date.now()}`);
+        fs.copyFileSync(`${file}.bak`, file);
+        problems.push(`The record of “${t.title || 'a conversation'}” was damaged and was restored from its last good copy.`);
+        return t;
+      } catch {
+        problems.push(`A conversation could not be read and is not in the list. Its folder is kept: ${path.join(this.dir, id)}`);
+        return null;
+      }
+    }
+  }
+
   list() { return [...this.tasks.values()].sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt)); }
   get(id) { return this.tasks.get(id); }
 
@@ -316,7 +340,7 @@ class TaskManager extends EventEmitter {
     task.updatedAt = at;
     task.live = this.live.has(task.id);
     fs.mkdirSync(path.join(this.dir, task.id), { recursive: true });
-    writeFileAtomic(path.join(this.dir, task.id, 'task.json'), JSON.stringify(task, null, 2), { flush });
+    writeFileAtomic(path.join(this.dir, task.id, 'task.json'), JSON.stringify(task, null, 2), { flush, backup: true });
     this.emit('task', task);
   }
 
@@ -827,6 +851,7 @@ class TaskManager extends EventEmitter {
       },
     };
     this.turnInfo.set(task.id, turn);
+    delete task.idleStatus;
     return turn;
   }
 
@@ -1070,7 +1095,7 @@ class TaskManager extends EventEmitter {
     const memoryInstructions = turn.memoryEnabled && prefs.suggest ? suggestionRules : managedMemory ? referenceRules : '';
     // Restarting would end the commands it left running, so new instructions wait until those are done.
     // Another project's session always gets a process of its own.
-    if (cur && !cur.session.closed && cur.managedMemory === managedMemory && cur.projectId === task.projectId &&
+    if (cur && !cur.session.closed && !cur.session.closing && cur.managedMemory === managedMemory && cur.projectId === task.projectId &&
         (cur.session.background || (cur.context === context && cur.memoryInstructions === memoryInstructions && `${cur.closedPaths}` === `${closedPaths}`))) return cur.session;
     if (cur) this.closeSession(task.id);
     const env = await getEnv();
@@ -1165,6 +1190,8 @@ class TaskManager extends EventEmitter {
     });
     on('request', (req) => {
       const t = task(); if (!t) return;
+      // Work left in the background can ask between turns. Once answered, it is as it was before.
+      if (!this.turnInfo.has(id) && t.status !== 'waiting' && t.status !== 'stopping') t.idleStatus = t.status;
       t.openRequests = [...(t.openRequests || []), req.id];
       this.appendEvent(t, { ...req, kind: 'request', requestKind: req.kind });
       if (t.status !== 'stopping') t.status = 'waiting';
@@ -1274,7 +1301,20 @@ class TaskManager extends EventEmitter {
     if (!t || !(t.openRequests || []).includes(requestId)) return;
     t.openRequests = t.openRequests.filter((r) => r !== requestId);
     this.appendEvent(t, { kind: 'request_resolved', id: requestId, decision: response.decision || 'answered', answers: response.answers || null });
-    if (t.status === 'waiting' && !t.openRequests.length) t.status = 'running';
+    if (t.status === 'waiting' && !t.openRequests.length) {
+      if (this.turnInfo.has(id) || !t.idleStatus) t.status = 'running';
+      else {
+        // No turn is going on to end, so nothing else would free the folder, the slot or the queue.
+        t.status = t.idleStatus;
+        delete t.idleStatus;
+        const next = t.status !== 'queued' && this.goesOn(t);
+        this.trySave(t);
+        if (t.status === 'queued') this.kick(id);
+        else { this.scheduleIdle(id); if (next) setTimeout(() => this.kick(id), 50); }
+        this.pumpQueue();
+        return;
+      }
+    }
     this.save(t);
   }
 
@@ -1381,13 +1421,15 @@ class TaskManager extends EventEmitter {
     return true;
   }
 
-  clearIdle(id) { const e = this.live.get(id); if (e) { clearTimeout(e.idleTimer); e.idleTimer = null; } }
+  clearIdle(id) { const e = this.live.get(id); if (e) { clearTimeout(e.idleTimer); e.idleTimer = null; e.idleSince = null; } }
 
   scheduleIdle(id) {
     const e = this.live.get(id);
     if (!e) return;
     clearTimeout(e.idleTimer);
     e.idleTimer = null;
+    e.idleSince = Date.now();
+    this.trimIdle(id);
     const minutes = Math.max(1, Number(this.settings.get().idleMinutes) || 60);
     e.idleTimer = setTimeout(() => {
       const t = this.tasks.get(id);
@@ -1396,6 +1438,14 @@ class TaskManager extends EventEmitter {
       if (e.session.background) this.scheduleIdle(id); else this.closeSession(id);
     }, minutes * 60000);
     if (e.idleTimer.unref) e.idleTimer.unref();
+  }
+
+  // Going through many conversations in an hour would keep a process for each. Not ones at work, asking
+  // for something, or with commands left running in the background.
+  trimIdle(keep) {
+    const idle = [...this.live.entries()].filter(([id, e]) => id !== keep && e.idleSince && !e.closing && !e.session.background
+      && !BUSY.has(this.tasks.get(id)?.status) && !this.turnInfo.has(id)).sort((a, b) => a[1].idleSince - b[1].idleSince);
+    for (const [id] of idle.slice(0, Math.max(0, idle.length + 1 - MAX_IDLE_AGENTS))) this.closeSession(id);
   }
 
   closeSession(id, { keepFolder = false } = {}) {
@@ -1429,6 +1479,11 @@ class TaskManager extends EventEmitter {
     }
     if (!BUSY.has(t.status)) return;
     const e = this.live.get(id);
+    // Asked for something between turns: say no to it, and the conversation is as it was.
+    if (t.status === 'waiting' && !this.turnInfo.has(id) && e && t.idleStatus) {
+      e.session.cancelPending?.('Declined: stopped by the user.');
+      return;
+    }
     t.status = 'stopping';
     // A full disk must not keep Stop from reaching the agent.
     this.trySave(t, Date.now());

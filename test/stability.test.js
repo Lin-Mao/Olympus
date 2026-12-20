@@ -773,3 +773,76 @@ test('Stop reaches the agent on a full disk, and the queue behind it moves on', 
   tm.save = save;
   await until(() => a.status === 'stopped' && b.status === 'done');
 });
+
+test('only a few idle agents are kept, the ones used last, and a sleeping one wakes for the next message', async (t) => {
+  const tm = manager(t);
+  const tasks = [];
+  for (let i = 0; i < 7; i++) {
+    const task = tm.create({ prompt: `hello ${i}` });
+    await until(() => task.status === 'done');
+    tasks.push(task);
+  }
+  assert.ok(tm.live.size <= 4, `${tm.live.size} agents kept`);
+  for (const task of tasks.slice(-4)) assert.ok(tm.live.has(task.id), 'the last ones used stay');
+  // One with commands in the background is not put to sleep.
+  const busy = tasks.at(-1);
+  tm.live.get(busy.id).session.background = ['npm run train'];
+  for (let i = 0; i < 4; i++) { const x = tm.create({ prompt: `more ${i}` }); await until(() => x.status === 'done'); }
+  assert.ok(tm.live.has(busy.id));
+  tm.live.get(busy.id).session.background = null;
+  // The first one slept; it answers again.
+  tm.send(tasks[0].id, 'are you still there');
+  await until(() => tasks[0].status === 'done' && tm.events(tasks[0].id).some((e) => e.text === 'Reply to: are you still there'));
+});
+
+test('a damaged conversation record comes back from its last good copy, or is reported', async (t) => {
+  const tm = manager(t);
+  const a = tm.create({ prompt: 'keep me' });
+  await until(() => a.status === 'done');
+  tm.update(a.id, { title: 'Kept title' });
+  tm.save(a);
+  const b = tm.create({ prompt: 'and me' });
+  await until(() => b.status === 'done');
+  tm.stopAll();
+  const files = require('../src/main/files');
+  const before = files.problems.length;
+  fs.writeFileSync(path.join(tm.dir, a.id, 'task.json'), '{"id": "trunc');           // torn by a crash
+  fs.writeFileSync(path.join(tm.dir, b.id, 'task.json'), '');
+  fs.rmSync(path.join(tm.dir, b.id, 'task.json.bak'), { force: true });           // and no copy either
+  fs.writeFileSync(path.join(tm.dir, '.DS_Store'), 'x');
+  const again = tm.load ? tm.load() : null;
+  assert.ok(again.tasks.has(a.id), 'restored');
+  assert.equal(again.tasks.get(a.id).title, 'Kept title');
+  assert.ok(!again.tasks.has(b.id));
+  const said = files.problems.slice(before);
+  assert.equal(said.length, 2);
+  assert.match(said[0] + said[1], /Kept title.*restored|restored.*Kept title/s);
+  assert.match(said.join(' '), /could not be read/);
+  assert.ok(fs.existsSync(path.join(tm.dir, b.id, 'events.jsonl')), 'its folder is kept');
+  again.stopAll();
+});
+
+test('a request between turns, from work in the background, leaves the conversation as it was once answered', async (t) => {
+  const tm = manager(t, { maxParallel: 1 });
+  const a = tm.create({ prompt: 'one' });
+  await until(() => a.status === 'done');
+  const s = last();
+  // A background agent of Claude's asks to run something, with no turn of yours going on.
+  s.pending.set('r1', async () => {});
+  s.emit('request', { id: 'r1', kind: 'approval', tool: 'Bash', summary: 'rm -rf build', detail: { command: 'rm -rf build' } });
+  await until(() => a.status === 'waiting');
+  tm.send(a.id, 'written meanwhile');
+  const b = tm.create({ prompt: 'another' });
+  await until(() => b.status === 'queued');
+  tm.respond(a.id, 'r1', { decision: 'allow' });
+  // Not 'running' with no turn to end: the message written meanwhile goes, and the other one gets its turn.
+  await until(() => a.status === 'done' && !a.pending.length && b.status === 'done');
+  assert.ok(s.sent.includes('written meanwhile'));
+  // Stop on such a request says no to it, and nothing waits 15 seconds.
+  s.pending.set('r2', async () => {});
+  s.emit('request', { id: 'r2', kind: 'approval', tool: 'Bash', summary: 'make', detail: { command: 'make' } });
+  await until(() => a.status === 'waiting');
+  await tm.stop(a.id);
+  await until(() => a.status === 'done' && !a.openRequests.length);
+  assert.equal(tm.live.get(a.id)?.session, s, 'the agent goes on');
+});

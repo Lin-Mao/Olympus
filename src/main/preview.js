@@ -224,13 +224,30 @@ async function exportPdf(win, { tasks, artifacts }, id, rel, v) {
     fs.copyFileSync(src, r.filePath);
     return r.filePath;
   }
-  const w = new BrowserWindow({ show: false, width: 1100, height: 1400, webPreferences: { sandbox: true, contextIsolation: true } });
+  // The page is the agent's, here in a window of its own: no windows of its own, no dialogs, no going
+  // elsewhere, no sound, and not for ever. A page that opened a window would put it in front of you.
+  const w = new BrowserWindow({
+    show: false, width: 1100, height: 1400, focusable: false, skipTaskbar: true,
+    webPreferences: { sandbox: true, contextIsolation: true, disableDialogs: true },
+  });
+  let timer;
   try {
-    await w.loadURL(previewUrl(id, rel, kind, v));
-    await new Promise((res) => setTimeout(res, 1500)); // let scripts, math and diagrams finish
-    const data = await w.webContents.printToPDF({ printBackground: true, pageSize: 'A4', margins: { marginType: 'default' } });
+    w.webContents.setAudioMuted(true);
+    w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    const url = previewUrl(id, rel, kind, v);
+    w.webContents.on('will-navigate', (e) => { if (e.url !== url) e.preventDefault(); });
+    guardFrames(w.webContents, () => {});
+    const work = async () => {
+      await w.loadURL(url);
+      await new Promise((res) => setTimeout(res, 1500)); // let scripts, math and diagrams finish
+      return w.webContents.printToPDF({ printBackground: true, pageSize: 'A4', margins: { marginType: 'default' } });
+    };
+    const data = await Promise.race([work(), new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('The page took too long to turn into a PDF.')), 60000);
+    })]);
     fs.writeFileSync(r.filePath, data);
   } finally {
+    clearTimeout(timer);
     w.destroy();
   }
   return r.filePath;
