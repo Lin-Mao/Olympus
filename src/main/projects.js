@@ -121,7 +121,7 @@ class Projects {
 
   save(input) {
     const old = this.get(input.id);
-    const name = input.name?.trim();
+    const name = require('./titles').plainTitle(input.name);
     if (!name || name.length > 100) throw new Error('Enter a project name of up to 100 characters.');
     if (this.items.some((p) => p.id !== old?.id && p.name.toLowerCase() === name.toLowerCase())) {
       throw new Error('A project with that name already exists.');

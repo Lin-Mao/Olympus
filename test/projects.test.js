@@ -74,6 +74,12 @@ test('legacy chat and agent records load in Recents and keep their session ids',
   }
 });
 
+test('a project name of invisible marks is refused, and such marks are taken out of a name', (t) => {
+  const { tm, cwd } = setup(t);
+  assert.throws(() => tm.projects.save({ name: '\u200B\u2066', cwd }), /project name/);
+  assert.equal(tm.projects.save({ name: ' Re\u202Eport\n', cwd }).name, 'Report');
+});
+
 test('project color stays local, survives edits and reordering, and defaults safely for older or unknown settings', (t) => {
   const { tm, cwd, dir } = setup(t);
   const p = tm.projects.save({ name: 'Notes', pinned: true, cwd, instructions: 'Answer in Chinese' });
