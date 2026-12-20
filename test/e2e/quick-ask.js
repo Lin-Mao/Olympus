@@ -132,6 +132,18 @@ app.once('browser-window-created', (_e, win) => {
     await ask('what about lift?');
     await wait("ask.querySelectorAll('.md').length===2");
     assert.match(await js("return ask.querySelector('.md:last-child').innerText"), /quick web lookup/);
+    // A code block in an answer has its copy button here too, in front of the dialog and not behind it.
+    await js(`const md = ask.querySelector('.md:last-child'); md.insertAdjacentHTML('beforeend', '<pre class="code" data-lang="sh"><code>brew install lift</code></pre>');
+      window.quickCopied = []; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { window.quickCopied.push(t); } } });
+      const pre = md.querySelector('pre.code'); pre.scrollIntoView({ block: 'center' }); pre.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));`);
+    await wait("$('.code-copy:not([hidden])')");
+    assert.deepEqual(await js(`const b = $('.code-copy'), r = b.getBoundingClientRect(), p = ask.querySelector('pre.code').getBoundingClientRect();
+      return [ask.contains(b), document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.code-copy') === b, r.top >= p.top && r.right <= p.right];`), [true, true, true]);
+    await js("$('.code-copy').click()");
+    await wait("window.quickCopied.length === 1 && $('.code-copy.done')");
+    assert.deepEqual(await js('return window.quickCopied'), ['brew install lift']);
+    await js("ask.querySelector('pre.code').remove(); ask.querySelector('textarea').dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))");
+    assert.equal(await js("return $('.code-copy:not([hidden])')"), null);
     nativeTheme.themeSource = 'dark';
     await shot('follow-up');
     await js("type('#quick-ask textarea','next draft'); $('#quick-ask [data-save]').click()");

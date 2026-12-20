@@ -252,6 +252,12 @@ label.field > span { display: block; font-size: 12px; color: var(--text-2); marg
 .md code { font-family: var(--mono); font-size: 12px; background: var(--bg-3); padding: 1px 5px; border-radius: 4px; }
 .md pre.code { background: var(--bg-code); border: 1px solid var(--line); border-radius: 7px; padding: 10px 12px; overflow-x: auto; }
 .md pre.code code { background: none; padding: 0; }
+/* The copy button of the code block the pointer is on (code-copy.js). */
+.code-copy { position: fixed; z-index: 30; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-2); color: var(--text-2); cursor: pointer; }
+.code-copy[hidden] { display: none; }
+.code-copy:hover { color: var(--text); border-color: var(--line-strong); }
+.code-copy.done, .code-copy.done:hover { color: var(--ok); }
+.code-copy .ui-ico { width: 14px; height: 14px; }
 /* A diagram where the agent wrote it (diagrams.js). */
 .figure { position: relative; margin: .2em 0 1em; border: 1px solid var(--line); border-radius: 10px; }
 .figure:is(:hover, :focus-within) { border-color: var(--line-strong); }

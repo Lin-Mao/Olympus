@@ -157,6 +157,50 @@ async function drive(win) {
   await shot('5-quote-chip');
   await js(`document.querySelector('#composer .q-chip .q-x').click()`);
   assert.equal(await js(`document.querySelector('#composer .q-chip')`), null);
+  // The code block of the document has a copy button. A real click on it in the frame: the frame may
+  // copy then, and what it copies is the code alone. The command is only asked whether it would run,
+  // so the clipboard is left as it is: you may be using it.
+  wc.debugger.attach('1.3');
+  const cdp = (method, params) => wc.debugger.sendCommand(method, params);
+  await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });   // as if the window were in front
+  const spot = JSON.parse(await frame().executeJavaScript(`(() => {
+    window.copies = [];
+    window.realCopy = document.execCommand;
+    document.execCommand = (name) => { const ok = document.queryCommandEnabled(name); window.copies.push([name, document.activeElement.value, ok]); return ok; };
+    getSelection().selectAllChildren(document.querySelector('h1'));
+    const b = document.querySelector('.code-wrap .copy-code');
+    b.scrollIntoView({ block: 'center' });
+    const r = b.getBoundingClientRect();
+    return JSON.stringify([r.left + r.width / 2, r.top + r.height / 2, getComputedStyle(b).opacity]);
+  })()`));
+  assert.equal(spot[2], '0', 'not shown until the pointer is on the block');
+  const origin = await js(`(() => { const r = document.querySelector('.pv-frame iframe[id]').getBoundingClientRect(); return [r.left, r.top]; })()`);
+  const [x, y] = [origin[0] + spot[0], origin[1] + spot[1]];
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+  await sleep(150);
+  assert.equal(await frame().executeJavaScript(`getComputedStyle(document.querySelector('.code-wrap .copy-code')).opacity`), '1');
+  await shot('5-doc-copy');
+  for (const type of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+  await sleep(200);
+  r.docCopy = JSON.parse(await frame().executeJavaScript(`(() => {
+    const b = document.querySelector('.code-wrap .copy-code');
+    const first = [b.classList.contains('done'), b.title, getSelection().toString()];
+    document.execCommand = () => false;
+    b.click();
+    const second = [b.classList.contains('failed'), b.classList.contains('done')];
+    document.execCommand = window.realCopy;
+    getSelection().removeAllRanges();
+    document.dispatchEvent(new MouseEvent('mouseup'));
+    return JSON.stringify({ copies: window.copies, first, second, fields: document.querySelectorAll('textarea').length });
+  })()`));
+  assert.deepEqual(r.docCopy, {
+    copies: [['copy', 'def route(x):\n    return topk(gate(x), k=2)', true]],
+    first: [true, 'Copied', 'MoE notes'], second: [true, false], fields: 0,
+  });
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
+  await cdp('Emulation.setFocusEmulationEnabled', { enabled: false });
+  wc.debugger.detach();
+  await waitFor(`!document.querySelector('.ask-btn')`);
   // A link inside the Markdown opens the CSV in the pane.
   await inFrame(`(() => { [...document.querySelectorAll('a')].find(a => a.textContent === 'the data').click(); return true; })()`);
   r.csv = await inFrame(`document.querySelectorAll('table.grid tbody tr').length === 2 && [...document.querySelectorAll('table.grid th')].map(t => t.textContent).join('|') + ' / ' + document.querySelector('table.grid tbody td:nth-child(2)').textContent`);
@@ -323,6 +367,43 @@ async function drive(win) {
   await js(`document.querySelector('[data-session="${chatId}"] .session-open').click()`);
   await waitFor(`document.querySelector('#composer .q-chip .q-label')?.textContent === 'Left open'`);
   await js(`document.querySelector('#composer .q-chip .q-x').click()`);
+
+  // A code block in a reply: the copy button comes to the block the pointer is on, and copies the code alone.
+  await js(`(() => { window.copiedCode = []; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { window.copiedCode.push(t); } } }); })()`);
+  await say('show code\n```js\nconst a = 1;\n  b();\n```\nand a second\n```sh\nnpm test\n```');
+  await waitFor(`document.querySelectorAll('#chat-timeline .ev.text:last-of-type pre.code, #chat-timeline .ev.text pre.code').length >= 2`);
+  await idle();
+  const block = (n) => `[...document.querySelectorAll('#chat-timeline pre.code')].filter(p => !p.hidden).at(${n})`;
+  assert.equal(await js(`document.querySelector('.code-copy:not([hidden])')`), null, 'nothing until the pointer is on a block');
+  const hover = (n) => js(`(() => { const p = ${block(n)}; p.scrollIntoView({ block: 'center' }); (p.querySelector('code') || p).dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); })()`);
+  await hover(-2);
+  await waitFor(`document.querySelector('.code-copy:not([hidden])')`);
+  r.copyAt = await js(`(() => { const b = document.querySelector('.code-copy').getBoundingClientRect(), p = ${block(-2)}.getBoundingClientRect(); return [Math.round(p.right - b.right), Math.round(b.top - p.top), b.bottom <= p.bottom]; })()`);
+  assert.ok(r.copyAt[0] >= 4 && r.copyAt[0] <= 10 && r.copyAt[1] >= 4 && r.copyAt[1] <= 10 && r.copyAt[2], String(r.copyAt));
+  await shot('9-code-copy');
+  await js(`document.querySelector('.code-copy').click()`);
+  await waitFor(`document.querySelector('.code-copy.done')`);
+  await shot('9-code-copied');
+  await hover(-1);
+  assert.equal(await js(`document.querySelector('.code-copy').classList.contains('done')`), false, 'another block starts afresh');
+  await js(`document.querySelector('.code-copy').click()`);
+  await waitFor(`window.copiedCode.length === 2`);
+  assert.deepEqual(await js(`window.copiedCode`), ['const a = 1;\n  b();', 'npm test']);
+  // It follows the block when the conversation scrolls, and goes when the pointer leaves.
+  await js(`(() => { const l = document.querySelector('#chat-timeline'); l.scrollTop -= 30; })()`);
+  await sleep(120);
+  r.copyFollows = await js(`(() => { const b = document.querySelector('.code-copy').getBoundingClientRect(), p = ${block(-1)}.getBoundingClientRect(); return Math.round(b.top - p.top); })()`);
+  assert.ok(r.copyFollows >= 4 && r.copyFollows <= 10, String(r.copyFollows));
+  await js(`document.querySelector('.chat-head').dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))`);
+  assert.equal(await js(`document.querySelector('.code-copy:not([hidden])')`), null);
+  // The code of a diagram, once shown: beside the figure's own buttons, not on top of them.
+  if (await js(`!!document.querySelector('#chat-timeline .figure [data-code]')`)) {
+    await js(`(() => { const f = document.querySelector('#chat-timeline .figure'); f.scrollIntoView({ block: 'center' }); f.querySelector('[data-code]').click(); f.querySelector('pre.code').dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); })()`);
+    await waitFor(`document.querySelector('.code-copy:not([hidden])')`);
+    assert.ok(await js(`(() => { const b = document.querySelector('.code-copy').getBoundingClientRect(), t = document.querySelector('#chat-timeline .figure .figure-tools').getBoundingClientRect(); return b.right <= t.left; })()`));
+    await js(`document.querySelector('#chat-timeline .figure [data-code]').click()`);
+  }
+  await js(`document.querySelector('.chat-head').dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))`);
 
   // 6. Export the Markdown document as PDF.
   await js(`[...document.querySelectorAll('#chat-timeline .artifact-card')].find(c => c.querySelector('.art-name')?.textContent === 'notes.md').click()`);

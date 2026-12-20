@@ -55,6 +55,53 @@
     });
   }
 
+  // ---------- code blocks: a button to copy one ----------
+  const ICON = {
+    copy: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6A2.5 2.5 0 0 0 13 3.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></svg>',
+    check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+  };
+  const COPY_BUTTON = `<button class="copy-code" type="button" title="Copy code" aria-label="Copy code">${ICON.copy}</button>`;
+
+  // This frame may not use the clipboard on its own. A copy that follows a click in it is allowed, as on
+  // any web page, so the text goes through a field that is selected for a moment. The click must reach
+  // the frame as it is: one that is kept from taking the keyboard may not copy.
+  function copyText(text) {
+    const sel = getSelection();
+    const ranges = Array.from({ length: sel.rangeCount }, (_, i) => sel.getRangeAt(i));
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.readOnly = true;
+    field.style.cssText = 'position:fixed;top:0;left:-9999px;opacity:0';
+    document.body.append(field);
+    field.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { /* not allowed here */ }
+    field.remove();
+    sel.removeAllRanges();   // what was selected in the document is selected again
+    for (const r of ranges) sel.addRange(r);
+    return ok;
+  }
+
+  function copyButtons() {
+    root.addEventListener('click', (e) => {
+      const b = e.target.closest('.copy-code');
+      if (!b) return;
+      const ok = copyText(b.previousElementSibling.textContent.replace(/\n$/, ''));
+      b.innerHTML = ok ? ICON.check : ICON.copy;
+      b.title = ok ? 'Copied' : 'Could not copy. Select the code and copy it.';
+      b.setAttribute('aria-label', b.title);
+      b.classList.toggle('done', ok);
+      b.classList.toggle('failed', !ok);
+      clearTimeout(b.timer);
+      b.timer = setTimeout(() => {
+        b.innerHTML = ICON.copy;
+        b.title = 'Copy code';
+        b.setAttribute('aria-label', b.title);
+        b.classList.remove('done', 'failed');
+      }, ok ? 1200 : 4000);
+    });
+  }
+
   // ---------- Markdown ----------
   function math(tex, display) {
     try { return katex.renderToString(tex, { displayMode: display, throwOnError: false, output: 'htmlAndMathml' }); }
@@ -88,12 +135,13 @@
         code({ text, lang }) {
           const l = (lang || '').split(/\s/)[0].toLowerCase();
           if (l === 'mermaid') return `<div class="mermaid">${esc(text)}</div>`;
-          return `<pre><code class="hljs">${highlight(text, LANG[l] || l)}</code></pre>`;
+          return `<div class="code-wrap"><pre><code class="hljs">${highlight(text, LANG[l] || l)}</code></pre>${COPY_BUTTON}</div>`;
         },
       },
     });
     root.className = 'doc';
     root.innerHTML = marked.parse(src.text);
+    copyButtons();
     renderMermaid([...root.querySelectorAll('.mermaid')]);
   }
 

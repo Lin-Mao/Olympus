@@ -16,6 +16,7 @@ import { createDraftStorage } from './draft-storage.js';
 import { showImagePreview } from './image-preview.js';
 import { mountSessionTokens, tokensText } from './session-tokens.js';
 import { quoteSelection } from './quote.js';
+import { mountCodeCopy } from './code-copy.js';
 import { createSteps } from './steps.js';
 import { createFind } from './find.js';
 import { showDiagrams } from './diagrams.js';
@@ -535,6 +536,7 @@ const workspace = createWorkspace({
   draft: pid => state.newSessions.get(pid) || makeDraft(pid), resetEmptyDraft,
 });
 quoteSelection();
+mountCodeCopy({ toast });
 
 function selectConv(id, found) {
   workspace.select(id, id === 'new' ? state.newConv.projectId : state.tasks.get(id)?.projectId, undefined, found);
