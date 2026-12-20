@@ -660,3 +660,116 @@ test('a closed terminal whose program ignores the hangup does not stay behind', 
   await until(() => !alive(), 6000);
 });
 
+
+test('closed terminals give back their pseudo-terminals, and open ones keep working', { skip: process.platform !== 'darwin' }, async (t) => {
+  const { TerminalManager } = require('../src/main/terminals');
+  const { execFileSync } = require('child_process');
+  const terms = new TerminalManager({ get: () => ({}) }, { update() {} });
+  t.after(() => terms.closeAll());
+  // The Mac has 511 of them for all apps together.
+  const held = () => execFileSync('lsof', ['-p', String(process.pid)], { encoding: 'utf8' }).split('\n').filter((l) => /\/dev\/ptmx|\/dev\/ttys|revoked/.test(l)).length;
+  const before = held();
+  const kept = await terms.create({ kind: 'shell', cwd: os.tmpdir() });
+  let out = '';
+  terms.on('data', (id, data) => { if (id === kept.id) out += data; });
+  for (let i = 0; i < 4; i++) {
+    const info = await terms.create({ kind: 'shell', cwd: os.tmpdir() });
+    terms.close(info.id);
+  }
+  await until(() => held() <= before + 1, 6000);   // only the one still open
+  terms.write(kept.id, 'echo still-$((40+2))\n');
+  await until(() => out.includes('still-42'), 6000);
+  terms.close(kept.id);
+  await until(() => held() <= before, 6000);
+});
+
+test('what Stop held stays held when the agent goes on by itself, and Send now sends only the one', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'slow one' });
+  await working(task);
+  tm.send(task.id, 'first held');
+  tm.send(task.id, 'second held');
+  await tm.stop(task.id);
+  await until(() => task.status === 'stopped');
+  assert.ok(task.heldAt);
+  const s = last();
+  // Claude carries on after a background command ended, with nobody asking.
+  s.emit('turnStart');
+  await until(() => task.status === 'running');
+  s.emit('turnEnd', { isError: false });
+  await until(() => task.status === 'done');
+  await sleep(150);
+  assert.deepEqual(task.pending.map((p) => p.text), ['first held', 'second held']);
+  assert.ok(!s.sent.includes('first held'));
+  // Send now: that one, and the other stays.
+  tm.sendPendingNow(task.id, task.pending[1].id);
+  await until(() => s.sent.includes('second held') && task.status === 'done');
+  await sleep(150);
+  assert.deepEqual(task.pending.map((p) => p.text), ['first held']);
+  // A new message lets the rest go, in order.
+  tm.send(task.id, 'new words');
+  await until(() => s.sent.includes('new words') && task.status === 'done');
+  assert.deepEqual(s.sent.slice(-2), ['first held', 'new words']);
+  assert.equal(task.heldAt, undefined);
+});
+
+test('a message the agent never got goes back to the queue, held, also when Codex refuses the turn', async (t) => {
+  let refuse = false;
+  const tm = manager(t, { setup: (s) => {
+    if (refuse) s.send = async () => { throw new Error('turn/start timed out'); };
+  } });
+  // The agent does not start.
+  const a = tm.create({ prompt: 'hello there' });
+  const s = last();
+  await until(() => a.status === 'done');
+  tm.closeSession(a.id);
+  refuse = true;
+  tm.send(a.id, 'are you there');
+  await until(() => a.status === 'failed');
+  assert.deepEqual(a.pending.map((p) => p.text), ['are you there']);
+  assert.ok(a.heldAt);
+  assert.match(texts(tm, a.id, 'note').at(-1), /did not reach the agent/);
+  assert.ok(!s.sent.includes('are you there'));
+  // It waits for you: nothing goes out on its own.
+  await sleep(150);
+  assert.equal(a.status, 'failed');
+  refuse = false;
+  tm.closeSession(a.id);
+  tm.send(a.id, 'and now');
+  await until(() => a.status === 'done' && !a.pending.length);
+  assert.deepEqual(last().sent, ['are you there', 'and now']);
+});
+
+test('a line that could not be finished on a full disk does not swallow the next one', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'one' });
+  await until(() => task.status === 'done');
+  const file = path.join(tm.dir, task.id, 'events.jsonl');
+  const append = fs.appendFileSync;
+  t.mock.method(fs, 'appendFileSync', (f, text, ...rest) => {
+    if (f === file && text.includes('torn')) { append(f, text.slice(0, 10)); throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); }
+    return append(f, text, ...rest);
+  });
+  assert.throws(() => tm.appendEvent(task, { kind: 'note', text: 'torn' }), /ENOSPC/);
+  tm.appendEvent(task, { kind: 'note', text: 'after the disk had room again' });
+  t.mock.restoreAll();
+  assert.equal(tm.events(task.id).at(-1).text, 'after the disk had room again');
+  const seqs = tm.events(task.id).map((e) => e.seq);
+  assert.equal(new Set(seqs).size, seqs.length);
+});
+
+test('Stop reaches the agent on a full disk, and the queue behind it moves on', async (t) => {
+  const tm = manager(t, { maxParallel: 1 });
+  const a = tm.create({ prompt: 'slow one' });
+  await working(a);
+  const b = tm.create({ prompt: 'two' });
+  await until(() => b.status === 'queued');
+  const s = last();
+  const save = tm.save.bind(tm);
+  t.mock.method(console, 'error', () => {});
+  tm.save = (task, ...rest) => { if (task === a) throw new Error('ENOSPC'); return save(task, ...rest); };
+  await tm.stop(a.id);
+  assert.ok(s.turn.stopped, 'the agent was told to stop');
+  tm.save = save;
+  await until(() => a.status === 'stopped' && b.status === 'done');
+});

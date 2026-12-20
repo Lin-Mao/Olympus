@@ -320,6 +320,14 @@ class TaskManager extends EventEmitter {
     this.emit('task', task);
   }
 
+  // Where an error to write must not stop what comes next (Stop, the queue): say so and go on.
+  trySave(task, at) {
+    try { this.save(task, at); } catch (err) { console.error('task:', err.message); this.emit('task', task); }
+  }
+  tryAppend(task, ev) {
+    try { this.appendEvent(task, ev); } catch (err) { console.error('task:', err.message); }
+  }
+
   setCard(id, card, decision) {
     const t = this.must(id);
     if (card && card.turn !== t.turns) return null;
@@ -336,7 +344,12 @@ class TaskManager extends EventEmitter {
     task.seq = (task.seq || 0) + 1;
     ev.seq = task.seq;   // lets the UI drop events it already has
     const separator = this.missingNewline.has(task.id) ? '\n' : '';
-    fs.appendFileSync(path.join(this.dir, task.id, 'events.jsonl'), separator + JSON.stringify(ev) + '\n');
+    try { fs.appendFileSync(path.join(this.dir, task.id, 'events.jsonl'), separator + JSON.stringify(ev) + '\n'); } catch (err) {
+      // Part of the line may be on the disk. The next one must start on a line of its own.
+      this.missingNewline.add(task.id);
+      task.seq -= 1;
+      throw err;
+    }
     const at = messageEventTime(ev);
     if (at) task.lastMessageAt = Math.max(task.lastMessageAt || 0, at);
     this.missingNewline.delete(task.id);
@@ -601,12 +614,16 @@ class TaskManager extends EventEmitter {
   enqueue(task, message) {
     const msg = { id: crypto.randomUUID(), ...message, t: Date.now() };
     const before = task.lastMessageAt;
+    const held = task.heldAt;
     task.pending.push(msg);
     task.lastMessageAt = msg.t;
+    // Writing again after Stop or an error lets what was held go out too, in order.
+    delete task.heldAt;
     try { this.save(task, msg.t); } catch (err) {
       // Not kept, so it must not go out either: the message box still has it.
       task.pending = task.pending.filter((p) => p !== msg);
       task.lastMessageAt = before;
+      if (held) task.heldAt = held;
       throw err;
     }
     if (!BUSY.has(task.status)) this.kick(task.id);
@@ -654,6 +671,7 @@ class TaskManager extends EventEmitter {
     const msg = task.pending.find((p) => p.id === pendingId);
     if (!msg) throw new Error('This message was sent already.');
     task.pending = task.pending.filter((p) => p.id !== pendingId);
+    if (!task.pending.length) delete task.heldAt;
     if (!task.pending.length && task.status === 'queued') {
       this.reporting.delete(id);
       this.queue = this.queue.filter((taskId) => taskId !== id);
@@ -669,12 +687,15 @@ class TaskManager extends EventEmitter {
     return { text: msg.text, files, memory: msg.memory };
   }
 
-  // Send one queued message now (only when the agent is not busy, e.g. after Stop).
+  // Send one queued message now (only when the agent is not busy, e.g. after Stop). Only that one: the
+  // others stay held until you send them or write a new message.
   sendPendingNow(id, pendingId) {
     const task = this.must(id);
     if (BUSY.has(task.status)) throw new Error('Wait until the agent is done; queued messages go out in order.');
     const i = task.pending.findIndex((p) => p.id === pendingId);
+    if (i < 0) throw new Error('This message was sent already.');
     if (i > 0) task.pending.unshift(...task.pending.splice(i, 1));
+    if (task.pending.length > 1) task.heldAt ||= Date.now();
     this.kick(id);
   }
 
@@ -746,7 +767,7 @@ class TaskManager extends EventEmitter {
     }
     this.queue = this.queue.filter((q) => q !== id);
     delete task.queuedFor;
-    this.runTurn(task).catch((err) => this.failTurn(task, err.message || String(err)));
+    this.runTurn(task).catch((err) => this.failTurn(task, err.message || String(err), err.unsent));
   }
 
   // Commands Codex left running are over. It does not go on by itself, as Claude does, so give it a turn
@@ -786,7 +807,11 @@ class TaskManager extends EventEmitter {
     const turn = this.newTurn(task, msg.text);
     turn.starting = true;
     turn.ready = this.startTurn(task, turn, msg);
-    await turn.ready;
+    try { await turn.ready; } catch (err) {
+      // It never reached the agent, so it goes back to the queue rather than counting as sent.
+      if (!msg.auto && !turn.sent) err.unsent = msg;
+      throw err;
+    }
   }
 
   newTurn(task, userText) {
@@ -860,6 +885,7 @@ class TaskManager extends EventEmitter {
     turn.access = plan && { index: plan.next, receipt: { refs: plan.refs, tokens: plan.tokens, turn: task.turns } };
     try {
       await (steer ? session.steer(text) : session.send(text));
+      if (!steer) turn.sent = true;
       if (!steer && this.live.get(task.id) === entry) { delete task.quickAskPending; delete task.replayPending; }
       if (finished.length) task.finished = (task.finished || []).filter((c) => !finished.includes(c));
       if (!task.finished?.length) delete task.finished;
@@ -982,14 +1008,19 @@ class TaskManager extends EventEmitter {
 
   inlineArtifact(id, kind, content) { this.must(id); return this.artifacts.inline(id, kind, content); }
 
-  failTurn(task, message) {
+  // unsent: the message of this turn, when the agent never received it.
+  failTurn(task, message, unsent) {
     if (this.tasks.get(task.id) !== task) return;
     this.turnInfo.delete(task.id);
     task.status = 'failed';
     task.error = message;
+    if (unsent && !task.pending.includes(unsent)) task.pending.unshift(unsent);
+    // What waits goes out when you say so, not on its own after an error.
+    if (task.pending.length) task.heldAt ||= Date.now();
     // Whatever went wrong can also keep this from being written. The session must not stay busy for it.
     try {
       this.appendEvent(task, { kind: 'error', text: message });
+      if (unsent) this.appendEvent(task, { kind: 'note', text: 'Your message did not reach the agent. It is back in the queue, to send again when you are ready.', keep: true });
       this.save(task);
     } catch (err) {
       console.error('task:', err.message);
@@ -1183,7 +1214,7 @@ class TaskManager extends EventEmitter {
       }
       // The CLI deletes old transcripts. Go on from our own copy of the conversation.
       if (isError && turn?.msg && t.status === 'running' && this.lostTranscript(t, text)) {
-        turn.ready = this.startTurn(t, turn, turn.msg).catch((err) => this.failTurn(t, err.message || String(err)));
+        turn.ready = this.startTurn(t, turn, turn.msg).catch((err) => this.failTurn(t, err.message || String(err), turn.msg.auto ? null : turn.msg));
         return;
       }
       t.openRequests = [];
@@ -1208,9 +1239,10 @@ class TaskManager extends EventEmitter {
           !entry.session.background && !t.finished?.length && this.isAway()) {
         t.unreadReply = t.seq;
       }
+      const next = this.goesOn(t, stoppedAt);
       try { this.save(t, Date.now(), { flush: true }); } catch (err) { console.error('task:', err.message); this.emit('task', t); }
       if (t.status === 'done' || t.status === 'failed') this.emit('attention', t, t.status);
-      if (this.goesOn(t, stoppedAt)) setTimeout(() => this.kick(id), 50);
+      if (next) setTimeout(() => this.kick(id), 50);
       else {
         this.scheduleIdle(id);
         if (t.status === 'done' && t.finished?.length) setTimeout(() => this.report(id), 50);
@@ -1326,10 +1358,13 @@ class TaskManager extends EventEmitter {
     return t;
   }
 
-  // After a turn: the next message goes out by itself. Not after Stop or an error, unless you wrote it
-  // after pressing Stop.
+  // After a turn: the next message goes out by itself. Stop and an error hold what is waiting, unless you
+  // wrote it after pressing Stop. Held messages stay held through turns the agent takes on its own (Claude
+  // going on after a background command) and through Send now, which sends only the one.
   goesOn(t, stoppedAt) {
-    return !!t.pending.length && (t.status === 'done' || (t.status === 'stopped' && !!stoppedAt && t.pending.at(-1).t > stoppedAt));
+    if (!t.pending.length) { delete t.heldAt; return false; }
+    if (t.status === 'failed' || (t.status === 'stopped' && !(stoppedAt && t.pending.at(-1).t > stoppedAt))) t.heldAt ||= Date.now();
+    return !t.heldAt && (t.status === 'done' || t.status === 'stopped');
   }
 
   // The CLI no longer has this conversation (Claude Code deletes transcripts after some weeks). Olympus
@@ -1387,20 +1422,30 @@ class TaskManager extends EventEmitter {
       this.queue = this.queue.filter((q) => q !== id);
       delete t.queuedFor;
       t.status = 'stopped';
-      this.save(t);
+      if (t.pending.length) t.heldAt = Date.now();
       this.scheduleIdle(id);
+      this.trySave(t);
       return;
     }
     if (!BUSY.has(t.status)) return;
     const e = this.live.get(id);
     t.status = 'stopping';
-    this.save(t, Date.now());
-    if (!e || this.turnInfo.get(id)?.starting) {
+    // A full disk must not keep Stop from reaching the agent.
+    this.trySave(t, Date.now());
+    const starting = this.turnInfo.get(id);
+    if (!e || starting?.starting) {
       this.turnInfo.delete(id);
       this.closeSession(id);
       t.status = 'stopped';
-      this.save(t);
+      // Stopped before the agent had it: back to the queue, held, rather than shown as sent.
+      const msg = starting?.msg;
+      if (msg && !msg.auto && !starting.sent && !t.pending.includes(msg)) {
+        t.pending.unshift(msg);
+        this.tryAppend(t, { kind: 'note', text: 'Stopped before the agent started. Your message is back in the queue.', keep: true });
+      }
+      if (t.pending.length) t.heldAt = Date.now();
       this.pumpQueue();
+      this.trySave(t);
       return;
     }
     const turn = this.turnInfo.get(id);
@@ -1412,8 +1457,9 @@ class TaskManager extends EventEmitter {
       this.closeSession(id);
       cur.status = 'stopped';
       cur.openRequests = [];
-      this.save(cur);
-      if (this.goesOn(cur, turn?.stoppedAt)) this.kick(id);
+      const next = this.goesOn(cur, turn?.stoppedAt);
+      this.trySave(cur);
+      if (next) this.kick(id);
       this.pumpQueue();
     }, 15000).unref?.();
     // During turn/start Codex may not yet have a turn ID for the interrupt.

@@ -266,9 +266,10 @@ class CodexSession extends EventEmitter {
       const r = await this.rpc.call('turn/start', params, 30000);
       if (this.turnActive && r?.turn?.id) this.turnId = r.turn.id;
     } catch (err) {
+      // Codex did not take the message. The caller ends the turn and keeps what was meant for it (the
+      // message, results of finished commands, history to replay) for the next try.
       this.turnActive = false;
-      this.emit('event', { kind: 'error', text: err.message });
-      this.emit('turnEnd', { isError: true, text: err.message });
+      throw err;
     }
   }
 
