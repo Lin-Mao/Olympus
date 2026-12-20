@@ -57,14 +57,14 @@ class FakeSession extends EventEmitter {
         this.emit('event', { kind: 'tool_result', id: 'b1', text: r.decision === 'deny' ? 'denied' : 'ok', isError: r.decision === 'deny' });
         await reply();
       });
-      setTimeout(() => this.emit('request', { id, kind: 'approval', tool: 'Bash', summary: 'make test', reason: 'Runs the test suite', detail: { command: 'make test' }, canAlways: true }), 20);
+      setTimeout(() => { if (this.pending.has(id)) this.emit('request', { id, kind: 'approval', tool: 'Bash', summary: 'make test', reason: 'Runs the test suite', detail: { command: 'make test' }, canAlways: true }); }, 20);
     } else if (/^ask/i.test(text)) {
       const id = crypto.randomUUID();
       this.pending.set(id, async (r) => {
         this.emit('event', { kind: 'text', text: `You picked ${JSON.stringify(r.answers)}` });
         await reply();
       });
-      setTimeout(() => this.emit('request', { id, kind: 'question', questions: [{ id: 'Which format?', header: 'Format', question: 'Which format?', multiSelect: false, options: [{ label: 'Markdown', description: 'Plain text' }, { label: 'LaTeX', description: 'For the paper' }] }] }), 20);
+      setTimeout(() => this.pending.has(id) && this.emit('request', { id, kind: 'question', questions: [{ id: 'Which format?', header: 'Format', question: 'Which format?', multiSelect: false, options: [{ label: 'Markdown', description: 'Plain text' }, { label: 'LaTeX', description: 'For the paper' }] }] }), 20);
     } else if (/^make /i.test(text)) {
       turn.deliver = ['report.html'];
       const file = require('path').join(this.task.cwd, 'report.html');

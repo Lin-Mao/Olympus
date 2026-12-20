@@ -1321,7 +1321,10 @@ class TaskManager extends EventEmitter {
   respond(id, requestId, response) {
     const t = this.must(id);
     const entry = this.live.get(id);
-    if (!entry || !(t.openRequests || []).includes(requestId) || !entry.session.respond(requestId, response)) {
+    if (!(t.openRequests || []).includes(requestId)) throw new Error('This request is no longer waiting for an answer.');
+    if (!entry || !entry.session.respond(requestId, response)) {
+      // The agent does not have it any more. Shown as open, it would keep the conversation waiting for good.
+      this.resolveRequest(id, requestId, { decision: 'cancelled' });
       throw new Error('This request is no longer waiting for an answer.');
     }
     this.resolveRequest(id, requestId, response);

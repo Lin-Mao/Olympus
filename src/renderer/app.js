@@ -2006,14 +2006,18 @@ api.terms.onData((id, data, at) => {
   if (!t) {
     if (closedTerms.has(id)) return;
     if (!earlyOutput.has(id)) earlyOutput.set(id, []);
-    earlyOutput.get(id).push({ data, at });
+    const early = earlyOutput.get(id);
+    early.push({ data, at });
+    // The main process keeps the last 200,000 characters to draw a terminal again; no need for more here.
+    while (early.length > 1 && at - early[0].at > 200000) early.shift();
     return;
   }
   t.term.write(data);
 });
 api.terms.onExit((id, code) => {
   const t = state.terms.get(id);
-  if (!t) return;
+  // One this window never showed: what it said is not kept for long.
+  if (!t) { setTimeout(() => { if (!state.terms.has(id)) earlyOutput.delete(id); }, 30000); return; }
   t.info.exited = true;
   library.render();
   t.term.write(`\r\n\x1b[2m[process exited with code ${code}]\x1b[0m\r\n`);

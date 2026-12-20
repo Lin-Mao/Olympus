@@ -245,10 +245,23 @@ app.once('browser-window-created', (_e, win) => {
       await sleep(150);
     },
     async terminal() {
-      const info = await js(`return api.terms.create({ kind: 'shell' })`);
+      // From the plus of the tab bar, as a person opens one, with a screenful of output, then closed by its tab.
+      const before = await js(`return (await api.terms.list()).map(t => t.id)`);
+      await click('#primary-group [data-ws=new]');
+      await wait(`$('.add-menu [data-add=terminal]')`);
+      await click('.add-menu [data-add=terminal]');
+      await wait(`(await api.terms.list()).length > ${before.length}`);
+      const info = (await js(`return await api.terms.list()`)).find((t) => !before.includes(t.id));
       await js(`api.terms.write(${JSON.stringify(info.id)}, 'i=0; while [ $i -lt 4000 ]; do echo "line $i of the soak output"; i=$((i+1)); done\\n')`);
       await sleep(900);
-      await js(`return api.terms.close(${JSON.stringify(info.id)})`);
+      await js(`api.terms.write(${JSON.stringify(info.id)}, 'exit\\n')`);
+      await wait(`!(await api.terms.list()).some(t => t.id === ${JSON.stringify(info.id)} && !t.exited)`);
+      await js(`$('.ws-tab[data-key="term:${info.id}"] .ws-x')?.click()`);
+      await sleep(200);
+      await js(`$('.modal-back .btn.danger')?.click()`);
+      await wait(`!$('.ws-tab[data-key="term:${info.id}"]')`);
+      await click(`[data-session="${ids.at(-1)}"] .session-open`);
+      await wait(`$('#view-chat.active') && ${idle}`);
     },
     async split() {
       if (!await js(`return !!$('[data-ws=split]:not(:disabled)')`)) return;
@@ -325,6 +338,16 @@ app.once('browser-window-created', (_e, win) => {
     return num / den;
   }
 
+  // The window's heap, to see what holds on to what a round left behind.
+  async function snapshot(name) {
+    const chunks = [];
+    const take = (_e, method, params) => { if (method === 'HeapProfiler.addHeapSnapshotChunk') chunks.push(params.chunk); };
+    wc.debugger.on('message', take);
+    await cdp('HeapProfiler.takeHeapSnapshot', { reportProgress: false });
+    wc.debugger.removeListener('message', take);
+    fs.writeFileSync(path.join(out, name), chunks.join(''));
+  }
+
   async function run() {
     wc.debugger.attach('1.3');
     await cdp('Performance.enable');
@@ -353,6 +376,7 @@ app.once('browser-window-created', (_e, win) => {
       }
       await sleep(Number(arg('rest', 400)));
       const s = await measure();
+      if (Number(arg('snapshot-at', 0)) === round) await snapshot(`page-${round}.heapsnapshot`);
       samples.push(s);
       const { collections: _c, ...flat } = s;
       console.log(JSON.stringify(flat));
@@ -368,13 +392,7 @@ app.once('browser-window-created', (_e, win) => {
       const sl = slope(vals);
       if (sl > 0.05 && vals.at(-1) > vals[0]) growing[k] = { first: vals[0], last: vals.at(-1), perRound: +sl.toFixed(3) };
     }
-    if (process.argv.includes('--snapshot')) {
-      // The window's heap, to see what holds on to what a round left behind (tmp/heap-retainers.js).
-      const chunks = [];
-      wc.debugger.on('message', (_e, method, params) => { if (method === 'HeapProfiler.addHeapSnapshotChunk') chunks.push(params.chunk); });
-      await cdp('HeapProfiler.takeHeapSnapshot', { reportProgress: false });
-      fs.writeFileSync(path.join(out, 'page.heapsnapshot'), chunks.join(''));
-    }
+    if (process.argv.includes('--snapshot')) await snapshot('page.heapsnapshot');
     fs.writeFileSync(path.join(out, 'samples.json'), JSON.stringify(samples, null, 1));
     fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({ rounds: ROUNDS, warmup: WARMUP, minutes: +((Date.now() - started) / 60000).toFixed(1), report, growing, failures, errors: [...new Set(errors)].slice(0, 40) }, null, 1));
     console.log('REPORT', JSON.stringify(report, null, 1));

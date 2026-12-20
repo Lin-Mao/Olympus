@@ -1,0 +1,309 @@
+// Random sequences of what a person does in the window, with rules that must hold after every step.
+// Seeded, so a failure can be replayed: the seed, the step and the last actions are printed.
+// Temporary data and scripted agents, in the background; nothing takes the keyboard.
+// Run: npx electron test/e2e/monkey.js [--seed=1] [--steps=400] [--out=/tmp/olympus-monkey] [--keep-going]
+process.env.OLYMPUS_BACKGROUND = '1';
+process.env.SHELL = '/bin/sh';
+const { app } = require('electron');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const arg = (name, fallback) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1] ?? fallback;
+const SEED = Number(arg('seed', Date.now() % 100000));
+const STEPS = Number(arg('steps', 400));
+const keepGoing = process.argv.includes('--keep-going');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-monkey-'));
+const out = path.resolve(arg('out', path.join(tmp, 'out')));
+fs.mkdirSync(out, { recursive: true });
+app.setPath('userData', path.join(tmp, 'data'));
+fs.mkdirSync(path.join(tmp, 'data'), { recursive: true });
+Object.assign(process.env, {
+  OLYMPUS_SESSION_FACTORY: path.resolve(__dirname, '../fixtures/fake-session.js'),
+  CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), CODEX_HOME: path.join(tmp, 'codex'),
+});
+const projects = ['Alpha', 'Beta'].map((name, i) => {
+  const cwd = path.join(tmp, name);
+  fs.mkdirSync(path.join(cwd, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, 'docs', 'paper.md'), `# ${name}\n\nSome text.`);
+  return { id: `p${i}`, name, cwd, sources: [], pinned: true, ...(i ? { color: 'sage' } : {}) };
+});
+fs.writeFileSync(path.join(tmp, 'data', 'projects.json'), JSON.stringify(projects));
+fs.writeFileSync(path.join(tmp, 'data', 'settings.json'), JSON.stringify({
+  taskRoot: path.join(tmp, 'work'), notifications: false, sessionCards: false, usageCheckMinutes: 0, claudeUsagePolling: false,
+  claudePath: path.join(__dirname, 'bin/claude'), codexPath: path.join(__dirname, 'bin/codex'),
+}));
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+const { LiveMonitor, Traffic } = require('../../src/main/live');
+LiveMonitor.prototype.discover = async () => {};
+Traffic.prototype.start = () => {};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function rng(seed) {
+  let s = (seed >>> 0) || 1;
+  return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
+}
+const BUSY = ['queued', 'running', 'waiting', 'stopping'];
+
+app.once('browser-window-created', (_e, win) => {
+  const wc = win.webContents;
+  wc.setBackgroundThrottling(false);
+  const errors = [];
+  wc.on('console-message', (e) => {
+    const level = e.level ?? e.params?.level;
+    if (level === 'error' || level === 3) errors.push(`${String(e.message || e.params?.message).slice(0, 300)} @ ${String(e.sourceId || '').split('/').pop()}:${e.lineNumber}`);
+  });
+  wc.on('render-process-gone', (_e, d) => errors.push('renderer gone: ' + d.reason));
+  const js = (code) => wc.executeJavaScript(`(async () => { const $ = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)], api = window.olympus; ${code} })()`);
+  const cdp = (method, params) => wc.debugger.sendCommand(method, params);
+  const key = async (k, code, modifiers = 0) => {
+    const vk = k.length === 1 ? k.toUpperCase().charCodeAt(0) : { Escape: 27, Enter: 13 }[k];
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code, modifiers, windowsVirtualKeyCode: vk, ...(k === 'Enter' ? { text: '\r' } : {}) });
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, modifiers, windowsVirtualKeyCode: vk });
+  };
+  const { created } = require('../fixtures/fake-session');
+  const r = rng(SEED);
+  const pick = (a) => a[Math.floor(r() * a.length)];
+  const log = [];
+  const drafts = new Map();   // session id -> what was typed and not sent, as far as we know (null: unknown)
+  let failures = 0;
+
+  // ---- what a person does
+  const actions = {
+    async openRow() {
+      const ids = await js(`return all('#session-list [data-session] .session-open').map(b => b.closest('[data-session]').dataset.session)`);
+      if (!ids.length) return 'no rows';
+      const id = pick(ids);
+      await js(`$('[data-session="${id}"] .session-open')?.click()`);
+      return id.slice(0, 8);
+    },
+    async newSession() {
+      if (r() < 0.5) await js(`$('#new-session').click()`);
+      else {
+        const p = pick(projects).id;
+        await js(`$('[data-project="${p}"] [data-action=workspace]')?.click()`);
+        await sleep(100);
+        await js(`$('#primary-group [data-ws=new]')?.click()`);
+        await sleep(80);
+        await js(`$('.add-menu [data-add=session]')?.click()`);
+      }
+      return '';
+    },
+    async type() {
+      const box = await js(`const f = $('#right-composer [data-input]') && Math.random() < 0.3 ? '#right-composer [data-input]' : '#composer [data-input]'; return $(f) ? f : null`);
+      if (!box) return 'no composer';
+      const text = pick(['a thought', '中文的句子', 'two\nlines', 'x'.repeat(300), '   ', 'emoji 🙂👩‍💻', '<b>not bold</b>', '$x^2$']);
+      const id = await shownIn(box);
+      await js(`const t = $(${JSON.stringify(box)}); t.focus(); t.value = ${JSON.stringify(text)}; t.dispatchEvent(new Event('input', { bubbles: true }))`);
+      if (id) drafts.set(id, text.trim() ? text : '');
+      return `${box.startsWith('#right') ? 'right' : 'left'} ${JSON.stringify(text.slice(0, 12))}`;
+    },
+    async send() {
+      const box = await js(`return $('#right-composer [data-input]') && Math.random() < 0.3 ? '#right-composer [data-input]' : $('#composer [data-input]') ? '#composer [data-input]' : null`);
+      if (!box) return 'no composer';
+      const text = pick(['plain words', 'slow answer', 'approve this', 'ask me', 'work on it', 'long text', 'files please', 'chart now', 'docs too', 'draw it', 'tall flow']) + ' ' + Math.floor(r() * 1000);
+      const id = await shownIn(box);
+      await js(`const t = $(${JSON.stringify(box)}); t.focus(); t.value = ${JSON.stringify(text)}; t.dispatchEvent(new Event('input', { bubbles: true }));
+        t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+      if (id) drafts.set(id, ''); else drafts.clear();   // a new conversation gets its id now
+      return JSON.stringify(text);
+    },
+    async steer() {
+      const box = '#composer [data-input]';
+      if (!await js(`return !!$('${box}') && !!$('#composer [data-steer]:not([hidden])')`)) return 'no steer';
+      await js(`const t = $('${box}'); t.focus(); t.value = 'by the way'; t.dispatchEvent(new Event('input', { bubbles: true }));
+        t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }))`);
+      const id = await shownIn(box);
+      if (id) drafts.set(id, null);   // the steer may be refused (a request is open): then it stays
+      return '';
+    },
+    async escape() { await js(`document.activeElement?.blur?.()`); await key('Escape', 'Escape'); return ''; },
+    async stopButton() { await js(`const b = $('#composer [data-send][data-icon=stop]'); if (b && !b.disabled) b.click()`); return ''; },
+    async approve() {
+      const d = pick(['allow', 'deny', 'always']);
+      await js(`$('.ev.req.open [data-d=${d}]')?.click()`);
+      return d;
+    },
+    async answer() {
+      await js(`const q = $('.ev.req.question.open'); if (q) { q.querySelector('input[type=radio]')?.click(); q.querySelector('[data-submit]')?.click(); }`);
+      return '';
+    },
+    async next() { const s = created.filter((x) => x.next).at(-1); if (s) s.next(); return s ? '' : 'none'; },
+    async view() {
+      const v = pick(['notes', 'artifacts', 'live', 'settings']);
+      await js(`$('[data-view=${v}]').click()`);
+      return v;
+    },
+    async layout() { const m = pick(['split', 'left', 'right']); await js(`$('[data-ws=${m}]:not(:disabled)')?.click()`); return m; },
+    async closeTab() {
+      const n = await js(`return all('.ws-group.open .ws-tab .ws-x').length`);
+      if (!n) return 'none';
+      const i = Math.floor(r() * n);
+      await js(`all('.ws-group.open .ws-tab .ws-x')[${i}]?.click()`);
+      await sleep(60);
+      await js(`$('.modal-back [data-cancel], .modal-back .btn:not(.danger)')?.click()`);   // "Close terminal?" and the like: keep it
+      return String(i);
+    },
+    async preview() {
+      const n = await js(`return all('#chat-timeline [data-rel], #right-chat-timeline [data-rel]').length`);
+      if (!n) return 'none';
+      const i = Math.floor(r() * n);
+      await js(`all('#chat-timeline [data-rel], #right-chat-timeline [data-rel]')[${i}]?.click()`);
+      return String(i);
+    },
+    async reply() {
+      const ok = await js(`const m = all('#chat-timeline .ev.text .md').filter(e => e.getClientRects().length).at(-1); if (!m) return false;
+        m.scrollIntoView({ block: 'center' }); const rg = document.createRange(); rg.selectNodeContents(m.querySelector('p') || m); const s = getSelection(); s.removeAllRanges(); s.addRange(rg); return true`);
+      if (!ok) return 'nothing to quote';
+      await sleep(120);
+      if (!await js(`return !!$('.ask-btn:not([hidden])')`)) return 'no button';
+      await js(`$('.ask-btn').click()`);
+      await sleep(80);
+      const how = pick(['escape', 'enter', 'clickQuote', 'outside']);
+      const id = await shownIn('#composer [data-input]');
+      if (id) drafts.set(id, null);   // the reply goes into the message box
+      if (how === 'enter') await js(`const t = $('.reply-box textarea'); if (t) { t.value = 'about this'; t.dispatchEvent(new Event('input')); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }`);
+      else if (how === 'escape') await js(`$('.reply-box textarea')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+      else if (how === 'clickQuote') { await js(`$('.reply-box .rb-quote')?.click(); document.activeElement?.blur?.()`); await key('Escape', 'Escape'); }
+      else await js(`document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
+      return how;
+    },
+    async picker() {
+      await js(`$('#composer [data-model]')?.click()`);
+      await sleep(100);
+      if (r() < 0.5) await key('Escape', 'Escape'); else await js(`document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
+      return '';
+    },
+    async context() { await js(`$('#composer [data-context]:not([hidden])')?.click()`); await sleep(80); await js(`document.body.click()`); return ''; },
+    async resize() {
+      const [w, h] = pick([[900, 560], [1100, 700], [1400, 900], [1800, 1100], [960, 900]]);
+      win.setSize(w, h);
+      return `${w}x${h}`;
+    },
+    async rail() { await js(`$('[data-ws=rail]')?.click()`); return ''; },
+    async quickAsk() {
+      await js(`$('#quick-open')?.click()`);
+      await sleep(120);
+      await js(`const t = $('#quick-ask textarea'); if (t) { t.value = 'quick question'; t.dispatchEvent(new Event('input', { bubbles: true })); if (Math.random() < 0.5) $('#quick-ask .send-btn')?.click(); }`);
+      await sleep(200);
+      await js(`$('#quick-ask [data-close]')?.click()`);
+      return '';
+    },
+    async remove() {
+      const list = await js(`return (await api.tasks.list()).filter(t => !['queued','running','waiting','stopping'].includes(t.status)).map(t => t.id)`);
+      if (list.length < 3) return 'few';
+      const id = pick(list);
+      await js(`await api.tasks.remove(${JSON.stringify(id)}, [], true)`);
+      drafts.delete(id);
+      return id.slice(0, 8);
+    },
+    async archive() {
+      const list = await js(`return (await api.tasks.list()).filter(t => !['queued','running','waiting','stopping'].includes(t.status) && !t.background).map(t => [t.id, !!t.archived])`);
+      if (!list.length) return 'none';
+      const [id, was] = pick(list);
+      await js(`await api.tasks.update(${JSON.stringify(id)}, { archived: ${!was} })`);
+      return `${id.slice(0, 8)} ${!was}`;
+    },
+    async find() {
+      await js(`$('#composer [data-input]')?.focus()`);
+      await key('f', 'KeyF', 4);
+      await sleep(80);
+      await js(`const i = $('.find input'); if (i) { i.value = 'Reply'; i.dispatchEvent(new Event('input', { bubbles: true })); }`);
+      await sleep(80);
+      await key('Escape', 'Escape');
+      return '';
+    },
+    async terminal() {
+      const info = await js(`return api.terms.create({ kind: 'shell' })`);
+      await sleep(150);
+      await js(`return api.terms.close(${JSON.stringify(info.id)})`);
+      return '';
+    },
+    async reload() {
+      await sleep(1500);   // drafts are saved a moment after typing
+      const loaded = new Promise((res) => wc.once('did-finish-load', res));
+      wc.reload();
+      await loaded;
+      await waitFor(`$('[data-project="p0"]')`, 15000);
+      return '';
+    },
+  };
+  const weights = { openRow: 8, newSession: 4, type: 8, send: 9, steer: 2, escape: 4, stopButton: 3, approve: 4, answer: 3, next: 5, view: 4, layout: 4, closeTab: 4,
+    preview: 4, reply: 4, picker: 2, context: 2, resize: 2, rail: 2, quickAsk: 2, remove: 2, archive: 2, find: 2, terminal: 1, reload: 1 };
+  const bag = Object.entries(weights).flatMap(([k, n]) => Array(n).fill(k));
+
+  async function waitFor(cond, ms = 5000) {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(60)) if (await js(`return !!(${cond})`)) return true;
+    return false;
+  }
+  // The conversation a message box belongs to, from the tab in front of its group.
+  async function shownIn(box) {
+    return js(`const g = $(${JSON.stringify(box)})?.closest('.ws-group'); const k = g?.querySelector('.ws-tab.active[data-key^="chat:"]')?.dataset.key; return k && k !== 'chat:new' ? k.slice(5) : null`);
+  }
+
+  // ---- what must hold after every step
+  async function rules() {
+    const s = await js(`
+      const visible = (e) => !!e && e.getClientRects().length > 0;
+      const count = (sel) => all(sel).filter(visible).length;
+      const chatView = $('#view-chat.active');
+      const panes = all('.ws-group.open .chat-pane').filter(visible);
+      const tasks = await api.tasks.list();
+      const status = Object.fromEntries(tasks.map(t => [t.id, t.status]));
+      const dots = all('#session-list [data-session] .session-dot').map(d => [d.closest('[data-session]').dataset.session, [...d.classList].find(c => c.startsWith('state-'))?.slice(6)]);
+      const panesInfo = panes.map(p => { const g = p.closest('.ws-group'); const k = g.querySelector('.ws-tab.active[data-key^="chat:"]')?.dataset.key;
+        const btn = p.querySelector('[data-send]'); const input = p.querySelector('[data-input]');
+        return { id: k?.slice(5), inputs: p.querySelectorAll('[data-input]').length, icon: btn?.dataset.icon, value: input?.value ?? null, chips: !!p.querySelector('.composer2 .q-chip, .composer2 .att-chip'), archivedOrGone: !!p.querySelector('.worktree-archived') }; });
+      const text = document.body.innerText;
+      return {
+        overlays: { reply: count('.reply-box'), menu: count('.ws-menu'), model: count('#model-pop'), ctx: count('#ctx-pop'), usage: count('#usage-pop'), add: count('.add-menu'), modal: count('.modal-back') },
+        selected: all('#session-list .session-row.selected').length,
+        chatView: !!chatView, panesInfo, status, dots,
+        bad: (text.match(/\\bundefined\\b|\\bNaN\\b|\\[object Object\\]/g) || []).slice(0, 3),
+        overflow: document.documentElement.scrollWidth > innerWidth + 1,
+      };`);
+    const problems = [];
+    for (const [k, n] of Object.entries(s.overlays)) if (n > 1) problems.push(`${n} ${k} overlays at once`);
+    if (s.selected > 1) problems.push(`${s.selected} rows selected`);
+    if (s.bad.length) problems.push(`page shows ${s.bad.join(', ')}`);
+    if (s.overflow) problems.push('the page is wider than the window');
+    for (const p of s.panesInfo) {
+      if (p.inputs > 1) problems.push(`a chat pane has ${p.inputs} message boxes`);
+      if (p.id && s.status[p.id] && p.icon && !p.value?.trim() && !p.chips) {
+        const busy = BUSY.includes(s.status[p.id]);
+        if (busy !== (p.icon === 'stop')) problems.push(`${p.id.slice(0, 8)} is ${s.status[p.id]} but its button shows ${p.icon}`);
+      }
+      const want = p.id && drafts.get(p.id);
+      if (typeof want === 'string' && p.value !== null && p.value.trim() !== want.trim()) problems.push(`${p.id.slice(0, 8)}: message box has ${JSON.stringify(p.value.slice(0, 30))}, expected ${JSON.stringify(want.slice(0, 30))}`);
+    }
+    for (const [id, st] of s.dots) if (s.status[id] && st && st !== s.status[id] && !(st === 'done' && !BUSY.includes(s.status[id]))) problems.push(`row of ${id.slice(0, 8)} says ${st}, it is ${s.status[id]}`);
+    return problems;
+  }
+
+  async function run() {
+    wc.debugger.attach('1.3');
+    if (!await waitFor(`$('[data-project="p0"]')`, 20000)) throw Error('did not start');
+    console.log(`seed ${SEED}, ${STEPS} steps`);
+    for (let step = 1; step <= STEPS; step++) {
+      const name = pick(bag);
+      let said;
+      try { said = await Promise.race([actions[name](), sleep(20000).then(() => 'TIMED OUT')]); }
+      catch (err) { said = 'threw ' + err.message.slice(0, 120); }
+      log.push(`${step} ${name} ${said ?? ''}`);
+      await sleep(120 + Math.floor(r() * 200));
+      // A rule may hold again a moment later (a reply arriving, a pane drawing): only what stays counts.
+      let problems = await rules();
+      for (let i = 0; problems.length && i < 8; i++) { await sleep(250); problems = await rules(); }
+      const newErrors = errors.splice(0);
+      if (newErrors.length) problems.push(...newErrors.map((e) => 'page error: ' + e));
+      if (problems.length) {
+        failures++;
+        console.log(`\nFAILED at step ${step} (seed ${SEED}):\n  ${problems.join('\n  ')}\n  last steps:\n    ${log.slice(-15).join('\n    ')}`);
+        try { fs.writeFileSync(path.join(out, `monkey-${SEED}-${step}.png`), (await wc.capturePage()).toPNG()); } catch { /* busy */ }
+        if (!keepGoing) break;
+        for (const k of drafts.keys()) drafts.set(k, null);   // what was known is unknown now
+      }
+    }
+    console.log(failures ? `MONKEY: ${failures} failure(s), seed ${SEED}` : `MONKEY: ${STEPS} steps passed, seed ${SEED}`);
+  }
+  wc.once('did-finish-load', () => run().then(() => app.exit(failures ? 1 : 0), (err) => { console.error(err); app.exit(2); }));
+});
+require('../../src/main/main');
