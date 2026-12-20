@@ -124,6 +124,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
     doc.saving = api.notes.write(doc.id, text, doc.base).then((r) => {
       doc.base = r.hash;
       if (r.other) toast(`This note was also changed by another program. That version is in “${r.other}”.`);
+      if (r.restored) toast(`“${doc.title}” was removed by another program while you wrote in it. What you wrote is kept in it again.`);
     }, (err) => {
       doc.dirty = true;   // kept here, and tried again with the next change
       toast(`Could not save “${doc.title}”. ${err.message}`, true);

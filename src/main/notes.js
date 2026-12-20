@@ -186,6 +186,12 @@ class Notes extends EventEmitter {
   // base: hash of the text the edit started from. When another program changed the file since, its
   // version is kept beside this one.
   write(id, text, base) {
+    const known = this.items.find((x) => x.id === id);
+    if (known && !fs.existsSync(this.path(known))) {
+      // Renamed in another program: the folder is looked at again, and the file found by what it is.
+      try { this.scan(); } catch { /* the folder itself is gone: below */ }
+      if (!fs.existsSync(this.path(known)) && typeof text === 'string' && text.trim()) return this.restore(known, text);
+    }
     const n = this.must(id);
     if (typeof text !== 'string' || Buffer.byteLength(text) > MAX_BYTES) throw new Error('This note is too large to save.');
     const now = this.text(n);
@@ -209,6 +215,20 @@ class Notes extends EventEmitter {
       this.emit('update');
     }
     return { hash: hash(text), other };
+  }
+
+  // Removed by another program while it was being written in. What was written is not lost: it is the
+  // note again, under its name, or a free one like it.
+  restore(n, text) {
+    if (Buffer.byteLength(text) > MAX_BYTES) throw new Error('This note is too large to save.');
+    fs.mkdirSync(this.dir, { recursive: true });
+    n.name = this.free(n.name);
+    fs.writeFileSync(this.path(n), text, { flag: 'wx' });
+    n.ino = fs.statSync(this.path(n)).ino;
+    this.cache.delete(n.id);
+    this.save();
+    this.emit('update');
+    return { hash: hash(text), other: null, restored: true };
   }
 
   rename(id, title) {

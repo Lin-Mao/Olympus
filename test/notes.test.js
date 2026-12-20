@@ -220,3 +220,28 @@ test('agents read only notes linked to their project, and the folder is closed t
   assert.ok(closed.includes(dir) && closed.includes(path.join(root, 'notes.json')));
   assert.deepEqual(notes.closedTo([path.join(dir)]), [], 'a folder you chose for the session yourself');
 });
+
+test('a note removed or renamed by another program while it is written in keeps what was written', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-notes-gone-'));
+  const notes = new Notes({ dataDir: dir, folder: () => path.join(dir, 'Notes'), trashItem: async (p) => fs.rmSync(p), hasProject: () => false });
+  try {
+    const id = notes.create(null, 'Draft', null);
+    notes.write(id, 'first words', notes.read(id).hash);
+    const base = notes.read(id).hash;
+    fs.rmSync(path.join(dir, 'Notes', 'Draft.md'));
+    const r = notes.write(id, 'first words and more', base);
+    assert.equal(r.restored, true);
+    assert.equal(fs.readFileSync(path.join(dir, 'Notes', 'Draft.md'), 'utf8'), 'first words and more');
+    assert.equal(notes.read(id).text, 'first words and more');
+    // Renamed elsewhere: found by what it is, and written there.
+    const b = notes.read(id).hash;
+    fs.renameSync(path.join(dir, 'Notes', 'Draft.md'), path.join(dir, 'Notes', 'Moved.md'));
+    const r2 = notes.write(id, 'after the move', b);
+    assert.ok(!r2.restored);
+    assert.equal(fs.readFileSync(path.join(dir, 'Notes', 'Moved.md'), 'utf8'), 'after the move');
+    assert.ok(!fs.existsSync(path.join(dir, 'Notes', 'Draft.md')));
+    // Nothing written: nothing brought back.
+    fs.rmSync(path.join(dir, 'Notes', 'Moved.md'));
+    assert.throws(() => notes.write(id, '  ', notes.items.find((n) => n.id === id).hash), /no longer/);
+  } finally { notes.watcher?.close?.(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
