@@ -133,6 +133,14 @@ export function foldRuns(items) {
   return runs;
 }
 
+// The line saying the agent is at work: at the end of a timeline, at most followed by the cards of a turn
+// that just ended. Looking only there, and not through the whole timeline, keeps drawing a conversation of
+// tens of thousands of events from taking quadratic time.
+export function workingLine(list) {
+  for (let n = list.lastElementChild, i = 0; n && i < 24; n = n.previousElementSibling, i++) if (n.classList.contains('working')) return n;
+  return null;
+}
+
 // The folding lines of one conversation.
 //   list: the timeline. opened: Map of line -> open or not, kept while the app runs because the
 //   conversation is drawn again whenever its state changes. rel: shortens paths.
@@ -166,8 +174,7 @@ export function createSteps({ list, opened, rel }) {
   }
 
   function place(node) {
-    const working = list.querySelector(':scope > .working');
-    list.insertBefore(node, working);
+    list.insertBefore(node, workingLine(list));
   }
 
   // Everything that is not a step goes in as it is.

@@ -18,7 +18,7 @@ import { showImagePreview } from './image-preview.js';
 import { mountSessionTokens, tokensText } from './session-tokens.js';
 import { quoteSelection } from './quote.js';
 import { mountCodeCopy } from './code-copy.js';
-import { createSteps } from './steps.js';
+import { createSteps, workingLine } from './steps.js';
 import { createFind } from './find.js';
 import { showDiagrams } from './diagrams.js';
 import { showMath } from './math.js';
@@ -771,6 +771,8 @@ function createChatPane(main, pane) {
     $('#c-archive').onclick = async () => {
       const t = now();
       if (!t.archived && !stopsWork(t)) return;
+      // Out of sight, what waits there would wait unseen.
+      if (!t.archived && t.pending?.length && !confirm(`${t.pending.length === 1 ? 'A message is' : `${t.pending.length} messages are`} still waiting to be sent in this conversation. Archive it anyway? ${t.pending.length === 1 ? 'It stays' : 'They stay'} there for when you open it again.`)) return;
       const saved = await attempt(() => api.tasks.update(t.id, { archived: !t.archived }));
       if (!saved) return;
       if (!saved.archived) { toast('Back in the session list.'); return; }
@@ -784,7 +786,7 @@ function createChatPane(main, pane) {
       const t = now();
       const kept = [...state.shelf.values()].filter((a) => a.sessionId === t.id).length;
       const confirmation = modal('Delete conversation?', `
-      <p>“${esc(t.title)}” and its saved file versions will be deleted from Olympus. ${t.background ? ' What it left running is stopped.' : ''} This cannot be undone.</p>
+      <p>“${esc(t.title)}” and its saved file versions will be deleted from Olympus. ${t.background ? ' What it left running is stopped.' : ''}${t.pending?.length ? ` ${t.pending.length === 1 ? 'The message waiting to be sent is' : `The ${t.pending.length} messages waiting to be sent are`} deleted too.` : ''} This cannot be undone.</p>
       <p class="muted">Attachments go to the Trash.${t.worktree?.removed ? '' : ` Files in <code>${esc(tilde(t.cwd))}</code> are kept.`} ${agentLabel(t.agent)}’s own transcript stays on this computer, where search can find it outside Olympus.${t.archived ? '' : ' To only clear it from the sidebar, archive it instead.'}${kept ? ` ${kept === 1 ? 'Its document' : `Its ${kept} documents`} in Artifacts will stay, with every version.` : ''}</p>
       <div data-affected></div>`, {
         okLabel: 'Delete', danger: true,
@@ -1768,7 +1770,7 @@ function createChatPane(main, pane) {
     if (!el?.isConnected) return;
     const t = state.tasks.get(th.id);
     const running = isBusy(t);
-    let w = $('.working', el);
+    let w = workingLine(el);
     clearTimeout(th.tick);
     if (!running) { w?.remove(); th.steps.settle(true); th.follow.sync(); return; }
     if (!w) { w = div('working', ''); el.appendChild(w); }

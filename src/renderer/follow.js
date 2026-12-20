@@ -15,7 +15,13 @@ export function createFollow({ list, button, steps, view }) {
   let held = null;             // scroll position set here for view.reading, not by you
 
   const atEnd = () => list.scrollHeight - list.scrollTop - list.clientHeight < END;
-  const find = (key) => key && list.querySelector(`:scope > [data-key="${key}"]`);
+  // What is looked for here is near the end: the message just sent, a request waiting. Looking from the
+  // end keeps a conversation of tens of thousands of events from being searched at every change.
+  const fromEnd = (test, most = 400) => {
+    for (let n = list.lastElementChild, i = 0; n && i < most; n = n.previousElementSibling, i++) if (test(n)) return n;
+    return undefined;
+  };
+  const find = (key) => key && (fromEnd((n) => n.dataset.key === key) ?? list.querySelector(`:scope > [data-key="${key}"]`));
 
   // Leave exactly enough room that the end of the list puts the pinned message at the top.
   function room() {
@@ -29,7 +35,7 @@ export function createFollow({ list, button, steps, view }) {
   function paint() {
     button.hidden = !view.reading;
     button.classList.toggle('news', !!view.news);
-    button.classList.toggle('needs', !!list.querySelector('.ev.req.open'));
+    button.classList.toggle('needs', !!fromEnd((n) => n.classList.contains('req') && n.classList.contains('open')));
     button.title = button.ariaLabel = view.news ? 'New below · go to the end' : 'Go to the end';
   }
 
