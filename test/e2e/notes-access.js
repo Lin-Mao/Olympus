@@ -209,7 +209,7 @@ async function exercise(agent, autonomy) {
 }
 
 (async () => {
-  const only = process.argv.slice(2);
+  const only = process.argv.slice(2).filter((a) => !a.startsWith('--'));   // options from a runner are no filter
   for (const agent of ['codex', 'claude']) {
     for (const level of ['read', 'edits', 'full']) {
       if (!only.length || only.includes(agent) || only.includes(`${agent}-${level}`)) await exercise(agent, level);
