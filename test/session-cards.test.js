@@ -307,3 +307,20 @@ test('a card of a long conversation reads only the start and the end of its log'
     assert.ok(a.includes(part) && b.includes(part), part);
   }
 });
+
+test('a turn that ends with only a held message in the queue gets its card', async () => {
+  const cards = [];
+  const { tm } = setup(async (agent, prompt) => { cards.push(prompt); return reply(`card ${cards.length}`); });
+  const t = tm.create({ prompt: 'slow one' });
+  const mine = () => fake.created.findLast((x) => x.task.id === t.id);
+  await until(() => t.status === 'running' && mine()?.turn);
+  tm.send(t.id, 'held one');
+  await tm.stop(t.id);
+  await until(() => t.status === 'stopped');
+  // What is written after Stop goes alone. The held message stays, and nothing follows this turn by itself.
+  tm.send(t.id, 'the other way');
+  await until(() => t.status === 'done' && mine().sent.includes('the other way'));
+  assert.deepStrictEqual(t.pending.map((p) => p.text), ['held one']);
+  await until(() => t.card?.turn === 2, 1000);
+  assert.match(cards.at(-1), /the other way/);
+});

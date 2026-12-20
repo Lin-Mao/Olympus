@@ -157,6 +157,8 @@ class ClaudeSession extends EventEmitter {
     const msg = error ? (error.message || String(error)) : null;
     if (this.turnActive) {
       this.turnActive = false;
+      // What was sent into the turn and never read goes back to the queue: the next process would not know of it.
+      this.giveBack();
       this.emit('turnEnd', { isError: true, text: msg || this.stderrTail.trim().split('\n').slice(-6).join('\n') || 'Claude Code exited.' });
     }
     this.emit('exit', { error: msg, stderr: this.stderrTail });
@@ -172,6 +174,9 @@ class ClaudeSession extends EventEmitter {
   }
 
   taken(uuid) { this.steers.delete(uuid); this.sent.delete(uuid); }
+
+  // How many messages sent into the running turn Claude has not read yet.
+  get unread() { return this.steers.size; }
 
   // Messages for the running turn that Claude never got to see.
   giveBack() {

@@ -126,6 +126,9 @@ class CodexSession extends EventEmitter {
 
   get background() { return !this.closed && this.commands.size > 0; }
 
+  // How many messages sent into the running turn Codex has not taken in yet.
+  get unread() { return this.steering.length; }
+
   tellBackground() { this.emit('background', [...this.commands.values()].map((c) => c.label)); }
 
   // A command that goes on after its turn. Codex says when it finishes, also between turns.
@@ -186,7 +189,14 @@ class CodexSession extends EventEmitter {
       if (!ready) return;   // start() says what went wrong
       this.closed = true;
       this.cancelPending();
-      if (this.turnActive) { this.turnActive = false; this.emit('turnEnd', { isError: true, text: error }); }
+      if (this.turnActive) {
+        this.turnActive = false;
+        // As when the turn is stopped: what Codex had not taken in goes back to the queue.
+        const unread = this.steering.length;
+        this.steering = [];
+        if (unread) this.emit('unread', unread);
+        this.emit('turnEnd', { isError: true, text: error });
+      }
       this.emit('exit', { error });
     });
     await rpc.initialize({ experimentalApi: true });   // memory lookups, and stopping commands

@@ -1,7 +1,9 @@
 // Random sequences of what happens to conversations: messages, Stop, steering, answers, deleting,
-// archiving, agents going to sleep, and agents that go on or ask by themselves. When it is all over,
-// no conversation may be stuck, and every message must have reached its agent exactly once or still
-// wait in the queue. A failure prints the seed and the steps.
+// archiving, agents going to sleep, and agents that go on or ask by themselves, at any moment an agent
+// can: between turns, in the middle of one, and while the conversation waits for a folder. When it is
+// all over, no conversation may be stuck, every message must have reached its agent exactly once or
+// still wait in the queue, nothing that was held may have gone out without being sent (Send now), and
+// no agent may still wait for an answer nobody can give. A failure prints the seed and the steps.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -31,6 +33,20 @@ async function runOnce(seed) {
   const said = new Map();   // text -> task id
   const steered = new Set();
   const removed = new Set();
+  // Held: written before the last Stop or error (the rule the queue is drawn by). Such a message may start a
+  // turn only after Send now.
+  const released = new Set();
+  const wrong = [];
+  const run = tm.runTurn;
+  tm.runTurn = (task) => {
+    const first = task.pending[0];
+    if (first && task.heldAt && first.t <= task.heldAt && !released.has(first.text)) wrong.push(`"${first.text}" was held and went out on its own`);
+    return run.call(tm, task);
+  };
+  const sendNow = (t, p) => {
+    released.add(p.text);
+    try { tm.sendPendingNow(t.id, p.id); } catch (err) { released.delete(p.text); throw err; }
+  };
   const log = [];
   let n = 0;
   const text = (kind) => `${kind} m${++n}`;
@@ -41,7 +57,7 @@ async function runOnce(seed) {
       const ts = alive();
       const t = ts.length ? pick(ts) : null;
       const op = pick(['create', 'create', 'send', 'send', 'send', 'stop', 'steer', 'respond', 'respond', 'next', 'next', 'remove', 'archive',
-        'sleep', 'selfTurn', 'askBetween', 'sendNow', 'takeBack', 'wait']);
+        'sleep', 'selfTurn', 'ask', 'ask', 'sendNow', 'takeBack', 'takeFresh', 'wait']);
       log.push(`${op} ${t?.id.slice(0, 6) || ''}`);
       try {
         switch (op) {
@@ -52,7 +68,7 @@ async function runOnce(seed) {
             break;
           }
           case 'send': if (t) { const m = text(pick(['plain', 'slow', 'approve', 'ask', 'work'])); tm.send(t.id, m); said.set(m, t.id); } break;
-          case 'stop': if (t) await tm.stop(t.id); break;
+          case 'stop': if (t) { for (const p of t.pending) released.delete(p.text); await tm.stop(t.id); } break;   // Stop holds again
           case 'steer': if (t?.status === 'running') {
             const m = text('steer');
             await tm.steer(t.id, { turn: t.turns, text: m }).then(() => { said.set(m, t.id); steered.add(m); }, () => {});
@@ -68,18 +84,26 @@ async function runOnce(seed) {
           case 'archive': if (t && !BUSY.includes(t.status) && !live(t.id)?.background) tm.update(t.id, { archived: !t.archived }); break;
           case 'sleep': if (t && !BUSY.includes(t.status)) tm.closeSession(t.id); break;
           case 'selfTurn': {
-            // Claude goes on by itself after a background command ended.
+            // Claude goes on by itself after a background command ended: whenever it has no turn going, also while
+            // the conversation waits for a folder, or for your answer to what its background work asked.
             const s = live(t?.id);
-            if (s && !BUSY.includes(t.status)) { s.emit('turnStart'); await sleep(5); s.emit('event', { kind: 'text', text: 'about the command' }); s.emit('turnEnd', { isError: false }); }
+            if (s && !tm.turnInfo.has(t.id) && t.status !== 'stopping') { s.emit('turnStart'); await sleep(5); s.emit('event', { kind: 'text', text: 'about the command' }); s.emit('turnEnd', { isError: false }); }
             break;
           }
-          case 'askBetween': {
+          case 'ask': {
+            // Work in the background asks when it comes to it: between turns, during one, or while the conversation waits.
             const s = live(t?.id);
-            if (s && !BUSY.includes(t.status)) { const id = 'bg' + (++n); s.pending.set(id, async () => {}); s.emit('request', { id, kind: 'approval', tool: 'Bash', summary: 'x', detail: { command: 'x' } }); }
+            if (s && t.status !== 'stopping') { const id = 'bg' + (++n); s.pending.set(id, async () => {}); s.emit('request', { id, kind: 'approval', tool: 'Bash', summary: 'x', detail: { command: 'x' } }); }
             break;
           }
-          case 'sendNow': if (t && !BUSY.includes(t.status) && t.pending.length) tm.sendPendingNow(t.id, pick(t.pending).id); break;
+          case 'sendNow': if (t && !BUSY.includes(t.status) && t.pending.length) sendNow(t, pick(t.pending)); break;
           case 'takeBack': if (t?.pending.length) { const p = pick(t.pending); try { tm.removePending(t.id, p.id); said.delete(p.text); } catch { /* being sent */ } } break;
+          case 'takeFresh': {
+            // What was written after Stop is taken back, so that only held messages are left.
+            const p = t?.heldAt && t.pending.length > 1 && t.pending.find((x) => x.t > t.heldAt);
+            if (p) { try { tm.removePending(t.id, p.id); said.delete(p.text); } catch { /* being sent */ } }
+            break;
+          }
           case 'wait': await sleep(Math.floor(r() * 80)); break;
         }
       } catch (err) {
@@ -94,7 +118,7 @@ async function runOnce(seed) {
         for (const id of [...x.pending.keys()]) { if (tm.tasks.has(x.task.id) && live(x.task.id) === x) { try { tm.respond(x.task.id, id, { decision: 'allow', answers: {} }); } catch { /* not asked yet */ } } else x.pending.delete(id); }
       }
       // What Stop or an error held goes only when sent (Send now), one at a time.
-      if (round >= 60 && round % 5 === 0) for (const t of alive()) if (!BUSY.includes(t.status) && t.pending.length) { try { tm.sendPendingNow(t.id, t.pending[0].id); } catch { /* moving meanwhile */ } }
+      if (round >= 60 && round % 5 === 0) for (const t of alive()) if (!BUSY.includes(t.status) && t.pending.length) { try { sendNow(t, t.pending[0]); } catch { /* moving meanwhile */ } }
       if (round > 80 && !alive().some((t) => BUSY.includes(t.status) || t.pending.length)) break;
       await sleep(30);
     }
@@ -103,6 +127,10 @@ async function runOnce(seed) {
       assert.ok(!BUSY.includes(t.status), `${t.id.slice(0, 6)} is stuck ${t.status}${t.queuedFor ? ' for ' + JSON.stringify(t.queuedFor) : ''} ` +
         JSON.stringify({ open: t.openRequests, idle: t.idleStatus, turn: tm.turnInfo.has(t.id), live: !!live(t.id), pending: [...(live(t.id)?.pending.keys() || [])], sessions: sessions.filter((x) => x.task.id === t.id).map((x) => ({ closed: x.closed, pending: [...x.pending.keys()] })) }));
       assert.equal(t.pending.length, 0, `${t.id.slice(0, 6)} still has ${t.pending.map((p) => p.text)} waiting (${t.status}, held ${!!t.heldAt})`);
+    }
+    assert.deepEqual(wrong, [], 'what was held goes out only when it is sent');
+    for (const x of sessions) {
+      if (tm.tasks.has(x.task.id) && live(x.task.id) === x) assert.equal(x.pending.size, 0, `the agent of ${x.task.id.slice(0, 6)} still waits for an answer to ${[...x.pending.keys()]}, which nobody can give any more`);
     }
     assert.deepEqual(tm.queue, [], 'the queue is empty');
     assert.deepEqual([...tm.turnInfo.keys()], [], 'no turn is left open');

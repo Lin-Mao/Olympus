@@ -1212,3 +1212,353 @@ test('a terminal for a folder that is gone starts at home and says so, instead o
   assert.equal(there.cwd, os.tmpdir());
   assert.equal(there.kind, 'shell');
 });
+
+// ---- What was held goes out only when released
+
+test('a held message is not sent when the one written after it is taken back while the conversation waits for the folder', async (t) => {
+  const tm = manager(t);
+  const shared = temp(t);
+  const a = tm.create({ prompt: 'slow one', cwd: shared });
+  await working(a);
+  const sa = last();
+  tm.send(a.id, 'held one');
+  await tm.stop(a.id);
+  await until(() => a.status === 'stopped');
+  // Another conversation works in the folder now, so what is written here has to wait for it.
+  const b = tm.create({ prompt: 'slow two', cwd: shared });
+  await working(b);
+  tm.send(a.id, 'fresh one');
+  assert.equal(a.status, 'queued');
+  assert.deepEqual(a.pending.map((p) => p.text), ['fresh one', 'held one']);
+  tm.removePending(a.id, a.pending[0].id);
+  await until(() => b.status === 'done');
+  await sleep(150);
+  assert.ok(!sa.sent.includes('held one'), 'what was held went out on its own');
+  assert.deepEqual(a.pending.map((p) => p.text), ['held one']);
+  // Nothing of it may go by itself, so it does not wait for the folder either.
+  assert.equal(a.status, 'stopped');
+  assert.ok(!tm.queue.includes(a.id) && !a.queuedFor);
+});
+
+test('a held message is not sent when the one before it is taken back just as the turn ends', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'slow one' });
+  await working(task);
+  const s = last();
+  tm.send(task.id, 'held one');
+  await tm.stop(task.id);
+  await until(() => task.status === 'stopped');
+  tm.send(task.id, 'slow two');
+  await working(task, 'slow two');
+  tm.send(task.id, 'fresh one');
+  assert.deepEqual(task.pending.map((p) => p.text), ['fresh one', 'held one']);
+  // The turn ends and the fresh one is about to go: take it back right then.
+  const take = (x) => { if (x.id === task.id && x.status === 'done' && x.pending.length === 2) { tm.off('task', take); tm.removePending(task.id, x.pending[0].id); } };
+  tm.on('task', take);
+  await until(() => task.status === 'done' && task.pending.length === 1);
+  await sleep(150);
+  assert.ok(!s.sent.includes('held one'), 'what was held went out on its own');
+  assert.equal(task.status, 'done');
+  assert.deepEqual(task.pending.map((p) => p.text), ['held one']);
+  const e = tm.live.get(task.id);
+  assert.ok(e?.idleTimer && e.idleSince, 'and the agent rests');
+});
+
+test('Send now on a held message that has to wait for the folder sends it first, before what is written after', async (t) => {
+  const tm = manager(t);
+  const shared = temp(t);
+  const a = tm.create({ prompt: 'slow one', cwd: shared });
+  await working(a);
+  const sa = last();
+  tm.send(a.id, 'held one');
+  tm.send(a.id, 'held two');
+  await tm.stop(a.id);
+  await until(() => a.status === 'stopped');
+  const b = tm.create({ prompt: 'slow two', cwd: shared });
+  await working(b);
+  tm.sendPendingNow(a.id, a.pending[1].id);
+  assert.equal(a.status, 'queued');
+  tm.send(a.id, 'written after');
+  await until(() => b.status === 'done' && a.status === 'done' && sa.sent.includes('written after'));
+  await sleep(150);
+  assert.deepEqual(sa.sent, ['slow one', 'held two', 'written after']);
+  assert.deepEqual(a.pending.map((p) => p.text), ['held one']);
+  // Stop while a message sent now still waits for the folder holds it again.
+  const c = tm.create({ prompt: 'slow three', cwd: shared });
+  await working(c);
+  tm.sendPendingNow(a.id, a.pending[0].id);
+  assert.equal(a.status, 'queued');
+  await tm.stop(a.id);
+  assert.equal(a.status, 'stopped');
+  await until(() => c.status === 'done');
+  await sleep(150);
+  assert.ok(!sa.sent.includes('held one'));
+  assert.deepEqual(a.pending.map((p) => p.text), ['held one']);
+});
+
+test('a reply that ends while you are away is unread also when a held message is still in the queue', async (t) => {
+  const tm = manager(t);
+  tm.isAway = () => true;
+  const task = tm.create({ prompt: 'slow one' });
+  await working(task);
+  tm.send(task.id, 'held one');
+  await tm.stop(task.id);
+  await until(() => task.status === 'stopped');
+  tm.send(task.id, 'the other way');
+  await until(() => task.status === 'done' && last().sent.includes('the other way'));
+  assert.deepEqual(task.pending.map((p) => p.text), ['held one']);
+  assert.ok(task.unreadReply, 'nothing goes on by itself, so this reply is the last one');
+  assert.equal(tm.dockCount(), 1);
+});
+
+// ---- Requests from work in the background
+
+const asks = (s, id) => { s.pending.set(id, async () => {}); s.emit('request', { id, kind: 'approval', tool: 'Bash', summary: 'make', detail: { command: 'make' } }); };
+
+test('a turn the agent starts by itself while work in the background still asks is a turn like any other', async (t) => {
+  const tm = manager(t);
+  const a = tm.create({ prompt: 'one' });
+  await until(() => a.status === 'done');
+  const s = last();
+  asks(s, 'r1');
+  assert.equal(a.status, 'waiting');
+  // Another command ended and Claude goes on, with the request still open.
+  s.emit('turnStart');
+  assert.ok(tm.turnInfo.has(a.id), 'a turn is going on');
+  assert.equal(a.status, 'waiting');
+  tm.respond(a.id, 'r1', { decision: 'allow' });
+  assert.equal(a.status, 'running', 'at work: Stop reaches it and the folder stays taken');
+  await tm.stop(a.id);
+  assert.ok(['stopping', 'stopped'].includes(a.status), 'Stop reached it');
+  await until(() => a.status === 'stopped' && !tm.turnInfo.has(a.id));
+});
+
+test('what work in the background asked can still be answered after the turn it was asked in', async (t) => {
+  const tm = manager(t);
+  const a = tm.create({ prompt: 'one' });
+  await until(() => a.status === 'done');
+  const s = last();
+  // Asked between turns, then Claude goes on by itself and is done before you answer.
+  asks(s, 'r1');
+  s.emit('turnStart');
+  s.emit('turnEnd', { isError: false });
+  await until(() => !tm.turnInfo.has(a.id));
+  assert.equal(a.status, 'waiting');
+  assert.deepEqual(a.openRequests, ['r1']);
+  tm.respond(a.id, 'r1', { decision: 'allow' });
+  assert.equal(s.pending.size, 0, 'the agent has its answer');
+  assert.equal(a.status, 'done');
+  // Asked during your turn and not answered when it ends: the same, and what you wrote meanwhile goes after.
+  tm.send(a.id, 'slow two');
+  await working(a, 'slow two');
+  asks(s, 'r2');
+  await until(() => !tm.turnInfo.has(a.id));
+  assert.equal(a.status, 'waiting');
+  tm.send(a.id, 'three');
+  tm.respond(a.id, 'r2', { decision: 'deny' });
+  assert.equal(s.pending.size, 0);
+  await until(() => a.status === 'done' && s.sent.includes('three'));
+});
+
+test('a request between turns on a conversation that waits for the folder never leaves it waiting with nothing to send', async (t) => {
+  const tm = manager(t);
+  const shared = temp(t);
+  const a = tm.create({ prompt: 'one', cwd: shared });
+  await until(() => a.status === 'done');
+  const sa = last();
+  const b = tm.create({ prompt: 'slow two', cwd: shared });
+  await working(b);
+  tm.send(a.id, 'second');
+  assert.equal(a.status, 'queued');
+  asks(sa, 'r1');
+  assert.equal(a.status, 'waiting');
+  tm.removePending(a.id, a.pending[0].id);   // taken back while it asks
+  tm.respond(a.id, 'r1', { decision: 'allow' });
+  assert.equal(a.status, 'stopped', 'not waiting for the folder with nothing to send');
+  assert.ok(!tm.queue.includes(a.id) && !a.queuedFor);
+  await until(() => b.status === 'done');
+  // What is written next goes out.
+  tm.send(a.id, 'third');
+  await until(() => a.status === 'done' && sa.sent.includes('third'));
+});
+
+test('Stop on a request between turns, on a conversation that waits for the folder, also ends that waiting', async (t) => {
+  const tm = manager(t);
+  const shared = temp(t);
+  const a = tm.create({ prompt: 'one', cwd: shared });
+  await until(() => a.status === 'done');
+  const sa = last();
+  const b = tm.create({ prompt: 'slow two', cwd: shared });
+  await working(b);
+  tm.send(a.id, 'second');
+  assert.equal(a.status, 'queued');
+  asks(sa, 'r1');
+  await tm.stop(a.id);
+  assert.equal(sa.pending.size, 0, 'the request is declined');
+  await until(() => b.status === 'done');
+  await sleep(150);
+  assert.ok(!sa.sent.includes('second'), 'Stop started the turn it was asked to hold');
+  assert.equal(a.status, 'stopped');
+  assert.ok(!tm.queue.includes(a.id) && !a.queuedFor);
+  assert.deepEqual(a.pending.map((p) => p.text), ['second']);
+  assert.ok(a.heldAt);
+});
+
+test('Stop on a request between turns holds what was written meanwhile', async (t) => {
+  const tm = manager(t);
+  const a = tm.create({ prompt: 'one' });
+  await until(() => a.status === 'done');
+  const s = last();
+  asks(s, 'r1');
+  tm.send(a.id, 'written meanwhile');
+  await tm.stop(a.id);
+  assert.equal(a.status, 'done');
+  await sleep(150);
+  assert.ok(!s.sent.includes('written meanwhile'), 'Stop sent what was waiting');
+  assert.deepEqual(a.pending.map((p) => p.text), ['written meanwhile']);
+  assert.ok(a.heldAt);
+  // It goes when you send it.
+  tm.sendPendingNow(a.id, a.pending[0].id);
+  await until(() => a.status === 'done' && s.sent.includes('written meanwhile'));
+});
+
+test('a request between turns never leaves the conversation waiting, whatever the disk or the agent does', async (t) => {
+  const tm = manager(t);
+  const a = tm.create({ prompt: 'one' });
+  await until(() => a.status === 'done');
+  const s = last();
+  t.mock.method(console, 'error', () => {});
+  // The answer cannot be written down (a full disk): the agent has it, and the conversation is as it was.
+  asks(s, 'r1');
+  tm.appendEvent = () => { throw new Error('ENOSPC'); };
+  try { tm.respond(a.id, 'r1', { decision: 'allow' }); } catch { /* said in the window */ }
+  delete tm.appendEvent;
+  assert.equal(s.pending.size, 0, 'the agent has its answer');
+  assert.equal(a.status, 'done');
+  // The agent no longer has the request, and nobody said so: Stop still ends the waiting.
+  asks(s, 'r2');
+  s.pending.delete('r2');
+  await tm.stop(a.id);
+  assert.equal(a.status, 'done');
+  assert.deepEqual(a.openRequests, []);
+  tm.send(a.id, 'and on');
+  await until(() => a.status === 'done' && s.sent.includes('and on'));
+});
+
+// ---- What the agent had not read
+
+test('what was sent into a turn and not read when the agent process ends is said to be unread, before the turn ends', async () => {
+  const claude = new ClaudeSession({ agent: 'claude', cwd: '/w', autonomy: 'ask', addDirs: [] }, { env: {} });
+  const seen = [];
+  claude.on('unread', (n) => seen.push(`unread ${n}`));
+  claude.on('turnEnd', () => seen.push('turnEnd'));
+  let exit;
+  claude.query = { async* [Symbol.asyncIterator]() { await new Promise((r) => { exit = r; }); }, close() {} };
+  const reading = claude.read();
+  claude.send('slow work');
+  claude.steer('an aside');
+  const unread = claude.unread;
+  exit();   // Claude Code is gone: a crash, or ended from outside
+  await reading;
+  assert.deepEqual(seen, ['unread 1', 'turnEnd']);
+  assert.equal(unread, 1);
+
+  const rpc = new Rpc();
+  const s = await codex(rpc);
+  const told = [];
+  s.on('unread', (n) => told.push(`unread ${n}`));
+  s.on('turnEnd', () => told.push('turnEnd'));
+  await s.send('slow work');
+  await s.steer('an aside');
+  const before = s.unread;
+  rpc.emit('exit', { code: null, error: 'codex app-server was ended by SIGKILL.' });
+  assert.deepEqual(told, ['unread 1', 'turnEnd']);
+  assert.equal(before, 1);
+});
+
+test('what the agent had not read comes back to the queue when Stop has to end the agent', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'slow one' });
+  await working(task);
+  await tm.steer(task.id, { turn: 1, text: 'also this' });
+  const s = last();
+  s.unread = 1;                    // as the sessions say it: sent into the turn and not read
+  s.interrupt = async () => {};    // the agent does not answer Stop
+  const real = global.setTimeout;
+  let giveUp;
+  global.setTimeout = (fn, ms, ...rest) => (ms === 15000 ? (giveUp = fn, { unref() {} }) : real(fn, ms, ...rest));
+  try { await tm.stop(task.id); } finally { global.setTimeout = real; }
+  assert.equal(task.status, 'stopping');
+  giveUp();   // 15 seconds later
+  assert.equal(task.status, 'stopped');
+  assert.deepEqual(task.pending.map((p) => p.text), ['also this']);
+  assert.ok(task.heldAt && task.pending[0].t <= task.heldAt, 'held, as written before Stop');
+  assert.match(texts(tm, task.id, 'note').at(-1), /back in the queue/);
+});
+
+test('what the agent had not read when you quit is in the queue, held, when you come back', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'slow one' });
+  await working(task);
+  await tm.steer(task.id, { turn: 1, text: 'and that' });
+  last().unread = 1;
+  tm.stopAll();
+  const again = tm.load();
+  const back = again.tasks.get(task.id);
+  assert.equal(back.status, 'stopped');
+  assert.deepEqual(back.pending.map((p) => p.text), ['and that']);
+  assert.ok(back.heldAt && back.pending[0].t <= back.heldAt);
+  again.stopAll();
+});
+
+test('the start and the end of a long log are read in the same shapes as the whole of it', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'one' });
+  await until(() => task.status === 'done');
+  tm.stopAll();
+  const file = path.join(tm.dir, task.id, 'events.jsonl');
+  const line = (ev) => JSON.stringify(ev) + '\n';
+  // Too long to read whole, with events of an older version at its end.
+  fs.appendFileSync(file, Array.from({ length: 300 }, (_, i) => line({ kind: 'tool_result', id: 'x', text: 'y'.repeat(4000), seq: 100 + i })).join('')
+    + line({ kind: 7, text: 'no kind of event', seq: 500 }) + line({ kind: 'user', text: 123, files: 'a.txt', seq: 501 }));
+  assert.ok(fs.statSync(file).size > (64 + 1024) * 1024);
+  const events = tm.eventsAround(task.id);
+  assert.ok(events.length < 300, 'only the two ends');
+  assert.ok(events.every((e) => typeof e.kind === 'string'));
+  assert.deepEqual({ kind: events.at(-1).kind, text: events.at(-1).text, files: events.at(-1).files }, { kind: 'user', text: '123', files: undefined });
+  // The card of the conversation is still written from it.
+  assert.doesNotThrow(() => require('../src/main/session-cards').digest(task, events));
+});
+
+test('the traffic watcher of the Live view gives back its pseudo-terminals, and a new terminal does not end it', { skip: process.platform !== 'darwin' }, async (t) => {
+  const { Traffic } = require('../src/main/live');
+  const { TerminalManager } = require('../src/main/terminals');
+  const { execFileSync } = require('child_process');
+  const held = () => execFileSync('lsof', ['-p', String(process.pid)], { encoding: 'utf8', maxBuffer: 16 * 1048576 }).split('\n').filter((l) => /\/dev\/ptmx|\/dev\/ttys|revoked/.test(l)).length;
+  const terms = new TerminalManager({ get: () => ({}) }, { update() {} });
+  const traffic = new Traffic();
+  t.after(() => { traffic.stop(); terms.closeAll(); });
+  const before = held();
+  // Opened and left a few times, as the Live view is: each time everything is given back.
+  for (let i = 0; i < 3; i++) {
+    traffic.start();
+    assert.ok(traffic.proc, 'nettop was started');
+    await sleep(250);
+    traffic.stop();
+    await until(() => held() <= before, 6000);
+  }
+  // While it runs, a terminal is opened: its end is not one of the spare ones.
+  traffic.start();
+  let ended = false;
+  let heard = 0;
+  traffic.proc.onExit(() => { ended = true; });
+  traffic.proc.onData(() => { heard++; });
+  await sleep(300);
+  const info = await terms.create({ kind: 'shell', cwd: os.tmpdir() });
+  const was = heard;
+  await until(() => heard > was, 5000);   // it goes on reporting
+  assert.equal(ended, false);
+  terms.close(info.id);
+  traffic.stop();
+  await until(() => held() <= before, 6000);
+});

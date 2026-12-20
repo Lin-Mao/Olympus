@@ -140,7 +140,8 @@ class SessionCards {
       return;
     }
     if (!was || !this.settings.get().sessionCards) return;
-    if (t.status === 'done' && t.pending.length) return;   // the next message goes out right away
+    // The next message goes out right away. Not one that Stop or an error held: then this turn is the last for now.
+    if (t.status === 'done' && t.pending.length && !this.tasks.isHeld?.(t, t.pending[0])) return;
     clearTimeout(this.timers.get(t.id));
     this.timers.set(t.id, this.later(t, this.settleMs, () => { this.timers.delete(t.id); return this.refresh(t.id); }));
   }

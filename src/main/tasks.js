@@ -273,6 +273,7 @@ class TaskManager extends EventEmitter {
         const interrupted = BUSY.has(t.status);
         if (interrupted) { t.status = 'stopped'; t.error = 'Olympus was closed while this conversation was working.'; }
         delete t.queuedFor;
+        delete t.sendNow;   // a restart holds what waited, also what Send now had released
         delete t.background;
         t.openRequests = [];
         t.pending = Array.isArray(t.pending) ? t.pending.filter((p) => p && typeof p === 'object' && typeof p.text === 'string') : [];
@@ -378,7 +379,8 @@ class TaskManager extends EventEmitter {
       const size = fs.fstatSync(fd).size;
       if (size <= head + tail) return this.events(id);
       const read = (from, n) => { const b = Buffer.alloc(n); return b.subarray(0, fs.readSync(fd, b, 0, n, from)).toString('utf8'); };
-      const parse = (text) => text.split('\n').flatMap((line) => { try { const e = JSON.parse(line); return e?.kind ? [e] : []; } catch { return []; } });
+      // In the same shapes as events() gives them: the cards would stop at a field of another kind too.
+      const parse = (text) => text.split('\n').flatMap((line) => { try { const e = JSON.parse(line); return e && typeof e === 'object' && typeof e.kind === 'string' ? [sound(e)] : []; } catch { return []; } });
       const start = read(0, head), end = read(size - tail, tail);
       const first = parse(start.slice(0, start.lastIndexOf('\n')));   // whole lines only, at both cuts
       const last = parse(end.slice(end.indexOf('\n') + 1));
@@ -752,14 +754,10 @@ class TaskManager extends EventEmitter {
     const msg = task.pending.find((p) => p.id === pendingId);
     if (!msg) throw new Error('This message was sent already.');
     task.pending = task.pending.filter((p) => p.id !== pendingId);
+    if (task.sendNow === pendingId) delete task.sendNow;
     if (!task.pending.length) delete task.heldAt;
-    if (!task.pending.length && task.status === 'queued') {
-      this.reporting.delete(id);
-      this.queue = this.queue.filter((taskId) => taskId !== id);
-      delete task.queuedFor;
-      task.status = 'stopped';
-      this.scheduleIdle(id);
-    }
+    // Nothing is left that may go out by itself (what remains is held), so it no longer waits for its turn.
+    if (task.status === 'queued' && (!task.pending.length || this.isHeld(task, task.pending[0]))) this.leaveQueue(task);
     this.save(task);
     const files = (msg.files || []).map((ref) => {
       const file = uploadPath(ref, task);
@@ -778,7 +776,19 @@ class TaskManager extends EventEmitter {
     if (i < 0) throw new Error('This message was sent already.');
     if (i > 0) task.pending.unshift(...task.pending.splice(i, 1));
     if (task.pending.length > 1) task.heldAt = Math.max(task.heldAt || 0, Date.now());   // the others wait for you
+    // Released: it is no longer held, also while it has to wait for a folder or a slot, until its turn
+    // starts or Stop or an error holds the queue again.
+    task.sendNow = pendingId;
     this.kick(id);
+  }
+
+  // A conversation that waited for its turn (a folder, a slot) no longer does, as after Stop.
+  leaveQueue(task) {
+    this.reporting.delete(task.id);
+    this.queue = this.queue.filter((q) => q !== task.id);
+    delete task.queuedFor;
+    task.status = 'stopped';
+    this.scheduleIdle(task.id);
   }
 
   slotsUsed() {
@@ -836,9 +846,14 @@ class TaskManager extends EventEmitter {
   kick(id) {
     const task = this.tasks.get(id);
     if (!task) return;
-    if (!(task.pending.length || this.reporting.has(id)) || (BUSY.has(task.status) && task.status !== 'queued')) {
+    // What Stop or an error held goes out when you send it, never because it came to stand first in the queue.
+    const first = task.pending[0];
+    const nothing = first ? this.isHeld(task, first) : !this.reporting.has(id);
+    if (nothing || (BUSY.has(task.status) && task.status !== 'queued')) {
       // Nothing to send after all (the message was taken back as its turn was about to start): the agent
       // rests, as after any turn. Left without its timer it would stay, uncounted, until Olympus quits.
+      // And a conversation that waited for a folder or a slot has nothing left to wait for it with.
+      if (nothing && task.status === 'queued') { this.leaveQueue(task); this.trySave(task); return; }
       const e = this.live.get(id);
       if (e && !e.idleTimer && !e.closing && !BUSY.has(task.status) && !this.turnInfo.has(id)) this.scheduleIdle(id);
       return;
@@ -885,6 +900,7 @@ class TaskManager extends EventEmitter {
   async runTurn(task) {
     const [msg = { auto: true, text: '' }] = task.pending;
     this.reporting.delete(task.id);
+    delete task.sendNow;
     task.status = 'running';
     task.error = null;
     task.turns = (task.turns || 0) + 1;
@@ -1208,13 +1224,17 @@ class TaskManager extends EventEmitter {
     on('told', (told) => { const t = task(); if (t) { t.told = told; this.save(t); } });   // which instructions Codex has
     // The agent went on without a message, so there is work to show, to stop and to keep others out of.
     on('turnStart', () => {
-      const t = task(); if (!t || (BUSY.has(t.status) && t.status !== 'queued')) return;
+      const t = task(); if (!t) return;
+      // What its background work asked between turns may still be open. It is at work all the same: left
+      // as it was, the answer would show it done in the middle of this turn, out of Stop's reach.
+      const asking = t.status === 'waiting' && !this.turnInfo.has(id);
+      if (BUSY.has(t.status) && t.status !== 'queued' && !asking) return;
       // Its next message may be waiting for the folder. It is at work all the same, and Stop must reach it.
       this.queue = this.queue.filter((q) => q !== id);
       delete t.queuedFor;
       this.clearIdle(id);
       this.newTurn(t, '');
-      t.status = 'running';
+      t.status = asking ? 'waiting' : 'running';
       t.error = null;
       this.save(t, Date.now());
     });
@@ -1264,16 +1284,7 @@ class TaskManager extends EventEmitter {
       this.emit('attention', t, 'request');
     });
     // Sent into a running turn and stopped before the agent read it: back to the front of the queue.
-    on('unread', (n) => {
-      const t = task(); if (!t) return;
-      const turn = this.turnInfo.get(id);
-      // Back in the queue as written before Stop, so held; with an id, so Send now and × reach it.
-      const msgs = (turn?.steered || []).slice(-n).map((m) => ({ ...m, id: m.id || crypto.randomUUID(), t: m.t || (turn.stoppedAt || Date.now()) - 1 }));
-      if (!msgs.length) return;
-      t.pending = [...msgs, ...t.pending];
-      this.appendEvent(t, { kind: 'note', text: msgs.length === 1 ? 'Stopped before the agent read your last message. It is back in the queue.' : `Stopped before the agent read your last ${msgs.length} messages. They are back in the queue.`, keep: true });
-      this.save(t);
-    });
+    on('unread', (n) => { const t = task(); if (t) this.giveBack(t, n); });
     on('finished', (commands) => {
       const t = task(); if (!t) return;
       t.finished = [...(t.finished || []), ...commands].slice(-10);
@@ -1311,7 +1322,9 @@ class TaskManager extends EventEmitter {
         turn.ready = this.startTurn(t, turn, turn.msg).catch((err) => this.failTurn(t, err.message || String(err), turn.msg.auto ? null : turn.msg));
         return;
       }
-      t.openRequests = [];
+      // What work in the background asked, and the agent still waits to hear, outlives the turn: dropped
+      // here, nobody could answer it any more and that work would wait for good.
+      t.openRequests = (t.openRequests || []).filter((r) => entry.session.pending?.has(r));
       if (turn && !isError && !interrupted && t.status === 'running' && this.settings.get().memoryMode !== 'native') {
         try {
           const change = collect(this.memory, t, turn);
@@ -1327,16 +1340,21 @@ class TaskManager extends EventEmitter {
       t.error = t.status === 'failed' ? (text || 'The agent reported an error.') : null;
       if (entry.trouble && t.status === 'done') { t.status = 'failed'; t.error = `Part of this turn could not be saved. ${entry.trouble}`; }
       entry.trouble = null;
+      const next = this.goesOn(t, stoppedAt);
       // Record the last completed reply, not an intermediate turn on the way to
-      // another queued prompt or the agent's report on a background command.
-      if (t.status === 'done' && !t.archived && !t.pending.length && !t.background?.length &&
+      // another queued prompt or the agent's report on a background command. With only held messages
+      // in the queue nothing follows by itself, so this reply is the last one.
+      if (t.status === 'done' && !t.archived && !next && !t.background?.length &&
           !entry.session.background && !t.finished?.length && this.isAway()) {
         t.unreadReply = t.seq;
       }
-      const next = this.goesOn(t, stoppedAt);
+      // Still asked for something: the turn is over, the question is not. Once answered or declined, the
+      // conversation is as this turn left it, and what waits goes on from there.
+      const asking = t.openRequests.length > 0;
+      if (asking) { t.idleStatus = t.status; t.status = 'waiting'; }
       try { this.save(t, Date.now(), { flush: true }); } catch (err) { console.error('task:', err.message); this.emit('task', t); }
       if (t.status === 'done' || t.status === 'failed') this.emit('attention', t, t.status);
-      if (next) setTimeout(() => this.kick(id), 50);
+      if (next && !asking) setTimeout(() => this.kick(id), 50);
       else {
         this.scheduleIdle(id);
         if (t.status === 'done' && t.finished?.length) setTimeout(() => this.report(id), 50);
@@ -1367,7 +1385,8 @@ class TaskManager extends EventEmitter {
     const t = this.tasks.get(id);
     if (!t || !(t.openRequests || []).includes(requestId)) return;
     t.openRequests = t.openRequests.filter((r) => r !== requestId);
-    this.appendEvent(t, { kind: 'request_resolved', id: requestId, decision: response.decision || 'answered', answers: response.answers || null });
+    // A full disk must not keep the conversation waiting for an answer the agent already has.
+    this.tryAppend(t, { kind: 'request_resolved', id: requestId, decision: response.decision || 'answered', answers: response.answers || null });
     if (t.status === 'waiting' && !t.openRequests.length) {
       if (this.turnInfo.has(id) || !t.idleStatus) t.status = 'running';
       else {
@@ -1477,17 +1496,39 @@ class TaskManager extends EventEmitter {
     // a turn ends). What was written after Stop is not held, and goes first.
     if (stoppedAt !== undefined && (t.status === 'failed' || t.status === 'stopped')) {
       t.heldAt = Math.max(t.heldAt || 0, t.status === 'stopped' && stoppedAt ? stoppedAt : Date.now());
+      delete t.sendNow;
     }
     this.freshFirst(t);
     return (t.status === 'done' || t.status === 'stopped') && !this.isHeld(t, t.pending[0]);
   }
 
-  // Held: written before the last Stop or error, and so sent only when you say (Send now).
-  isHeld(t, msg) { return !!t.heldAt && !!msg && msg.t <= t.heldAt; }
+  // Held: written before the last Stop or error, and so sent only when you say (Send now). The one you
+  // sent now is not held any more, also while it still waits for a folder or a slot.
+  isHeld(t, msg) { return !!t.heldAt && !!msg && msg.t <= t.heldAt && !(t.sendNow && msg.id === t.sendNow); }
   freshFirst(t) {
     if (!t.heldAt) return;
     const fresh = t.pending.filter((p) => !this.isHeld(t, p));
     if (fresh.length && fresh.length < t.pending.length) t.pending = [...fresh, ...t.pending.filter((p) => this.isHeld(t, p))];
+  }
+
+  // Sent into a running turn and not read by the agent when the turn ended: back to the front of the queue,
+  // as written before Stop, so held; with an id, so Send now and × reach it.
+  giveBack(t, n) {
+    const turn = this.turnInfo.get(t.id);
+    const msgs = (turn?.steered || []).slice(-n).map((m) => ({ ...m, id: m.id || crypto.randomUUID(), t: m.t || (turn.stoppedAt || Date.now()) - 1 }));
+    if (!msgs.length) return;
+    turn.steered.splice(-msgs.length);   // once, also when the agent says the same again as it ends
+    t.pending = [...msgs, ...t.pending];
+    this.appendEvent(t, { kind: 'note', text: msgs.length === 1 ? 'Stopped before the agent read your last message. It is back in the queue.' : `Stopped before the agent read your last ${msgs.length} messages. They are back in the queue.`, keep: true });
+    this.save(t);
+  }
+
+  // The agent is about to be ended in the middle of a turn (it did not answer Stop, or you quit). What was
+  // sent into the turn and it has not read would be gone with it, shown as sent and in no queue.
+  keepUnread(t) {
+    const n = this.turnInfo.has(t.id) && this.live.get(t.id)?.session.unread;
+    if (!n) return;
+    try { this.giveBack(t, n); } catch (err) { console.error('task:', err.message); }
   }
 
   // The CLI no longer has this conversation (Claude Code deletes transcripts after some weeks). Olympus
@@ -1562,15 +1603,34 @@ class TaskManager extends EventEmitter {
       delete t.queuedFor;
       t.status = 'stopped';
       if (t.pending.length) t.heldAt = Date.now();
+      delete t.sendNow;
       this.scheduleIdle(id);
       this.trySave(t);
       return;
     }
     if (!BUSY.has(t.status)) return;
     const e = this.live.get(id);
-    // Asked for something between turns: say no to it, and the conversation is as it was.
+    // Asked for something between turns: say no to it, and the conversation is as it was. As after any
+    // Stop, what waits in the queue is held, and a conversation that waited for a folder no longer does.
     if (t.status === 'waiting' && !this.turnInfo.has(id) && e && t.idleStatus) {
+      if (t.idleStatus === 'queued') {
+        this.reporting.delete(id);
+        this.queue = this.queue.filter((q) => q !== id);
+        delete t.queuedFor;
+        t.idleStatus = 'stopped';
+      }
+      if (t.pending.length) t.heldAt = Date.now();
+      delete t.sendNow;
       e.session.cancelPending?.('Declined: stopped by the user.');
+      // The agent no longer had the request, and nobody said so: as it was all the same, not waiting for good.
+      if (t.status === 'waiting' && !this.turnInfo.has(id)) {
+        t.openRequests = [];
+        t.status = t.idleStatus;
+        delete t.idleStatus;
+        this.scheduleIdle(id);
+        this.trySave(t);
+        this.pumpQueue();
+      }
       return;
     }
     t.status = 'stopping';
@@ -1581,6 +1641,7 @@ class TaskManager extends EventEmitter {
       this.turnInfo.delete(id);
       this.closeSession(id);
       t.status = 'stopped';
+      t.openRequests = [];   // of the agent that is closed now: nobody is left to hear the answer
       // Stopped before the agent had it: back to the queue, held, rather than shown as sent.
       const msg = starting?.msg;
       if (msg && !msg.auto && !starting.sent && !t.pending.includes(msg)) {
@@ -1597,6 +1658,7 @@ class TaskManager extends EventEmitter {
     setTimeout(() => {
       const cur = this.tasks.get(id);
       if (cur?.status !== 'stopping' || this.turnInfo.get(id) !== turn) return;
+      this.keepUnread(cur);
       this.turnInfo.delete(id);
       this.closeSession(id);
       cur.status = 'stopped';
@@ -1719,7 +1781,14 @@ class TaskManager extends EventEmitter {
   // Conversations that would lose something if Olympus quit now.
   working() { return this.list().filter((t) => BUSY.has(t.status) || this.live.get(t.id)?.session.background); }
 
-  stopAll() { for (const id of [...this.live.keys()]) this.closeSession(id); }
+  // Quitting. What an agent had not read of its turn stays in the queue for when you come back.
+  stopAll() {
+    for (const id of [...this.live.keys()]) {
+      const t = this.tasks.get(id);
+      if (t) this.keepUnread(t);
+      this.closeSession(id);
+    }
+  }
 }
 
 module.exports = { TaskManager, slugify };
