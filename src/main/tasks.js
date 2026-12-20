@@ -215,6 +215,22 @@ function validReads(reads, input) {
   return Number.isSafeInteger(reads) && reads >= 0 && reads <= input;
 }
 
+// Fields of an event as this version writes them. A log kept from an older version, or edited, can hold
+// another kind of value; the window and the cards would stop at it.
+const TEXT_FIELDS = ['text', 'summary', 'name', 'rel', 'tool', 'reason', 'requestKind', 'decision', 'fileKind', 'id', 'tool_use_id'];
+const LIST_FIELDS = ['files', 'items', 'changes', 'questions', 'actions'];
+function sound(ev) {
+  for (const k of TEXT_FIELDS) {
+    if (!(k in ev) || typeof ev[k] === 'string') continue;
+    if (typeof ev[k] === 'number' && Number.isFinite(ev[k])) ev[k] = String(ev[k]); else delete ev[k];
+  }
+  for (const k of LIST_FIELDS) if (k in ev && !Array.isArray(ev[k])) delete ev[k];
+  for (const k of ['files', 'items', 'changes', 'questions']) if (ev[k]) ev[k] = ev[k].filter((x) => x && (typeof x === 'object' || typeof x === 'string'));
+  if ('detail' in ev && (typeof ev.detail !== 'object' || Array.isArray(ev.detail))) delete ev.detail;
+  if ('t' in ev && !Number.isFinite(ev.t)) delete ev.t;
+  return ev;
+}
+
 class TaskManager extends EventEmitter {
   // trashItem(path): move a folder to the Trash (Electron's shell.trashItem); without it, uploads are deleted.
   constructor(dataDir, settings, { sessionFactory, suggestTitle, trashItem, activity, notes, isAway = () => false } = {}) {
@@ -254,7 +270,11 @@ class TaskManager extends EventEmitter {
         delete t.queuedFor;
         delete t.background;
         t.openRequests = [];
-        t.pending = t.pending || [];
+        t.pending = Array.isArray(t.pending) ? t.pending.filter((p) => p && typeof p === 'object' && typeof p.text === 'string') : [];
+        // A record of an older version, or edited: what the list shows and who answers must be usable.
+        if (typeof t.title !== 'string' || !t.title.trim()) t.title = 'Untitled conversation';
+        if (!['claude', 'codex'].includes(t.agent)) t.agent = 'claude';
+        if (typeof t.cwd !== 'string') t.cwd = '';
         t.live = false;
         this.pins.restore(t);
         if (!this.projects.items.some((p) => p.id === t.projectId)) {
@@ -335,7 +355,7 @@ class TaskManager extends EventEmitter {
         if (!line) continue;
         try {
           const event = JSON.parse(line);
-          if (event?.kind) events.push(event);
+          if (event && typeof event === 'object' && typeof event.kind === 'string') events.push(sound(event));
         } catch { /* skip just this line */ }
       }
       return events;

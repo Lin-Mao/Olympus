@@ -900,3 +900,33 @@ test('a settings file edited by hand or by an older version cannot leave session
   const task = tm.create({ prompt: 'one', cwd: dir });
   await until(() => task.status === 'done');
 });
+
+test('a log or record of an older version, with fields of other kinds, is read in shapes the window can draw', async (t) => {
+  const tm = manager(t);
+  const a = tm.create({ prompt: 'one' });
+  await until(() => a.status === 'done');
+  tm.stopAll();
+  const dir = path.join(tm.dir, a.id);
+  fs.appendFileSync(path.join(dir, 'events.jsonl'), [
+    { kind: 'text', text: 42, seq: 90, t: 1 },
+    { kind: 'tool', name: null, summary: { a: 1 }, detail: 'not an object', seq: 91, t: 2 },
+    { kind: 'file_change', changes: 'all', seq: 92, t: 3 },
+    { kind: 'request', requestKind: 'question', questions: [null, { id: 'q' }], seq: 93, t: 'yesterday' },
+    { kind: 5 }, [1], 'text',
+  ].map((x) => JSON.stringify(x)).join('\n') + '\n');
+  const record = JSON.parse(fs.readFileSync(path.join(dir, 'task.json'), 'utf8'));
+  fs.writeFileSync(path.join(dir, 'task.json'), JSON.stringify({ ...record, title: ['x'], agent: 'gpt', pending: 'none' }));
+  const again = tm.load();
+  const back = again.tasks.get(a.id);
+  assert.equal(back.title, 'Untitled conversation');
+  assert.equal(back.agent, 'claude');
+  assert.deepEqual(back.pending, []);
+  const odd = again.events(a.id).filter((e) => e.seq >= 90);
+  assert.deepEqual(odd.map((e) => e.kind), ['text', 'tool', 'file_change', 'request']);
+  assert.equal(odd[0].text, '42');
+  assert.ok(!('summary' in odd[1]) && !('name' in odd[1]) && !('detail' in odd[1]));
+  assert.ok(!('changes' in odd[2]));
+  assert.deepEqual(odd[3].questions, [{ id: 'q' }]);
+  assert.ok(!('t' in odd[3]));
+  again.stopAll();
+});

@@ -1466,13 +1466,19 @@ function createChatPane(main, pane) {
 
   // ---------- timeline ----------
 
+  // One event that cannot be drawn (a log of an older version, a field of an unexpected kind) is left out,
+  // not the rest of the conversation after it.
+  function drawEvent(th, ev, live) {
+    try { appendEvent(th, ev, live); } catch (err) { console.warn('event not drawn:', ev?.kind, ev?.seq, err.message); }
+  }
+
   function renderTimeline(th) {
     const el = th.el;
     el.innerHTML = '';
     th.deliveryOrder = new Map((state.tasks.get(th.id).chatFiles || []).map((seq, i) => [seq, i]));
     for (const ev of state.events.get(th.id) || []) {
       if (ev.kind === 'user' && !ev.steered) showFiles(th);
-      appendEvent(th, ev, false);
+      drawEvent(th, ev, false);
     }
     // The last turn of a continued CLI session has no end of its own.
     if (th.imported) { th.imported = false; th.steps.finish(); }
@@ -1816,7 +1822,7 @@ function createChatPane(main, pane) {
       renderAttachChips(key);
       $('#composer [data-input]').focus();
     },
-    event(id, ev) { if (thread?.id === id) appendEvent(thread, ev); },
+    event(id, ev) { if (thread?.id === id) drawEvent(thread, ev); },
     refreshBookmarks() {
       if (!thread) return;
       for (const b of $$('.art-keep', thread.el)) workspace.bookmark(b, thread.id, b.previousElementSibling.dataset.rel);
