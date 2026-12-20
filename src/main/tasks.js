@@ -1600,6 +1600,7 @@ class TaskManager extends EventEmitter {
     this.closeSession(id);
     this.shelf.release(id);
     this.queue = this.queue.filter((q) => q !== id);
+    this.reporting.delete(id);
     this.tasks.delete(id);
     this.turnInfo.delete(id);
     // Uploads go to the Trash rather than away for good: a pasted screenshot may exist nowhere else.
