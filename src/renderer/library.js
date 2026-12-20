@@ -149,6 +149,10 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     list.blocks = blocks;
     const focused = document.activeElement;
     const fold = focused?.matches('.project-fold') && focused.closest('[data-project]').dataset.project;
+    // The button that has the keyboard, to give it back when its row is drawn again. Left on nothing,
+    // the next Tab would begin at the top of the window: every time a session at work reports.
+    const held = focused && list.contains(focused) && focused.dataset.action
+      ? { action: focused.dataset.action, session: focused.closest('[data-session]')?.dataset.session, project: focused.closest('[data-project]')?.dataset.project } : null;
     // And then only the blocks that changed (a project, a row of Recents): with thousands of sessions,
     // drawing it all again for one row took 150 ms each time a session started or finished.
     if (blocks && before?.length === blocks.length && list.children.length === blocks.length) {
@@ -162,6 +166,11 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     } else list.innerHTML = html;
     if (fold) $(`[data-project="${CSS.escape(fold)}"] .project-fold`, list)?.focus({ preventScroll: true });
     if (focused?.matches('.all-projects')) $('.all-projects', list).focus({ preventScroll: true });
+    if (held && !focused.isConnected) {
+      const row = held.session ? $(`[data-session="${CSS.escape(held.session)}"]`, list)
+        : held.project ? $(`[data-project="${CSS.escape(held.project)}"]`, list) : list;
+      row?.querySelector(`button[data-action="${CSS.escape(held.action)}"]`)?.focus({ preventScroll: true });
+    }
   }
 
   async function updateSession(t, patch) {

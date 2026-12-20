@@ -166,6 +166,28 @@ app.once('browser-window-created', (_e, win) => {
     assert.equal(liveMonitor.watching, await js(`return !!$('#view-live.active')`), 'watching follows the new page');
     if (liveMonitor.watching) await js(`$('.rail-btn[data-view="chat"]')?.click()`);
 
+    // ---- The keyboard stays on a row of the sidebar while that row is drawn again
+    {
+      const mine = await js(`return (await api.tasks.create({ prompt: 'hello for the keyboard', agent: 'claude', autonomy: 'read', projectId: 'p1' })).id`);
+      await wait(`$('[data-session="${mine}"] .session-open') && (await api.tasks.list()).find(t => t.id === ${JSON.stringify(mine)}).status === 'done'`);
+      const on = () => js(`const a = document.activeElement; return [a?.closest('[data-session]')?.dataset.session || null, a?.dataset?.action || null, !!a?.isConnected]`);
+      await js(`$('[data-session="${mine}"] .session-open').focus()`);
+      assert.deepEqual(await on(), [mine, 'open', true]);
+      await js(`await api.tasks.update(${JSON.stringify(mine)}, { title: 'Renamed under the keyboard' })`);
+      await wait(`$('[data-session="${mine}"] .session-name')?.textContent.includes('Renamed under the keyboard')`);
+      assert.deepEqual(await on(), [mine, 'open', true], 'after its name changed');
+      await js(`await api.tasks.send(${JSON.stringify(mine)}, 'another message', [])`);
+      await wait(`(await api.tasks.events(${JSON.stringify(mine)})).filter(e => e.kind === 'text').length >= 2`);
+      await sleep(300);
+      assert.deepEqual(await on(), [mine, 'open', true], 'after a turn in it');
+      // On its pin button, which is pressed: the row moves to the pinned ones, the keyboard with it.
+      await js(`$('[data-session="${mine}"] [data-action=pin]').focus()`);
+      await js(`await api.tasks.update(${JSON.stringify(mine)}, { pinned: true })`);
+      await wait(`$('[data-session="${mine}"].pinned')`);
+      assert.deepEqual(await on(), [mine, 'pin', true], 'after it was pinned');
+      await js(`document.activeElement.blur(); await api.tasks.remove(${JSON.stringify(mine)})`);
+    }
+
     // ---- A long paste shows a screenful until opened; Find opens it on a match inside
     await send(Array.from({ length: 400 }, (_, i) => `log line ${i} of a pasted file`).join('\n'));
     await wait(`all('#chat-timeline .ev.user .bubble.long').length === 1 && !$('#chat-timeline .working')`);
