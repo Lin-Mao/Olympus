@@ -67,6 +67,8 @@ function inline(parent, view, cell) {
   parent.append(doc.sliceString(pos, cell.to));
 }
 
+const PREVIEW_ROWS = 300;
+
 class TablePreview extends WidgetType {
   constructor(table, doc) {
     super();
@@ -81,9 +83,28 @@ class TablePreview extends WidgetType {
     const table = document.createElement('table');
     const head = table.createTHead(), body = table.createTBody();
     const align = alignment(doc, this.table);
+    let shown = 0;
     for (let row = this.table.firstChild; row; row = row.nextSibling) {
       const header = row.name === 'TableHeader';
       if (!header && row.name !== 'TableRow') continue;
+      // A long table shows its first rows: one of 10,000 rows was 100,000 cells, a gigabyte, and drawn
+      // again with every key typed above it. The rest are there to edit, one click away.
+      if (!header && ++shown > PREVIEW_ROWS) {
+        let rest = 0;
+        for (let r = row; r; r = r.nextSibling) if (r.name === 'TableRow') rest++;
+        const td = body.insertRow().insertCell();
+        td.colSpan = align.length;
+        td.className = 'note-table-more';
+        td.textContent = `${rest.toLocaleString()} more ${rest === 1 ? 'row' : 'rows'}. Click to edit them.`;
+        const at = row.from;
+        td.onmousedown = e => {
+          if (e.button) return;
+          e.preventDefault();
+          view.focus();
+          view.dispatch({ selection: { anchor: at }, scrollIntoView: true });
+        };
+        break;
+      }
       const tr = (header ? head : body).insertRow();
       const contents = cells(row);
       for (const [i, side] of align.entries()) {

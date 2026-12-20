@@ -185,6 +185,7 @@
 }
 .note-table :is(th, td):last-child { border-right: 0; }
 .note-table th { font-weight: 600; background: var(--bg-2); }
+.note-table td.note-table-more { color: var(--text-3); font-style: italic; cursor: text; }
 .note-table td { border-top: 1px solid var(--line); }
 .note-table :is(th, td):hover { background: color-mix(in srgb, var(--project-ink, var(--accent-2)) 8%, var(--bg)); }
 .note .note-pre { padding: 0 14px; border: solid var(--line); border-width: 0 1px; background: var(--bg-code); font: 13px/1.65 var(--mono); }
