@@ -233,7 +233,8 @@ function sound(ev) {
 
 class TaskManager extends EventEmitter {
   // trashItem(path): move a folder to the Trash (Electron's shell.trashItem); without it, uploads are deleted.
-  constructor(dataDir, settings, { sessionFactory, suggestTitle, trashItem, activity, notes, isAway = () => false } = {}) {
+  // inTerminal(task): whether a terminal is going on with this conversation's CLI session right now.
+  constructor(dataDir, settings, { sessionFactory, suggestTitle, trashItem, activity, notes, isAway = () => false, inTerminal = () => false } = {}) {
     super();
     this.activity = activity;
     this.isAway = isAway;
@@ -248,6 +249,7 @@ class TaskManager extends EventEmitter {
     this.createSession = sessionFactory || createSession;
     this.suggestTitle = suggestTitle;
     this.trashItem = trashItem || null;
+    this.inTerminal = inTerminal;
     this.notes = notes || (() => null);   // what agents may read of them, see readNotes()
     this.tasks = new Map();     // id -> record
     this.pins = new SessionPins();
@@ -681,6 +683,8 @@ class TaskManager extends EventEmitter {
   send(id, text, attachments = [], memory) {
     const task = this.must(id);
     if (task.worktree?.removed || this.worktreeOps.has(id)) throw new Error('This worktree is unavailable.');
+    // Two programs going on with one CLI session would write over each other's record of it.
+    if (task.sessionId && this.inTerminal(task)) throw new Error('This conversation goes on in a terminal now. Go on there, or close that terminal to go on here.');
     return this.enqueue(task, this.message(task, text, attachments, memory));
   }
 
@@ -765,6 +769,7 @@ class TaskManager extends EventEmitter {
   sendPendingNow(id, pendingId) {
     const task = this.must(id);
     if (BUSY.has(task.status)) throw new Error('Wait until the agent is done; queued messages go out in order.');
+    if (task.sessionId && this.inTerminal(task)) throw new Error('This conversation goes on in a terminal now. Go on there, or close that terminal to go on here.');
     const i = task.pending.findIndex((p) => p.id === pendingId);
     if (i < 0) throw new Error('This message was sent already.');
     if (i > 0) task.pending.unshift(...task.pending.splice(i, 1));

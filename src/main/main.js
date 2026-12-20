@@ -153,6 +153,7 @@ app.whenReady().then(async () => {
   tasks = new TaskManager(dataDir, settings, {
     activity, notes: () => notes, trashItem: (p) => shell.trashItem(p),
     isAway: () => process.platform === 'darwin' && isAway(),
+    inTerminal: (t) => !!terms?.list().some((x) => !x.exited && x.resumeId && x.resumeId === t.sessionId && x.kind === t.agent),
   });
   const drafts = new DraftStore(dataDir, tasks);
   handle('drafts:list', () => drafts.list());

@@ -1007,3 +1007,21 @@ test('a conversation record whose id is not its folder is not read, so deleting 
   }
   assert.ok(fs.existsSync(tm.dir));
 });
+
+test('a conversation going on in a terminal is not also sent to from Olympus', async (t) => {
+  let open = false;
+  const dir = temp(t);
+  const tm = new TaskManager(dir, { get: () => ({ taskRoot: path.join(dir, 'w'), maxParallel: 3, idleMinutes: 30 }) }, {
+    sessionFactory: (task) => fake.createSession(task), inTerminal: () => open,
+  });
+  t.after(() => tm.stopAll());
+  const task = tm.create({ prompt: 'one' });
+  await until(() => task.status === 'done' && task.sessionId);
+  tm.releaseForTerminal(task.id);
+  open = true;
+  assert.throws(() => tm.send(task.id, 'from Olympus too'), /goes on in a terminal/);
+  assert.equal(task.pending.length, 0);
+  open = false;   // the terminal was closed
+  tm.send(task.id, 'back here');
+  await until(() => task.status === 'done' && !task.pending.length);
+});
