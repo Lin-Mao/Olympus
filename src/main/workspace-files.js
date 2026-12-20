@@ -22,11 +22,36 @@ const skip = new Set(['node_modules', '__pycache__', 'dist', 'build', 'target'])
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 // List one level on demand. Search visits a bounded number of entries and never follows links.
+const FOLDER_MOST = 2000;
+// The tree asks for its folders again every few seconds. A folder whose entries did not change (its
+// modification time is the same) is not read and sorted again: for 100,000 names that took the main
+// process a few percent of a core for as long as the tree was shown.
+const listed = new Map();   // folder and options -> { mtimeMs, result }
 async function browse(tasks, id, { dir = '', query = '', hidden = false } = {}) {
   const root = workspaceRoot(tasks, id);
   if (!root) throw Error('Folder unavailable. Check the project or session folder.');
   const term = query.trim().toLowerCase();
   if (path.isAbsolute(dir) || dir.split('/').includes('..')) throw Error('Invalid folder.');
+  if (!term) {
+    const folder = resolveInside(root.cwd, dir);
+    const mtimeMs = folder && (await fs.promises.stat(folder).catch(() => null))?.mtimeMs;
+    const key = `${folder}\0${hidden}`;
+    const known = mtimeMs && listed.get(key);
+    if (known && known.mtimeMs === mtimeMs) return known.result;
+    const result = await read(root, dir, term, hidden);
+    // Kept only for a folder unchanged for a while: on disks that count time in whole seconds (or two,
+    // as FAT does) a file added in the same second would not change the time.
+    if (mtimeMs && Date.now() - mtimeMs > 2500) {
+      listed.delete(key);
+      listed.set(key, { mtimeMs, result });
+      if (listed.size > 64) listed.delete(listed.keys().next().value);
+    }
+    return result;
+  }
+  return read(root, dir, term, hidden);
+}
+
+async function read(root, dir, term, hidden) {
   const queue = [dir], rows = [];
   let visited = 0;
   while (queue.length) {
@@ -52,6 +77,9 @@ async function browse(tasks, id, { dir = '', query = '', hidden = false } = {}) 
     }
   }
   rows.sort((a, b) => b.folder - a.folder || collator.compare(a.name, b.name));
+  // A folder of many thousand files (frames, a dataset) was drawn whole and again every few seconds:
+  // 100,000 files were a million elements in the window. The first ones show; Find files has the rest.
+  if (!term && rows.length > FOLDER_MOST) return { rows: rows.slice(0, FOLDER_MOST), truncated: false, more: rows.length - FOLDER_MOST };
   return { rows, truncated: false };
 }
 

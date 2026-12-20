@@ -113,6 +113,7 @@ export function createExplorer({ api, state, context, save, toggle, toast, menu,
         if (token !== revision) return '';
       }
       if (result.truncated) html += note('Search limit reached. Narrow your search or browse a folder.');
+      if (result.more) html += note(`And ${result.more.toLocaleString()} more files. Use Find files to reach them.`);
       return html || note(query ? 'No matching files.' : 'Empty folder');
     }
     async function activity() {

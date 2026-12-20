@@ -236,6 +236,26 @@ function fixture(t) {
   return { tasks, id, cwd };
 }
 
+test('a folder of thousands of files shows the first ones, its folders first, and says how many more', async t => {
+  const { tasks, id, cwd } = fixture(t);
+  for (let i = 0; i < 2100; i++) fs.writeFileSync(path.join(cwd, `frame_${String(i).padStart(4, '0')}.png`), '');
+  const listed = await browse(tasks, 'project-' + id);
+  assert.equal(listed.rows.length, 2000);
+  assert.equal(listed.rows[0].name, 'sub', 'folders first');
+  assert.equal(listed.more, 2100 + 1 - 2000 + 1);   // with sample.txt and sub, less the 2000 shown
+  assert.equal((await browse(tasks, 'project-' + id, { query: 'frame_2099' })).rows[0].name, 'frame_2099.png', 'Find files reaches the rest');
+  // Asked for again (the tree does, every few seconds), a new file is there, also right after a change.
+  const sub = { dir: 'sub' };
+  assert.deepEqual((await browse(tasks, 'project-' + id, sub)).rows.map((r) => r.name), ['paper.md']);
+  fs.writeFileSync(path.join(cwd, 'sub', 'notes.md'), 'x');
+  assert.deepEqual((await browse(tasks, 'project-' + id, sub)).rows.map((r) => r.name), ['notes.md', 'paper.md']);
+  const old = new Date(Date.now() - 60000);
+  fs.utimesSync(path.join(cwd, 'sub'), old, old);   // settled: now the listing is kept
+  await browse(tasks, 'project-' + id, sub);
+  fs.writeFileSync(path.join(cwd, 'sub', 'more.md'), 'x');
+  assert.deepEqual((await browse(tasks, 'project-' + id, sub)).rows.map((r) => r.name), ['more.md', 'notes.md', 'paper.md']);
+});
+
 test('a project without a chat browses and searches authorized directories only', async t => {
   const { tasks, id } = fixture(t);
   const p = 'project-' + id;
