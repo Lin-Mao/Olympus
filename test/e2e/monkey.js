@@ -324,7 +324,13 @@ app.once('browser-window-created', (_e, win) => {
       const i = Math.floor(r() * n);
       const what = await js(`const e = window.__clickable[${i}]; const name = (e.getAttribute('aria-label') || e.title || e.textContent || e.tagName).trim().replace(/\s+/g, ' ').slice(0, 40);
         if (e.tagName === 'SELECT') { const o = e.options; if (o.length) { e.selectedIndex = Math.floor(Math.random() * o.length); e.dispatchEvent(new Event('change', { bubbles: true })); } }
-        else e.click(); return name`);
+        else {
+          // As a pointer does: what closes on a press elsewhere (menus, the reply box) closes first.
+          const r = e.getBoundingClientRect(), at = { bubbles: true, cancelable: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0 };
+          e.dispatchEvent(new PointerEvent('pointerdown', at)); e.dispatchEvent(new MouseEvent('mousedown', at));
+          e.dispatchEvent(new PointerEvent('pointerup', at)); e.dispatchEvent(new MouseEvent('mouseup', at));
+          e.click();
+        } return name`);
       drafts.forEach((v, k) => drafts.set(k, null));   // a click can move what was written anywhere
       return what;
     },
@@ -423,7 +429,18 @@ app.once('browser-window-created', (_e, win) => {
     if (!await waitFor(`$('[data-project="p0"]')`, 20000)) throw Error('did not start');
     await quiet();
     console.log(`seed ${SEED}, ${STEPS} steps`);
+    const memory = [];
+    const measure = async (step) => {
+      try {
+        for (let i = 0; i < 2; i++) { await cdp('HeapProfiler.collectGarbage'); await sleep(100); }
+        await cdp('Performance.enable');
+        const { metrics } = await cdp('Performance.getMetrics');
+        const m = (n) => metrics.find((x) => x.name === n)?.value;
+        memory.push({ step, nodes: m('Nodes'), listeners: m('JSEventListeners'), heapMB: Math.round(m('JSHeapUsedSize') / 1048576), mainMB: Math.round(process.memoryUsage().heapUsed / 1048576) });
+      } catch { /* the page was reloading */ }
+    };
     for (let step = 1; step <= STEPS; step++) {
+      if (step % 100 === 0) await measure(step);
       const name = pick(bag);
       let said;
       try { said = await Promise.race([actions[name](), sleep(20000).then(() => 'TIMED OUT')]); }
@@ -444,6 +461,11 @@ app.once('browser-window-created', (_e, win) => {
         if (!keepGoing) break;
         for (const k of drafts.keys()) drafts.set(k, null);   // what was known is unknown now
       }
+    }
+    if (memory.length > 2) {
+      const [first, last] = [memory[1], memory.at(-1)];   // after the first hundred steps have warmed it up
+      console.log('MEMORY', JSON.stringify(memory));
+      if (last.listeners > first.listeners * 1.6 + 100) { failures++; console.log(`listeners grew from ${first.listeners} to ${last.listeners}`); }
     }
     console.log(failures ? `MONKEY: ${failures} failure(s), seed ${SEED}` : `MONKEY: ${STEPS} steps passed, seed ${SEED}`);
   }

@@ -13,6 +13,8 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const iconButton = (action, icon, label) => `<button class="icon-btn" data-ws="${action}" title="${label}" aria-label="${label}">${uiIcon(icon)}</button>`;
 
 let dismissMenu;
+// A dialog that opens closes the menu: left open, it would stay above the dialog, and its items in reach.
+export function closeMenu() { dismissMenu?.(); }
 export function menu(e, entries, prepare) {
   e.preventDefault();
   dismissMenu?.();

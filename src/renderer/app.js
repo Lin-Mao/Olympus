@@ -29,7 +29,7 @@ import { treeButton, fileList } from './worktree.js';
 import { agentIcon, agentMark, decorateIcons } from './icons.js';
 import { createModelPicker } from './model-picker.js';
 import { esc, renderMarkdown, renderMessage } from './md.js';
-import { createWorkspace, menu } from './workspace.js';
+import { createWorkspace, menu, closeMenu } from './workspace.js';
 import { pageBlocks, kindOf, kindIcon, kindLabel, uiIcon, fileOnDisk } from './preview.js';
 
 const api = window.olympus;
@@ -110,6 +110,7 @@ const AUTONOMY = {
 };
 
 function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false, focus = 'textarea, input', onClose } = {}) {
+  closeMenu();
   const back = document.createElement('div');
   back.className = 'modal-back';
   back.innerHTML = `<div class="modal"><h3>${esc(title)}</h3><div class="mbody">${bodyHtml}</div>
