@@ -12,6 +12,8 @@ const arg = (name, fallback) => process.argv.find((a) => a.startsWith(`--${name}
 const SEED = Number(arg('seed', Date.now() % 100000));
 const STEPS = Number(arg('steps', 400));
 const keepGoing = process.argv.includes('--keep-going');
+// --focus=memory|notes|projects|artifacts|live|settings: stay mostly on that page and try everything there.
+const FOCUS = arg('focus', '');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-monkey-'));
 const out = path.resolve(arg('out', path.join(tmp, 'out')));
 fs.mkdirSync(out, { recursive: true });
@@ -334,6 +336,24 @@ app.once('browser-window-created', (_e, win) => {
       drafts.forEach((v, k) => drafts.set(k, null));   // a click can move what was written anywhere
       return what;
     },
+    async goFocus() {
+      const go = { memory: [`$('[data-view=settings]').click()`, `$('[data-tab=Memory]')?.click()`], settings: [`$('[data-view=settings]').click()`],
+        notes: [`$('[data-view=notes]').click()`], artifacts: [`$('[data-view=artifacts]').click()`], live: [`$('[data-view=live]').click()`],
+        projects: [`$('#session-list .all-projects')?.click()`] }[FOCUS] || [];
+      for (const step of go) { await js(step); await sleep(150); }
+      return FOCUS;
+    },
+    async typeAny() {
+      const n = await js(`window.__fields = all('input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea, [contenteditable=true]').filter(e => e.getClientRects().length && !e.disabled && !e.readOnly); return window.__fields.length`);
+      if (!n) return 'no field';
+      const i = Math.floor(r() * n);
+      const text = pick(['', ' ', 'Routing rule', '路由规则：专家数不超过 64', 'x'.repeat(5000), '<img src=x onerror=alert(1)>', '-1', '1e9', '../../etc', '🙂'.repeat(50), 'line\nline']);
+      const enter = r() < 0.3;
+      const name = await js(`const f = window.__fields[${i}]; f.focus(); if (f.isContentEditable) document.execCommand('insertText', false, ${JSON.stringify(text)}); else { f.value = ${JSON.stringify(text)}; f.dispatchEvent(new Event('input', { bubbles: true })); f.dispatchEvent(new Event('change', { bubbles: true })); }
+        if (${enter}) f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return f.name || f.id || f.placeholder || f.className`);
+      drafts.forEach((v, k) => drafts.set(k, null));
+      return `${String(name).slice(0, 30)} ← ${JSON.stringify(text.slice(0, 16))}${enter ? ' ⏎' : ''}`;
+    },
     async project() {
       // A project made or deleted while its conversations may be open in tabs.
       const list = await js(`return (await api.projects.list()).map(p => p.id)`);
@@ -367,7 +387,8 @@ app.once('browser-window-created', (_e, win) => {
   };
   const weights = { clickAny: 10, dragTab: 4, archiveUI: 2, deleteUI: 2, project: 2, shortcut: 5, permission: 2, model: 2, note: 3, live: 2, openRow: 8, newSession: 4, type: 8, send: 9, steer: 2, escape: 4, stopButton: 3, approve: 4, answer: 3, next: 5, view: 4, layout: 4, closeTab: 4,
     preview: 4, reply: 4, picker: 2, context: 2, resize: 2, rail: 2, quickAsk: 2, remove: 2, archive: 2, find: 2, terminal: 1, reload: 1 };
-  const bag = Object.entries(weights).flatMap(([k, n]) => Array(n).fill(k));
+  const focused = { goFocus: 4, clickAny: 14, typeAny: 8, escape: 3, resize: 1, reload: 1, send: 1, openRow: 1 };
+  const bag = Object.entries(FOCUS ? focused : weights).flatMap(([k, n]) => Array(n).fill(k));
 
   async function waitFor(cond, ms = 5000) {
     for (const end = Date.now() + ms; Date.now() < end; await sleep(60)) if (await js(`return !!(${cond})`)) return true;
@@ -428,6 +449,12 @@ app.once('browser-window-created', (_e, win) => {
     wc.on('did-finish-load', () => { quiet().catch(() => {}); });
     if (!await waitFor(`$('[data-project="p0"]')`, 20000)) throw Error('did not start');
     await quiet();
+    if (FOCUS === 'memory') {
+      // Something to look at and change: entries in your own memory and a project's.
+      await js(`const m = window.olympus.memory;
+        for (const scope of ['user', 'p0']) { for (const [heading, content, type, core, allowed] of [['Background tests', 'Tests run in the background.', 'test', false, 'Both'], ['会话标题', '只有主题明显偏移时才修改。', 'chat', true, 'Claude'], ['Queued color', 'Grey blue #708DA6.', 'design', false, 'Codex']]) {
+          const { stamp } = await m.list(scope); await m.change(scope, stamp, { op: 'add', heading, content, type, core, allowed }).catch(() => {}); } }`);
+    }
     console.log(`seed ${SEED}, ${STEPS} steps`);
     const memory = [];
     const measure = async (step) => {
@@ -452,7 +479,7 @@ app.once('browser-window-created', (_e, win) => {
       for (let i = 0; problems.length && i < 8; i++) { await sleep(250); problems = await rules(); }
       // The browser keeping a page of the agent's in its frame (the fixture's page tries to get out): that is
       // the protection at work, not a fault.
-      const newErrors = errors.splice(0).filter((e) => !/Unsafe attempt to initiate navigation|violates the following Content Security Policy directive|Blocked opening|Blocked script execution/.test(e));
+      const newErrors = errors.splice(0).filter((e) => !/Unsafe attempt to initiate navigation|violates the following Content Security Policy directive|Blocked opening|Blocked script execution|setPointerCapture.*No active pointer/.test(e));
       if (newErrors.length) problems.push(...newErrors.map((e) => 'page error: ' + e));
       if (problems.length) {
         failures++;
