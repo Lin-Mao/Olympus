@@ -78,14 +78,15 @@ function toast(msg, isErr = false, undo = null) {
 // A long paste (a log, a file) shows a screenful until opened. All of it stays in the page, for copying,
 // quoting and Find, which opens it on a match.
 function foldLong(bubble, text) {
-  if (!bubble || !text || text.length < 1200) return;
-  const lines = text.split('\n').length;
+  if (!bubble || !text) return;
+  let lines = 1;
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) lines++;
   if (lines <= 30 && text.length <= 3000) return;
   bubble.classList.add('long');
   const more = document.createElement('button');
   more.type = 'button';
   more.className = 'bubble-more';
-  more.dataset.lines = lines.toLocaleString();
+  more.dataset.lines = lines === 1 ? '1 line' : `${lines.toLocaleString()} lines`;
   more.onclick = () => {
     const open = bubble.classList.toggle('open');
     more.setAttribute('aria-expanded', String(open));

@@ -178,6 +178,10 @@ app.once('browser-window-created', (_e, win) => {
     await js(`const i = $('.find-bar input'); i.value = 'log line 377 of'; i.dispatchEvent(new Event('input', { bubbles: true }))`);
     await wait(`${long}.classList.contains('open')`);
     await escape();
+    // Many short lines are as tall as long ones.
+    await send(Array.from({ length: 50 }, (_, i) => String(i)).join('\n'));
+    await wait(`all('#chat-timeline .ev.user .bubble.long').length === 2 && !$('#chat-timeline .working')`);
+    assert.equal(await js(`return getComputedStyle(all('#chat-timeline .ev.user .bubble.long')[1].nextElementSibling, '::after').content`), '"Show all · 50 lines"');
 
     // ---- A long queue scrolls on its own; the conversation above keeps its room
     await send('work with a long queue');

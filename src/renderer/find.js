@@ -104,7 +104,8 @@ export function createFind({ main, name, thread, leave }) {
     const { range } = found[now];
     const { steps, follow } = thread();
     steps.reveal(range.startContainer.parentElement);
-    range.startContainer.parentElement.closest('.bubble.long:not(.open)')?.classList.add('open');
+    const folded = range.startContainer.parentElement.closest('.bubble.long:not(.open)');
+    if (folded) { folded.classList.add('open'); folded.nextElementSibling?.setAttribute('aria-expanded', 'true'); }
     follow.show(range, bar.offsetHeight + 24);
   }
 

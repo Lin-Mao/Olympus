@@ -173,7 +173,7 @@ label.field > span { display: block; font-size: 12px; color: var(--text-2); marg
 .ev.user .bubble.long:not(.open) { max-height: 30em; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 5em), transparent); }
 .bubble-more { margin-top: 4px; padding: 2px 6px; border: 0; border-radius: 6px; background: none; color: var(--text-2); font: inherit; font-size: 12px; cursor: pointer; user-select: none; }
 .bubble-more:hover { color: var(--text); background: var(--bubble); }
-.bubble-more::after { content: "Show all · " attr(data-lines) " lines"; }
+.bubble-more::after { content: "Show all · " attr(data-lines); }
 .bubble.open + .bubble-more::after { content: "Show less"; }
 .bubble blockquote { margin: 8px 0; padding-left: 10px; border-left: 3px solid var(--bubble-line); color: var(--text-2); overflow-wrap: anywhere; }
 .bubble blockquote:first-child { margin-top: 0; }
