@@ -103,10 +103,11 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(t);
     }
-    let html = `<div class="library-section">
+    // One string per element at the top of the list, so that only what changed is drawn again.
+    const blocks = [`<div class="library-section">
       <button class="all-projects" data-action="projects" aria-current="${state.view === 'projects'}" title="All projects">Projects${icon('grid')}</button>
       <button id="new-project" data-action="create" title="New project" aria-label="New project">${icon('plus')}</button>
-    </div>`;
+    </div>`];
     let shown = 0;
     for (const p of projects()) {
       if (!p.pinned) continue;
@@ -115,7 +116,7 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
       const expanded = !folded.has(p.id);
       const foldLabel = expanded ? 'Collapse sessions' : 'Expand sessions';
       const waiting = members.filter((t) => t.status === 'waiting').length;
-      html += `<div class="project-block" data-project="${p.id}">
+      blocks.push(`<div class="project-block" data-project="${p.id}">
         <div class="project-row" draggable="true"${p.color ? ` data-project-color="${esc(p.color)}"` : ''}>
           <button class="project-fold" data-action="fold" aria-expanded="${expanded}" title="${foldLabel}" aria-label="${foldLabel} in ${esc(p.name)}">${icon(expanded ? 'folderOpen' : 'folder')}</button>
           <button class="project-toggle" data-action="workspace" aria-current="${state.projectId === p.id && state.view === 'chat'}" title="Open ${esc(p.name)}">
@@ -126,24 +127,39 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
         </div>
         ${expanded ? `<div class="project-children">${members.map((t) => row(t)).join('') ||
           '<button class="empty-project" data-action="new">+ New session</button>'}</div>` : ''}
-      </div>`;
+      </div>`);
     }
-    if (!state.projects.length) html += '<button class="add-project" data-action="create">Create a project</button>';
-    else if (!shown) html += '<button class="empty-project" data-action="projects">Pin a project to keep it here</button>';
+    if (!state.projects.length) blocks.push('<button class="add-project" data-action="create">Create a project</button>');
+    else if (!shown) blocks.push('<button class="empty-project" data-action="projects">Pin a project to keep it here</button>');
     const recent = groups.get(null);
-    html += '<div class="library-section">Recents</div>' + (recent.map((t) => row(t, project(t.projectId))).join('') ||
-      '<div class="empty-note">Sessions outside these projects appear here.</div>');
-    draw(html);
+    blocks.push('<div class="library-section">Recents</div>');
+    if (recent.length) blocks.push(...recent.map((t) => row(t, project(t.projectId))));
+    else blocks.push('<div class="empty-note">Sessions outside these projects appear here.</div>');
+    draw(blocks);
   }
 
-  function draw(html) {
+  function draw(content) {
+    const blocks = Array.isArray(content) ? content : null;
+    const html = blocks ? blocks.join('') : content;
     // Sessions at work report several times a second. A row replaced between press and release loses
     // the click, so the list is only drawn again when it would look different.
     if (list.drawn === html) return;
+    const before = list.blocks;
     list.drawn = html;
+    list.blocks = blocks;
     const focused = document.activeElement;
     const fold = focused?.matches('.project-fold') && focused.closest('[data-project]').dataset.project;
-    list.innerHTML = html;
+    // And then only the blocks that changed (a project, a row of Recents): with thousands of sessions,
+    // drawing it all again for one row took 150 ms each time a session started or finished.
+    if (blocks && before?.length === blocks.length && list.children.length === blocks.length) {
+      const one = document.createElement('template');
+      for (let i = 0; i < blocks.length; i++) {
+        if (blocks[i] === before[i]) continue;
+        one.innerHTML = blocks[i];
+        if (one.content.childElementCount !== 1 || one.content.childNodes.length !== 1) { list.innerHTML = html; break; }
+        list.children[i].replaceWith(one.content.firstElementChild);
+      }
+    } else list.innerHTML = html;
     if (fold) $(`[data-project="${CSS.escape(fold)}"] .project-fold`, list)?.focus({ preventScroll: true });
     if (focused?.matches('.all-projects')) $('.all-projects', list).focus({ preventScroll: true });
   }
