@@ -72,10 +72,12 @@ function reply(body, type, extra = {}) {
 }
 const notFound = (msg = 'Not found') => new Response(msg, { status: 404, headers: { 'content-type': 'text/plain' } });
 
-// Let pages report text selections to Olympus for Quote.
+// Let pages report text selections to Olympus for Quote. First thing in the page, after its doctype,
+// so that the page cannot leave the preview before the bridge is there (see bridge.js).
 function withBridge(html) {
   const tag = `<script src="${LIB}/bridge.js"></script>`;
-  return /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, `${tag}</body>`) : html + tag;
+  const head = /^(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i.exec(html);
+  return head ? head[0] + tag + html.slice(head[0].length) : tag + html;
 }
 
 // Viewer pages follow the app's theme inside the pane. On their own (PDF export) they stay light.

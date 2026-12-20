@@ -12,6 +12,16 @@
   const open = window.open;
   window.open = (...args) => (navigator.userActivation.isActive ? open.apply(window, args) : null);
 
+  // The window allows no other address in a preview, so a page that took its frame elsewhere (a script,
+  // a refresh, a form) was left as an empty error page. It stays; a form sent by a click opens in the browser.
+  if (window.navigation) navigation.addEventListener('navigate', (e) => {
+    let url;
+    try { url = new URL(e.destination.url); } catch { return; }
+    if (url.origin === location.origin || !e.cancelable) return;
+    e.preventDefault();
+    if (e.userInitiated && !e.formData && /^https?:$/.test(url.protocol)) open.call(window, url.href, '_blank');
+  });
+
   function report() {
     const sel = window.getSelection();
     const text = sel && sel.rangeCount ? sel.toString().trim() : '';
@@ -38,7 +48,7 @@
   });
 
   // A picture is copied by Olympus: ⌘C, or the menu of the right button.
-  if (document.body.classList.contains('kind-image')) {
+  if (document.body && document.body.classList.contains('kind-image')) {
     document.addEventListener('contextmenu', (e) => { e.preventDefault(); post({ olympus: 'image-menu', x: e.clientX, y: e.clientY }); });
     document.addEventListener('keydown', (e) => {
       if ((navigator.platform.startsWith('Mac') ? e.metaKey : e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') { e.preventDefault(); post({ olympus: 'copy-image' }); }
