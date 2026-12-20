@@ -110,7 +110,8 @@ mkdir -p dist
 hdiutil info | awk -v from="$PWD/dist/$name-" '
   /^image-path/ { mine = index($0, from) > 0 }
   mine && /^\/dev\/disk/ { print $1; mine = 0 }' | while read -r disk; do
-  hdiutil detach -quiet "$disk" 2>/dev/null || true
+  hdiutil detach -quiet "$disk" 2>/dev/null ||
+    echo "An installer of an older build is still open and in use ($disk). Eject it in Finder before opening the new one: until then the new one shows the old window." >&2
 done
 mv "$stage/$filename" "dist/$filename"
 echo "Built dist/$filename"
