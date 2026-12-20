@@ -103,5 +103,14 @@ done
 hdiutil convert -quiet "$stage/writable.dmg" -format UDZO -o "$stage/$filename"
 hdiutil verify -quiet "$stage/$filename"
 mkdir -p dist
+# An installer of this app that was opened from here and never ejected is an older build by now. It
+# has the same disk name, and Finder finds the window's background by that name: the new installer
+# would show the old one's picture, and the old app would be the one in the window you look at first.
+# So put those disks away. One that is in use stays.
+hdiutil info | awk -v from="$PWD/dist/$name-" '
+  /^image-path/ { mine = index($0, from) > 0 }
+  mine && /^\/dev\/disk/ { print $1; mine = 0 }' | while read -r disk; do
+  hdiutil detach -quiet "$disk" 2>/dev/null || true
+done
 mv "$stage/$filename" "dist/$filename"
 echo "Built dist/$filename"
