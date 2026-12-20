@@ -179,6 +179,18 @@ app.once('browser-window-created', (_e, win) => {
     await wait(`${long}.classList.contains('open')`);
     await escape();
 
+    // ---- A long queue scrolls on its own; the conversation above keeps its room
+    await send('work with a long queue');
+    await wait(`$('#chat-timeline .working')`);
+    for (let i = 1; i <= 25; i++) { await send(`queued ${i}`); await sleep(60); }
+    await wait(`all('.pending-item').length === 25`);
+    assert.ok(await js(`return $('.timeline-wrap').getBoundingClientRect().height > 200 && $('.chat-head').getBoundingClientRect().top >= 0`), 'the conversation stays in view');
+    await js(`$('#composer [data-input]').focus()`);
+    await escape();   // stops the turn; the queue is held
+    await wait(`!$('#chat-timeline .working')`);
+    await js(`for (const x of all('.pending-item .x')) x.click()`);
+    await wait(`!all('.pending-item').length`);
+
     // ---- A folder typed by hand in Settings: a relative one is refused with the reason, not "Saved"
     await js(`$('.rail-btn[data-view="settings"]').click()`);
     await wait(`$('#view-settings.active [data-k=taskRoot]')`);
@@ -196,7 +208,7 @@ app.once('browser-window-created', (_e, win) => {
 
     await shot('corners');
     assert.deepEqual(errors, []);
-    console.log('Corners: New session before the shell answered, a stale drag, Escape over the reply box and panels, the model menu, a message that could not be kept, Live across a reload, a long paste, and a relative folder in Settings passed.');
+    console.log('Corners: New session before the shell answered, a stale drag, Escape over the reply box and panels, the model menu, a message that could not be kept, Live across a reload, a long paste, a long queue, and a relative folder in Settings passed.');
   }
   wc.once('did-finish-load', () => run().then(() => app.exit(0), (err) => { console.error(err); console.error('PAGE', errors); shot('corners-failed').finally(() => app.exit(1)); }));
 });
