@@ -33,6 +33,21 @@ fs.writeFileSync(path.join(tmp, 'data', 'settings.json'), JSON.stringify({
   claudePath: path.join(__dirname, 'bin/claude'), codexPath: path.join(__dirname, 'bin/codex'),
 }));
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+// Nothing here may open a window in front of you: native dialogs, Finder, the browser and the Trash
+// answer at once in this process.
+{
+  const { dialog, shell } = require('electron');
+  const asked = (what) => { process.stdout.write(`(answered ${what} here)\n`); };
+  dialog.showOpenDialog = async () => { asked('open dialog'); return { canceled: true, filePaths: [] }; };
+  dialog.showSaveDialog = async () => { asked('save dialog'); return { canceled: true }; };
+  dialog.showMessageBox = async (...a) => { asked('message box'); const o = a.find((x) => x && x.buttons) || {}; return { response: o.cancelId ?? 0, checkboxChecked: false }; };
+  dialog.showMessageBoxSync = () => 0;
+  dialog.showErrorBox = () => asked('error box');
+  shell.openPath = async () => { asked('open path'); return ''; };
+  shell.showItemInFolder = () => asked('Finder');
+  shell.openExternal = async () => asked('browser');
+  shell.trashItem = async (p) => { fs.rmSync(p, { recursive: true, force: true }); };
+}
 const { LiveMonitor, Traffic } = require('../../src/main/live');
 LiveMonitor.prototype.discover = async () => {};
 Traffic.prototype.start = () => {};
@@ -297,6 +312,19 @@ app.once('browser-window-created', (_e, win) => {
       await js(`$('.modal-back [data-x]')?.click()`);   // an error left it open
       return id ? id.slice(0, 8) : '';
     },
+    async clickAny() {
+      // Any control on screen: buttons, tabs, menu items, links and checkboxes, wherever we are.
+      const n = await js(`window.__clickable = all('button, [role=tab], [role=menuitem], a[href], input[type=checkbox], input[type=radio], summary, select')
+        .filter(e => { const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2 && r.bottom > 0 && r.top < innerHeight && !e.disabled && !e.closest('[hidden], [inert]'); });
+        return window.__clickable.length`);
+      if (!n) return 'nothing';
+      const i = Math.floor(r() * n);
+      const what = await js(`const e = window.__clickable[${i}]; const name = (e.getAttribute('aria-label') || e.title || e.textContent || e.tagName).trim().replace(/\s+/g, ' ').slice(0, 40);
+        if (e.tagName === 'SELECT') { const o = e.options; if (o.length) { e.selectedIndex = Math.floor(Math.random() * o.length); e.dispatchEvent(new Event('change', { bubbles: true })); } }
+        else e.click(); return name`);
+      drafts.forEach((v, k) => drafts.set(k, null));   // a click can move what was written anywhere
+      return what;
+    },
     async project() {
       // A project made or deleted while its conversations may be open in tabs.
       const list = await js(`return (await api.projects.list()).map(p => p.id)`);
@@ -328,7 +356,7 @@ app.once('browser-window-created', (_e, win) => {
       return '';
     },
   };
-  const weights = { dragTab: 4, archiveUI: 2, deleteUI: 2, project: 2, shortcut: 5, permission: 2, model: 2, note: 3, live: 2, openRow: 8, newSession: 4, type: 8, send: 9, steer: 2, escape: 4, stopButton: 3, approve: 4, answer: 3, next: 5, view: 4, layout: 4, closeTab: 4,
+  const weights = { clickAny: 10, dragTab: 4, archiveUI: 2, deleteUI: 2, project: 2, shortcut: 5, permission: 2, model: 2, note: 3, live: 2, openRow: 8, newSession: 4, type: 8, send: 9, steer: 2, escape: 4, stopButton: 3, approve: 4, answer: 3, next: 5, view: 4, layout: 4, closeTab: 4,
     preview: 4, reply: 4, picker: 2, context: 2, resize: 2, rail: 2, quickAsk: 2, remove: 2, archive: 2, find: 2, terminal: 1, reload: 1 };
   const bag = Object.entries(weights).flatMap(([k, n]) => Array(n).fill(k));
 
@@ -398,7 +426,9 @@ app.once('browser-window-created', (_e, win) => {
       // A rule may hold again a moment later (a reply arriving, a pane drawing): only what stays counts.
       let problems = await rules();
       for (let i = 0; problems.length && i < 8; i++) { await sleep(250); problems = await rules(); }
-      const newErrors = errors.splice(0);
+      // The browser keeping a page of the agent's in its frame (the fixture's page tries to get out): that is
+      // the protection at work, not a fault.
+      const newErrors = errors.splice(0).filter((e) => !/Unsafe attempt to initiate navigation|violates the following Content Security Policy directive|Blocked opening|Blocked script execution/.test(e));
       if (newErrors.length) problems.push(...newErrors.map((e) => 'page error: ' + e));
       if (problems.length) {
         failures++;

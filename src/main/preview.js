@@ -198,13 +198,21 @@ function previewUrl(id, rel, kind, v) {
 
 // Keep preview frames inside the preview: web links open in the browser instead.
 function guardFrames(wc, openExternal) {
+  const opened = [];   // when links of previews were last opened in the browser
   wc.on('will-frame-navigate', (e) => {
     if (e.isMainFrame) return;
     const url = e.url || '';
     if (/^(olympus-preview:|about:|chrome-extension:|blob:|data:)/.test(url)) return;
     e.preventDefault();
     // Only a page you clicked in: one that goes elsewhere by itself would open your browser again and again.
-    if (/^https?:\/\//i.test(url) && wc.focusedFrame && wc.focusedFrame !== wc.mainFrame) openExternal(url);
+    if (!/^https?:\/\//i.test(url) || !wc.focusedFrame || wc.focusedFrame === wc.mainFrame) return;
+    // Still a page that, once clicked in, keeps going elsewhere on a timer could. A person does not
+    // open the same link twice in a few seconds, nor more than a few in ten.
+    const now = Date.now();
+    while (opened.length && now - opened[0].at > 10000) opened.shift();
+    if (opened.length >= 3 || opened.some((o) => o.url === url)) return;
+    opened.push({ url, at: now });
+    openExternal(url);
   });
 }
 

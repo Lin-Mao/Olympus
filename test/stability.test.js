@@ -949,3 +949,20 @@ test('a damaged entry in the notes or artifacts index is left out, and the rest 
   assert.equal(tm.shelf.list().length, 1);
   assert.equal(files.problems.length - before, 3);
 });
+
+test('a preview page that keeps going elsewhere cannot keep opening the browser', () => {
+  const { guardFrames } = require('../src/main/preview');
+  const wc = new EventEmitter();
+  wc.mainFrame = {}; wc.focusedFrame = {};   // you clicked in the preview
+  const opened = [];
+  guardFrames(wc, (url) => opened.push(url));
+  const go = (url) => { let stopped = false; wc.emit('will-frame-navigate', { isMainFrame: false, url, preventDefault: () => { stopped = true; } }); return stopped; };
+  assert.equal(go('https://example.com/a'), true);
+  for (let i = 0; i < 20; i++) go('https://example.com/a');   // the same, on a timer
+  for (let i = 0; i < 20; i++) go(`https://example.com/${i}`);
+  assert.deepEqual(opened, ['https://example.com/a', 'https://example.com/0', 'https://example.com/1']);
+  assert.equal(go('olympus-preview://x/y.html'), false, 'its own pages load');
+  wc.focusedFrame = wc.mainFrame;   // not clicked in: nothing opens
+  assert.equal(go('https://other.example/'), true);
+  assert.equal(opened.length, 3);
+});
