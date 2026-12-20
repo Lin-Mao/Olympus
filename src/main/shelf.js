@@ -123,9 +123,12 @@ class Shelf extends EventEmitter {
     const dir = path.dirname(this.store.dir(id));
     this.write(this.items.filter((a) => a.id !== id));
     this.seen.delete(id);
+    this.unlike.delete(id);
     if (!fs.existsSync(dir)) return;
     const trash = this.tasks.trashItem;
-    if (trash) trash(dir).catch(() => fs.rmSync(dir, { recursive: true, force: true }));
+    // Its saved versions may be the only copies of what the document was. When the Trash refuses
+    // (another disk, no permission) they stay where they are, as uploads do: never deleted for good.
+    if (trash) trash(dir).catch((err) => console.error('artifact: its saved versions are kept in', dir, err.message));
     else fs.rmSync(dir, { recursive: true, force: true });
   }
 

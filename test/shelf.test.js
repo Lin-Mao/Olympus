@@ -196,3 +196,32 @@ test('a document whose saved versions cannot be read does not take the list down
   tm.shelf.remove(bad.id);
   assert.deepEqual(tm.shelf.list().map((r) => r.rel), ['good.md']);
 });
+
+test('when the Trash refuses, the saved versions of a removed document stay where they are', async (t) => {
+  const { cwd, dir } = setup(t);
+  const trashed = [];
+  let refuse = true;
+  const tm = new TaskManager(dir, { get: () => ({ taskRoot: path.join(dir, 'Olympus'), maxParallel: 3, defaultAutonomy: 'edits' }) }, {
+    sessionFactory: fake.createSession,
+    trashItem: async (p) => { if (refuse) throw new Error('Failed to move item to Trash'); trashed.push(p); fs.rmSync(p, { recursive: true }); },
+  });
+  t.after(() => tm.stopAll());
+  t.mock.method(console, 'error', () => {});
+  for (const name of ['one.md', 'two.md']) fs.writeFileSync(path.join(cwd, name), name);
+  const task = await done(tm, tm.create({ cwd, prompt: 'hello' }));
+  const one = tm.shelf.add(task.id, path.join(cwd, 'one.md')).item;
+  const two = tm.shelf.add(task.id, path.join(cwd, 'two.md')).item;
+  const versions = (a) => path.dirname(tm.artifacts.dir(a.id));
+  assert.ok(fs.existsSync(versions(one)) && fs.existsSync(versions(two)));
+  tm.shelf.remove(one.id);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(tm.shelf.list().map((r) => r.rel), ['two.md'], 'it is out of the list');
+  assert.ok(fs.existsSync(versions(one)), 'its versions were not deleted for good');
+  assert.ok(fs.readdirSync(path.join(versions(one), 'versions')).length > 0);
+  // With a Trash that takes them, they go there.
+  refuse = false;
+  tm.shelf.remove(two.id);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(trashed, [versions(two)]);
+  assert.ok(fs.existsSync(path.join(cwd, 'two.md')), 'the file itself is never touched');
+});

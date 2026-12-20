@@ -247,3 +247,37 @@ test('a note removed or renamed by another program while it is written in keeps 
     assert.throws(() => notes.write(id, '  ', notes.items.find((n) => n.id === id).hash), /no longer/);
   } finally { notes.watcher?.close?.(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a note whose file is gone is still known for a month, then forgotten', () => {
+  const { notes, root, dir, make } = setup();
+  const kept = notes.create('p1'), moved = notes.create(), deleted = notes.create();
+  notes.write(kept, 'stays'); notes.write(moved, 'will be renamed'); notes.write(deleted, 'will be deleted');
+  notes.rename(kept, 'Stays'); notes.rename(moved, 'Moves'); notes.rename(deleted, 'Goes');
+  notes.pin(moved, true);
+  // Another program deletes one file and takes another out of the folder for a while.
+  fs.unlinkSync(path.join(dir, 'Goes.md'));
+  fs.renameSync(path.join(dir, 'Moves.md'), path.join(root, 'Moves elsewhere.md'));
+  assert.deepEqual(notes.list().map((n) => n.title), ['Stays']);
+  const index = () => JSON.parse(fs.readFileSync(path.join(root, 'notes.json'), 'utf8'));
+  assert.equal(index().length, 3, 'both are still known');
+  assert.ok(index().filter((n) => n.goneAt).length === 2);
+  // It comes back under another name within the month: the same note, with its pin.
+  fs.renameSync(path.join(root, 'Moves elsewhere.md'), path.join(dir, 'Moved back.md'));
+  const back = notes.list().find((n) => n.title === 'Moved back');
+  assert.deepEqual([back.id, back.pinned], [moved, true]);
+  assert.equal(index().find((n) => n.id === moved).goneAt, undefined);
+  // A month and a day after its file went, the deleted one is forgotten; also after a restart.
+  const saved = index();
+  saved.find((n) => n.id === deleted).goneAt = Date.now() - 31 * 24 * 3600 * 1000;
+  fs.writeFileSync(path.join(root, 'notes.json'), JSON.stringify(saved));
+  const again = make();
+  assert.deepEqual(again.list().map((n) => n.title).sort(), ['Moved back', 'Stays']);
+  assert.deepEqual(index().map((n) => n.id).sort(), [kept, moved].sort());
+  // A time that is no time (an edited file) does not make it forgotten at once, nor kept for good.
+  const odd = index();
+  odd.push({ id: 'x1', name: 'Never was', goneAt: 'long ago' });
+  fs.writeFileSync(path.join(root, 'notes.json'), JSON.stringify(odd));
+  const third = make();
+  third.list();
+  assert.ok(Number.isFinite(index().find((n) => n.id === 'x1').goneAt));
+});

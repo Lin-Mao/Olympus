@@ -37,6 +37,8 @@ function brief(text) {
 }
 const todosLeft = (text) => (text.match(/^[ \t]*(?:[-*+]|\d+[.)])\s+\[ \]\s/gm) || []).length;
 
+const KEEP_GONE_MS = 30 * 24 * 3600 * 1000;   // how long a note whose file is gone is still known
+
 class Notes extends EventEmitter {
   // folder(): where the notes are. trashItem(path): Electron's shell.trashItem.
   constructor({ dataDir, folder, trashItem, hasProject = () => true, watch = true }) {
@@ -124,7 +126,18 @@ class Notes extends EventEmitter {
       if (n.ino !== st.ino) { n.ino = st.ino; changed = true; }
       return { n, st };
     });
-    for (const n of gone) delete n.matched;
+    // What is known of a note whose file is gone (its project, group and pin) is kept for a month: the
+    // file may have been renamed while Olympus was closed, or its disk be away, and is known again by
+    // its number. Not for good: the list of them would only grow, and on disks that give a number out
+    // again a new file would one day take up what an old note left.
+    const now = Date.now();
+    for (const { n } of rows) if (n.goneAt) { delete n.goneAt; changed = true; }
+    for (const n of gone) {
+      if (n.matched) { delete n.matched; continue; }
+      if (!Number.isFinite(n.goneAt)) { n.goneAt = now; changed = true; }
+    }
+    const kept = this.items.filter((n) => !(Number.isFinite(n.goneAt) && now - n.goneAt > KEEP_GONE_MS));
+    if (kept.length < this.items.length) { this.items = kept; changed = true; }
     // The text of a note that is gone is not kept.
     if (this.cache.size > rows.length) {
       const ids = new Set(rows.map(({ n }) => n.id));
