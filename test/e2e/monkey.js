@@ -286,6 +286,8 @@ app.once('browser-window-created', (_e, win) => {
       // ⌘W on a page without tabs closes the window, as on any Mac: not here.
       if (k === 'w' && !await js(`return !!$('#view-chat.active, #view-notes.active')`)) return 'skip ⌘w';
       const code = k === 'Enter' ? 'Enter' : k === ',' ? 'Comma' : /\d/.test(k) ? 'Digit' + k : 'Key' + k.toUpperCase();
+      // ⌘Enter in a message box sends it (or steers the turn), as Send now does.
+      if (k === 'Enter' && await js(`return !!document.activeElement?.closest?.('.composer2, .draft-editor')`)) drafts.forEach((v, id) => drafts.set(id, null));
       await key(k, code, 4 | (shift ? 8 : 0));
       await sleep(120);
       if (await js(`return !!$('#quick-ask[open]')`)) await js(`$('#quick-ask [data-close]')?.click()`);
@@ -445,7 +447,8 @@ app.once('browser-window-created', (_e, win) => {
       const want = p.id && drafts.get(p.id);
       if (typeof want === 'string' && p.value !== null && p.value.trim() !== want.trim()) {
         const saved = await js(`return JSON.stringify(await api.drafts.read(${JSON.stringify(p.id)}).catch(e => 'error ' + e.message)).slice(0, 200)`);
-        const where = await js(`return { focused: document.activeElement?.className, views: all('.view.active').map(v => v.id), panes: all('.ws-group.open').map(g => g.querySelector('.ws-tab.active')?.dataset.key) }`);
+        const where = await js(`return { focused: document.activeElement?.className, views: all('.view.active').map(v => v.id), panes: all('.ws-group.open').map(g => g.querySelector('.ws-tab.active')?.dataset.key),
+          sent: (await api.tasks.events(${JSON.stringify(p.id)}).catch(() => [])).some(e => e.kind === 'user' && e.text?.trim() === ${JSON.stringify(want.trim())}) }`);
         problems.push(`${p.id.slice(0, 8)}: message box has ${JSON.stringify(p.value.slice(0, 30))}, expected ${JSON.stringify(want.slice(0, 30))}; saved draft ${saved}; ${JSON.stringify(where)}`);
       }
     }
