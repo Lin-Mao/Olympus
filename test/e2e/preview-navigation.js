@@ -50,7 +50,19 @@ const watch = (ses) => {
   });
 };
 // Any request to open another application is refused and noted: nothing may come to the front.
-app.on('session-created', (ses) => { watch(ses); ses.setPermissionRequestHandler((_wc, perm, cb, details) => { asked.push(perm + ' ' + (details.externalURL || '')); cb(false); }); });
+// Olympus has a rule of its own for what pages may ask (main.js); it is set after this, so it is wrapped:
+// what is asked is noted here, and its answer goes on. Without a rule, everything is refused.
+app.on('session-created', (ses) => {
+  watch(ses);
+  const set = ses.setPermissionRequestHandler.bind(ses);
+  const noting = (rule) => set((wc, perm, cb, details) => {
+    if (perm === 'openExternal' || details.externalURL) asked.push(perm + ' ' + (details.externalURL || ''));
+    if (rule) rule(wc, perm, (ok) => { if (ok && !String(details.requestingUrl || '').startsWith('file://')) asked.push('GIVEN ' + perm); cb(ok); }, details);
+    else cb(false);
+  });
+  ses.setPermissionRequestHandler = noting;
+  noting(null);
+});
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 app.once('browser-window-created', (_e, win) => {

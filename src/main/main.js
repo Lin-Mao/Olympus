@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification, net, nativeTheme, clipboard, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, net, nativeTheme, clipboard, nativeImage, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Settings, notesFolder } = require('./settings');
@@ -162,7 +162,24 @@ function unexpected(err) {
   send('app:problem', `Something went wrong: ${err?.message || err}`);
 }
 
+// What a page may ask of the system. Electron says yes to everything unless told otherwise, so a page
+// an agent wrote, printed to a PDF or drawn for a thumbnail in a window of its own, could have the
+// microphone, your place, notifications or the clipboard asked for in Olympus's name. Only Olympus's own
+// page gets anything, and only the clipboard (Copy buttons, and pasting as plain text in a note).
+function guardPermissions(ses) {
+  const OWN = new Set(['clipboard-sanitized-write', 'clipboard-read']);
+  const ownPage = (url) => typeof url === 'string' && url.startsWith('file://') && /\/renderer\/index\.html(?:[?#]|$)/.test(url);
+  ses.setPermissionRequestHandler((wc, permission, callback, details) => {
+    callback(OWN.has(permission) && !!win && !win.isDestroyed() && wc === win.webContents && details?.isMainFrame !== false && ownPage(details?.requestingUrl || wc.getURL()));
+  });
+  // Asked without a request too (is it allowed already?), sometimes without saying which page asks.
+  ses.setPermissionCheckHandler((wc, permission, origin, details) => OWN.has(permission) && details?.isMainFrame !== false
+    && (wc ? !!win && !win.isDestroyed() && wc === win.webContents && ownPage(wc.getURL()) : String(origin || '').startsWith('file://')));
+  ses.setDevicePermissionHandler(() => false);   // no USB, serial or HID device for any page
+}
+
 app.whenReady().then(async () => {
+  guardPermissions(session.defaultSession);
   if (!app.isPackaged && !background) app.dock?.setIcon(appIcon);
   const dataDir = app.getPath('userData');
   settings = new Settings(dataDir, dev?.defaults);
