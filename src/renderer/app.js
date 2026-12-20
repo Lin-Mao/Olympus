@@ -12,6 +12,7 @@ import { createLive, lasted } from './live.js';
 import { turnMarks } from './turn-marks.js';
 import { hasDraft, mountDraft, chipText, normalize, fromText } from './draft.js';
 import { openReplyBox, closeReplyBox } from './reply-box.js';
+import { anchor, findQuote } from './quote-mark.js';
 import { createDraftStorage } from './draft-storage.js';
 import { showImagePreview } from './image-preview.js';
 import { mountSessionTokens, tokensText } from './session-tokens.js';
@@ -964,7 +965,7 @@ function createChatPane(main, pane) {
       else state.drafts.delete(key);
       draftStorage.changed(key);
       paintActions(key);
-    }, (chip, el) => editReply(key, chip, el));
+    }, (chip, el) => editReply(key, chip, el), markQuote);
 
     let session = t || nc;
     const paintNotice = () => {
@@ -1383,12 +1384,25 @@ function createChatPane(main, pane) {
     const range = at.range;
     // The draft it belongs to, also if another session is shown by the time the box closes.
     const box = editor;
+    // Where in the conversation it is, for its chip to show again.
+    const where = range && !source ? anchor(range, text) : null;
     openReplyBox({
       quote: text, source, range, toast, owner: main, ...replyTarget(key),
       anchor: () => (range?.startContainer.isConnected ? range.getBoundingClientRect() : at.rect),
-      add: reply => box.add(text, source, reply),
+      add: reply => box.add(text, source, reply, where),
       send: reply => sendReply(key, { text, source, reply }),
     });
+  }
+  // The passage a chip replies to, where it still is in the conversation shown. Not in a document.
+  function quoteRange(chip) {
+    return chip && !chip.source && thread?.el.isConnected ? findQuote(thread.el, chip.text, chip.at) : null;
+  }
+  // Marked while the pointer is on its chip. The reply box, while open, marks it itself.
+  function markQuote(chip) {
+    const shown = chip && !editor?.chipAt(chip)?.classList.contains('editing');
+    const range = shown && CSS.highlights ? quoteRange(chip) : null;
+    if (range) CSS.highlights.set('quote-at', new Highlight(range));
+    else CSS.highlights?.delete('quote-at');
   }
   function replyTarget(key) {
     const t = state.tasks.get(key);
@@ -1397,8 +1411,9 @@ function createChatPane(main, pane) {
   // A chip in the message box, opened again from where it is.
   function editReply(key, chip, el) {
     const box = editor;
+    markQuote(null);
     openReplyBox({
-      quote: chip.text, source: chip.source, reply: chip.reply, chip: el, toast, owner: main, ...replyTarget(key),
+      quote: chip.text, source: chip.source, reply: chip.reply, chip: el, range: quoteRange(chip), toast, owner: main, ...replyTarget(key),
       anchor: () => (el.isConnected ? el.getBoundingClientRect() : null),
       keep: reply => box.update(chip, reply),
       remove: () => { box.remove(chip); draftField()?.focus({ preventScroll: true }); },

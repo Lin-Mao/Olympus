@@ -2,16 +2,21 @@
 // box, then what is typed in it. The existing message format is used at the send boundary, including
 // queue, steer and CLI history: each quote as `> ` lines, with "In <file>:" before a quote from a
 // document, then its reply.
-// A chip is { quote: true, text: the quoted passage, source?: the file it is from, reply? }.
+// A chip is { quote: true, text: the quoted passage, source?: the file it is from, reply?,
+// at?: where in the conversation it was taken from, see quote-mark.js }.
 
 const joined = (...texts) => texts.map(s => (s || '').trim()).filter(Boolean).join('\n\n');
+const whole = n => Number.isInteger(n) && n >= 0;
+const placed = at => (whole(at?.seq) && whole(at?.n) ? { at: { seq: at.seq, n: at.n } } : {});
+// On one line, and no longer than a chip can show.
+const brief = s => s.replace(/\s+/g, ' ').trim().slice(0, 200);
 
 // Drafts saved before the chips had quotes and replies as separate parts. A reply after a quote
 // belongs to it; text before the first quote goes in front of what is typed.
 export function normalize({ parts = [], tail = '' } = {}) {
   const chips = [], lead = [];
   for (const p of parts) {
-    if (p.quote) chips.push({ quote: true, text: p.text, ...(p.source ? { source: p.source } : {}), reply: p.reply || '' });
+    if (p.quote) chips.push({ quote: true, text: p.text, ...(p.source ? { source: p.source } : {}), ...placed(p.at), reply: p.reply || '' });
     else if (chips.length) chips.at(-1).reply = joined(chips.at(-1).reply, p.text);
     else lead.push(p.text);
   }
@@ -52,7 +57,8 @@ export function fromText(text) {
 }
 
 // onEdit(chip, element): a chip was clicked, to edit its reply (reply-box.js).
-export function mountDraft(root, saved, onChange, onEdit) {
+// onPoint(chip or null): the pointer or the keyboard is on a chip, or has left it.
+export function mountDraft(root, saved, onChange, onEdit, onPoint) {
   const editor = root.querySelector('.draft-editor');
   const row = editor.querySelector('.draft-parts');
   const input = editor.querySelector('[data-input]');
@@ -65,20 +71,26 @@ export function mountDraft(root, saved, onChange, onEdit) {
 
   function render() {
     input.value = draft.tail;
+    onPoint?.(null);   // a chip that is taken away is not left
     row.replaceChildren(...draft.parts.map(chip => {
       const box = document.createElement('span');
       box.className = 'q-chip' + (chip.source ? ' from-file' : '');
       const open = document.createElement('button');
       open.type = 'button';
       open.className = 'q-open';
-      const label = chip.reply.trim() ? chip.reply : chip.text;
+      const replied = !!chip.reply.trim();
+      const label = replied ? chip.reply : chip.text;
       open.innerHTML = '<svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true">' + (chip.source
         ? '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Zm0 0v6h6"/>' : '<path d="M4 4h16v13H9l-5 4Z"/>') + '</svg>';
       if (chip.source) open.append(Object.assign(document.createElement('span'), { className: 'q-src', textContent: chip.source }));
-      open.append(Object.assign(document.createElement('span'), { className: 'q-label' + (chip.reply.trim() ? '' : ' q-only'), textContent: label.replace(/\s+/g, ' ').trim() }));
-      open.title = (chip.source ? chip.source + '\n' : '') + '“' + chip.text.trim() + '”' + (chip.reply.trim() ? '\n\n' + chip.reply.trim() : '') + '\n\nClick to edit';
-      open.setAttribute('aria-label', 'Edit reply to quote: ' + label.slice(0, 80));
+      // What it replies to comes first: several replies may all say "yes".
+      if (replied) open.append(Object.assign(document.createElement('span'), { className: 'q-quote', textContent: brief(chip.text) }));
+      open.append(Object.assign(document.createElement('span'), { className: 'q-label' + (replied ? '' : ' q-only'), textContent: brief(label) }));
+      open.title = (chip.source ? chip.source + '\n' : '') + '“' + chip.text.trim() + '”' + (replied ? '\n\n' + chip.reply.trim() : '') + '\n\nClick to edit';
+      open.setAttribute('aria-label', replied ? `Edit reply “${brief(chip.reply).slice(0, 80)}” to “${brief(chip.text).slice(0, 80)}”` : 'Reply to quote: ' + brief(chip.text).slice(0, 80));
       open.onclick = () => onEdit?.(chip, box);
+      box.onpointerenter = open.onfocus = () => onPoint?.(chip);
+      box.onpointerleave = open.onblur = () => onPoint?.(null);
       const x = document.createElement('button');
       x.type = 'button';
       x.className = 'q-x';
@@ -103,9 +115,9 @@ export function mountDraft(root, saved, onChange, onEdit) {
     text: () => draftText({ parts: draft.parts, tail: input.value }),
     has: chip => draft.parts.includes(chip),
     // A reply to a quote, from the box beside it.
-    add(text, source, reply = '') {
+    add(text, source, reply = '', at = null) {
       if (input.disabled || !text.trim()) return null;
-      const chip = { quote: true, text, ...(source ? { source } : {}), reply: reply.trim() };
+      const chip = { quote: true, text, ...(source ? { source } : {}), ...placed(at), reply: reply.trim() };
       draft.parts.push(chip);
       render();
       changed();

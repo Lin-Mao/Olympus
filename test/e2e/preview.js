@@ -317,9 +317,32 @@ async function drive(win) {
   await js(`document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
   assert.equal(await js(`document.querySelector('.reply-box')`), null);
   assert.deepEqual(await js(`[...document.querySelectorAll('#composer .q-label')].map(l => l.textContent)`), ['First comment', 'Second commen']);
+  // Each chip says what it replies to, before the reply: several replies may all be "yes".
+  const oneLine = (text) => text.replace(/\s+/g, ' ').trim().slice(0, 200);
+  assert.deepEqual(await js(`[...document.querySelectorAll('#composer .q-quote')].map(l => l.textContent)`), [oneLine(firstPart), oneLine(secondPart)]);
+  r.chipFits = await js(`[...document.querySelectorAll('#composer .q-chip')].every(c => c.getBoundingClientRect().width <= 400 && c.querySelector('.ui-ico').getBoundingClientRect().width === 14)`);
+  assert.equal(r.chipFits, true);
+  // The pointer on a chip marks the passage in the conversation, in the reply it was taken from.
+  const point = (n, type) => js(`document.querySelectorAll('#composer .q-chip')[${n}].dispatchEvent(new PointerEvent('${type}'))`);
+  const marked = () => js(`(() => {
+    const mark = CSS.highlights.get('quote-at');
+    if (!mark?.size) return null;
+    const [range] = mark, replies = [...document.querySelectorAll('#chat-timeline .ev.text')];
+    return { text: range.toString().replace(/\\s+/g, ''), reply: replies.indexOf(range.startContainer.parentElement.closest('.ev.text')) - replies.length };
+  })()`);
+  assert.equal(await marked(), null);
+  await point(0, 'pointerenter');
+  assert.deepEqual(await marked(), { text: firstPart.replace(/\s+/g, ''), reply: -2 });
+  await point(0, 'pointerleave');
+  assert.equal(await marked(), null, 'only while the pointer is there');
+  await point(1, 'pointerenter');
+  assert.deepEqual(await marked(), { text: secondPart.replace(/\s+/g, ''), reply: -1 });
+  await shot('8-quote-marked');
   // A chip opens its box again, above it.
   await js(`document.querySelectorAll('#composer .q-open')[1].click()`);
   await waitFor(`document.querySelector('.reply-box [data-remove]') && document.querySelector('#composer .q-chip.editing')`);
+  // Its box marks the passage while it is open, in place of the chip.
+  assert.deepEqual(await js(`[CSS.highlights.get('reply-quote')?.size, CSS.highlights.has('quote-at')]`), [1, false]);
   r.reopened = await js(`(() => { const b = document.querySelector('.reply-box').getBoundingClientRect(), c = document.querySelector('#composer .q-chip.editing').getBoundingClientRect(); return b.bottom <= c.top; })()`);
   assert.equal(r.reopened, true);
   await js(`(() => { const t = document.querySelector('.reply-box textarea'); t.value += 't'; t.dispatchEvent(new Event('input')); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()`);
@@ -367,6 +390,30 @@ async function drive(win) {
   await js(`document.querySelector('[data-session="${chatId}"] .session-open').click()`);
   await waitFor(`document.querySelector('#composer .q-chip .q-label')?.textContent === 'Left open'`);
   await js(`document.querySelector('#composer .q-chip .q-x').click()`);
+  // A letter that is in a reply more than once: the chip marks the one that was chosen, also after it was saved.
+  const again = await js(`(() => {
+    const md = [...document.querySelectorAll('#chat-timeline .ev.text .md')].at(-1);
+    md.scrollIntoView({ block: 'center' });
+    const walk = document.createTreeWalker(md, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) for (const c of new Set(n.data.replace(/\\s/g, ''))) {
+      const second = n.data.indexOf(c, n.data.indexOf(c) + 1);
+      if (second < 0) continue;
+      const range = document.createRange(); range.setStart(n, second); range.setEnd(n, second + 1);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+      window.chosen = { node: n, at: second };
+      return c;
+    }
+  })()`);
+  assert.ok(again, 'a letter twice in the last reply');
+  await waitFor(`document.querySelector('.ask-btn:not([hidden])')`);
+  await js(`document.querySelector('.ask-btn').click()`);
+  await js(`(() => { const t = document.querySelector('.reply-box textarea'); t.value = 'This one'; t.dispatchEvent(new Event('input')); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()`);
+  await draftIs((d) => d?.parts?.[0]?.at?.n >= 1 && d.parts[0].at.seq > 0, 'where the quote is from is saved with it');
+  await point(0, 'pointerenter');
+  assert.deepEqual(await js(`(() => { const [range] = CSS.highlights.get('quote-at') || []; return range && [range.startContainer === chosen.node, range.startOffset === chosen.at, range.toString()]; })()`), [true, true, again]);
+  // Taken away under the pointer: nothing stays marked.
+  await js(`document.querySelector('#composer .q-chip .q-x').click()`);
+  assert.equal(await js(`CSS.highlights.has('quote-at')`), false);
 
   // A code block in a reply: the copy button comes to the block the pointer is on, and copies the code alone.
   await js(`(() => { window.copiedCode = []; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { window.copiedCode.push(t); } } }); })()`);
