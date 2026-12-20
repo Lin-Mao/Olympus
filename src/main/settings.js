@@ -27,23 +27,35 @@ const DEFAULTS = {
   codexModel: '',
 };
 
+// The same bounds for what is saved and for what is read: a file edited by hand or written by an older
+// version must not leave, say, no slot for any session to run in.
+function normalize(data, defaults) {
+  data.worktreeMode = worktreeMode(data.worktreeMode);
+  data.defaultAutonomy = normalizeLevel(data.defaultAutonomy);
+  data.maxParallel = Math.max(1, Math.min(16, parseInt(data.maxParallel, 10) || 3));
+  // Not a whole number of minutes: the tests set a fraction to see agents go to sleep.
+  const idle = Number(data.idleMinutes);
+  data.idleMinutes = idle > 0 ? Math.min(1440, idle) : 60;
+  const um = parseInt(data.usageCheckMinutes, 10);
+  data.usageCheckMinutes = um === 0 ? 0 : Math.max(5, Math.min(1440, um || 10));
+  for (const k of ['taskRoot', 'notesRoot', 'claudePath', 'codexPath', 'claudeModel', 'codexModel', 'documentPreview', 'memoryMode', 'defaultAgent']) {
+    if (typeof data[k] !== 'string' || (k === 'taskRoot' && !data[k].trim())) data[k] = defaults[k];
+  }
+  return data;
+}
+
 class Settings {
   constructor(dir, defaults = {}) {
     this.file = path.join(dir, 'settings.json');
-    this.data = { ...DEFAULTS, ...defaults };
+    this.defaults = { ...DEFAULTS, ...defaults };
+    this.data = { ...this.defaults };
     Object.assign(this.data, readJson(this.file, {}, { optional: true }));
-    this.data.worktreeMode = worktreeMode(this.data.worktreeMode);
-    this.data.defaultAutonomy = normalizeLevel(this.data.defaultAutonomy);
+    normalize(this.data, this.defaults);
   }
   get() { return { ...this.data }; }
   set(patch) {
     for (const k of Object.keys(patch || {})) if (k in DEFAULTS) this.data[k] = patch[k];
-    this.data.worktreeMode = worktreeMode(this.data.worktreeMode);
-    this.data.defaultAutonomy = normalizeLevel(this.data.defaultAutonomy);
-    this.data.maxParallel = Math.max(1, Math.min(16, parseInt(this.data.maxParallel, 10) || 3));
-    this.data.idleMinutes = Math.max(1, Math.min(1440, parseInt(this.data.idleMinutes, 10) || 60));
-    const um = parseInt(this.data.usageCheckMinutes, 10);
-    this.data.usageCheckMinutes = um === 0 ? 0 : Math.max(5, Math.min(1440, um || 10));
+    normalize(this.data, this.defaults);
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     writeFileAtomic(this.file, JSON.stringify(this.data, null, 2), { flush: true, backup: true });
     return this.get();

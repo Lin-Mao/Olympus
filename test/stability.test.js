@@ -883,3 +883,20 @@ test('Codex: a command it no longer runs, though it never said it ended, stops c
   await s.settleBackground();
   assert.equal(s.background, false);
 });
+
+test('a settings file edited by hand or by an older version cannot leave sessions without a slot', async (t) => {
+  const { Settings } = require('../src/main/settings');
+  const dir = temp(t);
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ maxParallel: 0, idleMinutes: null, usageCheckMinutes: 'often', taskRoot: 42, claudePath: ['x'] }));
+  const s = new Settings(dir).get();
+  assert.equal(s.maxParallel, 3);
+  assert.equal(s.idleMinutes, 60);
+  assert.equal(s.usageCheckMinutes, 10);
+  assert.equal(typeof s.taskRoot, 'string');
+  assert.equal(s.claudePath, '');
+  // And sessions do run with it.
+  const tm = new TaskManager(dir, new Settings(dir), { sessionFactory: (task) => fake.createSession(task) });
+  t.after(() => tm.stopAll());
+  const task = tm.create({ prompt: 'one', cwd: dir });
+  await until(() => task.status === 'done');
+});
