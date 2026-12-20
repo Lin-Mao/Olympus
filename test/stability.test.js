@@ -884,6 +884,22 @@ test('Codex: a command it no longer runs, though it never said it ended, stops c
   assert.equal(s.background, false);
 });
 
+test('the preview bridge goes right after the doctype, quickly, whatever stands before it', () => {
+  const { withBridge } = require('../src/main/preview');
+  const mark = (html) => withBridge(html).replace(/<script src="[^"]*bridge\.js"><\/script>/, '[B]');
+  assert.equal(mark('<!doctype html><p>a'), '<!doctype html>[B]<p>a');
+  assert.equal(mark('\uFEFF<!DOCTYPE html>\n<p>'), '\uFEFF<!DOCTYPE html>[B]\n<p>');
+  assert.equal(mark('<!-- a -->\n<!-- b --><!doctype html>'), '<!-- a -->\n<!-- b --><!doctype html>[B]');
+  // An XHTML report keeps its declaration first, so it is not drawn in quirks mode.
+  assert.equal(mark('<?xml version="1.0"?>\n<!DOCTYPE html PUBLIC "x" "y">\n<html>'), '<?xml version="1.0"?>\n<!DOCTYPE html PUBLIC "x" "y">[B]\n<html>');
+  assert.equal(mark('<p>none'), '[B]<p>none');
+  assert.equal(mark('<!-- not closed'), '[B]<!-- not closed');
+  // Many comments and no doctype took a pattern exponential time, in the main process.
+  const t = Date.now();
+  assert.equal(mark('<!-- c -->\n'.repeat(5000) + '<p>x').slice(0, 3), '[B]');
+  assert.ok(Date.now() - t < 200, `${Date.now() - t} ms`);
+});
+
 test('a title made of invisible marks is refused, and direction overrides do not reorder one', async (t) => {
   const { plainTitle, shortTitle } = require('../src/main/titles');
   assert.equal(plainTitle('\u200B\u200B '), '');

@@ -74,10 +74,22 @@ const notFound = (msg = 'Not found') => new Response(msg, { status: 404, headers
 
 // Let pages report text selections to Olympus for Quote. First thing in the page, after its doctype,
 // so that the page cannot leave the preview before the bridge is there (see bridge.js).
+// What may stand before the doctype is skipped in one pass: a pattern for it took exponential time on a
+// page that starts with many comments, and the preview is served in the main process.
 function withBridge(html) {
   const tag = `<script src="${LIB}/bridge.js"></script>`;
-  const head = /^(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i.exec(html);
-  return head ? head[0] + tag + html.slice(head[0].length) : tag + html;
+  let i = 0;
+  for (;;) {
+    while (i < html.length && /[\s\uFEFF]/.test(html[i])) i++;
+    const close = html.startsWith('<!--', i) ? '-->' : html.startsWith('<?', i) ? '>' : null;   // a comment, an XML declaration
+    const end = close ? html.indexOf(close, i + 2) : -1;
+    if (end < 0) break;
+    i = end + close.length;
+  }
+  const doctype = /^<!doctype[^>]*>/i.exec(html.slice(i, i + 1024));
+  if (!doctype) return tag + html;   // no doctype: the page is in quirks mode anyway
+  const at = i + doctype[0].length;
+  return html.slice(0, at) + tag + html.slice(at);
 }
 
 // Viewer pages follow the app's theme inside the pane. On their own (PDF export) they stay light.
@@ -263,4 +275,4 @@ async function exportPdf(win, { tasks, artifacts }, id, rel, v) {
   return r.filePath;
 }
 
-module.exports = { SCHEME, CSP, registerScheme, register, previewUrl, guardFrames, exportPdf, imageBytes };
+module.exports = { withBridge, SCHEME, CSP, registerScheme, register, previewUrl, guardFrames, exportPdf, imageBytes };
