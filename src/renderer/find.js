@@ -104,6 +104,7 @@ export function createFind({ main, name, thread, leave }) {
     const { range } = found[now];
     const { steps, follow } = thread();
     steps.reveal(range.startContainer.parentElement);
+    range.startContainer.parentElement.closest('.bubble.long:not(.open)')?.classList.add('open');
     follow.show(range, bar.offsetHeight + 24);
   }
 

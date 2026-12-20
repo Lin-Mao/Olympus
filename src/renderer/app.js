@@ -75,6 +75,26 @@ function toast(msg, isErr = false, undo = null) {
   toast._t = setTimeout(() => { el.className = ''; }, undo ? 6000 : isErr ? 5000 : 2200);
 }
 
+// A long paste (a log, a file) shows a screenful until opened. All of it stays in the page, for copying,
+// quoting and Find, which opens it on a match.
+function foldLong(bubble, text) {
+  if (!bubble || !text || text.length < 1200) return;
+  const lines = text.split('\n').length;
+  if (lines <= 30 && text.length <= 3000) return;
+  bubble.classList.add('long');
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.className = 'bubble-more';
+  more.dataset.lines = lines.toLocaleString();
+  more.onclick = () => {
+    const open = bubble.classList.toggle('open');
+    more.setAttribute('aria-expanded', String(open));
+    if (!open && bubble.getBoundingClientRect().top < 0) bubble.scrollIntoView({ block: 'start' });
+  };
+  more.setAttribute('aria-expanded', 'false');
+  bubble.after(more);
+}
+
 async function attempt(fn) {
   try { return await fn(); } catch (err) { toast(err.message || String(err), true); return undefined; }
 }
@@ -1609,6 +1629,7 @@ function createChatPane(main, pane) {
         node = div('ev user', `<div class="bubble">${ev.text ? renderMessage(ev.text) : ''}${ev.files?.length ? `<div class="bubble-files">${ev.files.map((f) => fileChip(th, f)).join('')}</div>` : ''}</div>`);
         if (ev.steered) node.title = 'Sent to the running turn';
         $$('.file-chip', node).forEach((b) => { b.onclick = () => openFileChip(th, b); });
+        foldLong($('.bubble', node), ev.text);
         break;
       case 'text': {
         node = replyNode(th, ev, live);

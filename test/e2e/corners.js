@@ -161,6 +161,24 @@ app.once('browser-window-created', (_e, win) => {
     assert.equal(liveMonitor.watching, await js(`return !!$('#view-live.active')`), 'watching follows the new page');
     if (liveMonitor.watching) await js(`$('.rail-btn[data-view="chat"]')?.click()`);
 
+    // ---- A long paste shows a screenful until opened; Find opens it on a match inside
+    await send(Array.from({ length: 400 }, (_, i) => `log line ${i} of a pasted file`).join('\n'));
+    await wait(`all('#chat-timeline .ev.user .bubble.long').length === 1 && !$('#chat-timeline .working')`);
+    const long = `all('#chat-timeline .ev.user .bubble.long')[0]`;
+    assert.ok(await js(`return ${long}.getBoundingClientRect().height < 600`), 'folded');
+    assert.equal(await js(`return getComputedStyle(${long}.nextElementSibling, '::after').content`), '"Show all · 400 lines"');
+    await js(`${long}.nextElementSibling.click()`);
+    assert.ok(await js(`return ${long}.getBoundingClientRect().height > 4000`), 'opened');
+    await js(`${long}.nextElementSibling.click()`);
+    assert.ok(await js(`return ${long}.getBoundingClientRect().height < 600`), 'folded again');
+    await js(`$('#composer [data-input]').focus()`);
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'f', code: 'KeyF', modifiers: 4, windowsVirtualKeyCode: 70 });
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'f', code: 'KeyF', modifiers: 4 });
+    await wait(`$('.find-bar:not([hidden]) input')`);
+    await js(`const i = $('.find-bar input'); i.value = 'log line 377 of'; i.dispatchEvent(new Event('input', { bubbles: true }))`);
+    await wait(`${long}.classList.contains('open')`);
+    await escape();
+
     // ---- A folder typed by hand in Settings: a relative one is refused with the reason, not "Saved"
     await js(`$('.rail-btn[data-view="settings"]').click()`);
     await wait(`$('#view-settings.active [data-k=taskRoot]')`);
@@ -178,7 +196,7 @@ app.once('browser-window-created', (_e, win) => {
 
     await shot('corners');
     assert.deepEqual(errors, []);
-    console.log('Corners: New session before the shell answered, a stale drag, Escape over the reply box and panels, the model menu, a message that could not be kept, Live across a reload, and a relative folder in Settings passed.');
+    console.log('Corners: New session before the shell answered, a stale drag, Escape over the reply box and panels, the model menu, a message that could not be kept, Live across a reload, a long paste, and a relative folder in Settings passed.');
   }
   wc.once('did-finish-load', () => run().then(() => app.exit(0), (err) => { console.error(err); console.error('PAGE', errors); shot('corners-failed').finally(() => app.exit(1)); }));
 });
