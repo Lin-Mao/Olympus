@@ -462,6 +462,69 @@ app.once('browser-window-created', (_e, win) => {
     await press('Escape');
   }
 
+  // A ``` gets its end with it, so that what is below does not turn into code meanwhile.
+  async function checkFences() {
+    const saved = await js(`return (await import('@codemirror/view')).EditorView.findFromDOM($('${PAGE} .cm-editor')).state.doc.toString()`);
+    // `|` is where the cursor is.
+    const put = marked => js(`const v = (await import('@codemirror/view')).EditorView.findFromDOM($('${PAGE} .cm-editor')), t = ${JSON.stringify(marked)}, at = t.indexOf('|');
+      v.focus(); v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t.replace('|', '') }, selection: { anchor: at } });`);
+    const now = () => js(`const v = (await import('@codemirror/view')).EditorView.findFromDOM($('${PAGE} .cm-editor')), t = v.state.doc.toString(), at = v.state.selection.main.head;
+      return t.slice(0, at) + '|' + t.slice(at);`);
+    const code = () => js(`return all('${PAGE} .cm-line').filter(l => l.classList.contains('note-pre')).map(l => l.textContent)`);
+    const backspace = () => press('Backspace', 'Backspace', 0, 8);
+    const tick = async (n = 1) => { for (let i = 0; i < n; i++) await type('`'); };
+    const is = async (expected, what) => assert.equal(await now(), expected, what);
+
+    // The third backtick brings the end; the cursor waits for a language, and Enter goes inside.
+    await put('before\n|\nafter\n# Still a heading');
+    await tick(3);
+    await is('before\n```|\n```\nafter\n# Still a heading', 'the end comes with the beginning');
+    await wait(`$('${PAGE} .note-h1')?.textContent.includes('Still a heading')`);
+    assert.deepEqual(await code(), ['```', '```'], 'what is below stays as it was');
+    await type('js'); await press('Enter'); await type('let a = 1');
+    await is('before\n```js\nlet a = 1|\n```\nafter\n# Still a heading');
+    // Ending it by hand, out of habit, goes over the end that is there.
+    await press('Enter'); await tick(3);
+    await is('before\n```js\nlet a = 1\n```|\nafter\n# Still a heading', 'typed over, not doubled');
+
+    // Taking the fence back takes the end with it. One undo of the pair does the same.
+    await put('before\n|\nafter');
+    await tick(3); await backspace();
+    await is('before\n``|\nafter', 'an empty pair goes together');
+    await sleep(700);   // a step of its own in the history
+    await tick(1); await is('before\n```|\n```\nafter');
+    await press('z', 'KeyZ', 4);
+    await is('before\n``|\nafter', 'undone as one, no end left behind');
+    // With a language behind it, Backspace is just Backspace.
+    await put('```j|\n```\nafter'); await backspace(); await is('```|\n```\nafter'); await backspace(); await is('``|\nafter');
+    // The end of one block above the beginning of another is not a pair.
+    await put('```\na\n```|\n```\nb\n```'); await backspace(); await is('```\na\n``|\n```\nb\n```');
+
+    // Ending a block that is open adds nothing, indented or not.
+    await put('```js\nlet a = 1\n``|\nafter'); await tick(1); await is('```js\nlet a = 1\n```|\nafter', 'no second end');
+    await put('```js\n  let a = 1\n  ``|\nafter'); await tick(1); await is('```js\n  let a = 1\n```|\nafter', 'the end is brought to the margin');
+    // A fence below without a beginning is given one, not left over.
+    await put('``|\nlet a = 1\n```\nafter'); await tick(1); await is('```|\nlet a = 1\n```\nafter', 'pairs with the stray fence');
+    // In the middle of a block that is whole, and inside a longer fence, a backtick is a backtick.
+    await put('```\na\n``|\nb\n```'); await tick(1); await is('```\na\n```|\nb\n```');
+    await put('````md\na\n``|\n````'); await tick(1); await is('````md\na\n```|\n````', 'part of what a longer fence holds');
+    // Not alone on its line: left alone.
+    await put('say ``|'); await tick(1); await is('say ```|');
+    await put('``| tail'); await tick(1); await is('```| tail');
+    await put('    ``|'); await tick(1); await is('    ```|', 'indented code is not a fence');
+
+    // In a list and in a quote the end stands where the block does.
+    await put('- item\n- ``|\n\nafter'); await tick(1); await is('- item\n- ```|\n  ```\n\nafter');
+    await backspace(); await is('- item\n- ``|\n\nafter');
+    await put('1. ``|'); await tick(1); await is('1. ```|\n   ```');
+    await put('> quoted\n> ``|\n\nafter'); await tick(1); await is('> quoted\n> ```|\n> ```\n\nafter');
+    await backspace(); await is('> quoted\n> ``|\n\nafter');
+    await put('- item\n\n  ``|\n\nafter'); await tick(1); await is('- item\n\n  ```|\n  ```\n\nafter');
+
+    await put(saved + '|');
+    await until(() => read('读书 list.md') === saved, 'fences: put back');
+  }
+
   async function checkHeadingColors() {
     const text = [
       '# MSIC', '## 重要概念', '### Sonic 的 IR 分两层', '使用 **graph op** 和 `kernel op`。',
@@ -651,6 +714,7 @@ app.once('browser-window-created', (_e, win) => {
     await type('```python'); await press('Enter'); await type('def route(x):'); await press('Enter'); await type('return 1'); await press('Enter'); for (const c of '```') await type(c); await press('Enter'); await type('end'); await press('Enter');
     await until(() => /```python\ndef route\(x\):\n {2,4}return 1\n```\nend\n/.test(read('读书 list.md')), 'code block: ' + JSON.stringify(read('读书 list.md')));
     await wait(`$('${PAGE} .note-pre .hl-key')?.textContent === 'def' && $('${PAGE} .note-lang')`);
+    await checkFences();
     await js(`const c = document.createElement('canvas'); c.width = 240; c.height = 90; const g = c.getContext('2d'); g.fillStyle = '#a386ea'; g.fillRect(0, 0, 240, 90);
       const blob = await new Promise(r => c.toBlob(r)); const data = new DataTransfer(); data.items.add(new File([blob], 'x.png', { type: 'image/png' }));
       $('${PAGE} .cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));`);

@@ -4,7 +4,7 @@
 import { EditorState, Annotation } from '@codemirror/state';
 import { EditorView, ViewPlugin, Decoration, WidgetType, keymap, drawSelection, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { syntaxTree, syntaxHighlighting, HighlightStyle, LanguageDescription, LanguageSupport, StreamLanguage } from '@codemirror/language';
+import { syntaxTree, ensureSyntaxTree, syntaxHighlighting, HighlightStyle, LanguageDescription, LanguageSupport, StreamLanguage } from '@codemirror/language';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { tags as t } from '@lezer/highlight';
 import { tableEditing } from './note-tables.js';
@@ -240,8 +240,8 @@ export function noteState(text, { change, image, pasted, artifacts }) {
     return true;
   }
   return EditorState.create({ doc: text, extensions: [
-    history(), drawSelection(), linking, EditorView.lineWrapping, placeholder('Write something…'), pictures, endFence, live(image), syntaxHighlighting(colors),
-    noteArtifacts.of(artifacts), tableEditing, keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
+    history(), drawSelection(), linking, EditorView.lineWrapping, placeholder('Write something…'), pictures, fences, live(image), syntaxHighlighting(colors),
+    noteArtifacts.of(artifacts), tableEditing, keymap.of([{ key: 'Backspace', run: unfence }, indentWithTab, ...defaultKeymap, ...historyKeymap]),
     markdown({ base: markdownLanguage, codeLanguages: LANGUAGES }),
     EditorView.updateListener.of(u => change(u.view, u.state,
       u.docChanged && !u.transactions.some(tr => tr.annotation(outside)),
@@ -249,17 +249,95 @@ export function noteState(text, { change, image, pasted, artifacts }) {
   ] });
 }
 
-// Indented code leaves the cursor indented, where ``` would not end the block.
-const endFence = EditorView.inputHandler.of((view, from, to, text) => {
-  if (text !== '`') return false;
-  const l = view.state.doc.lineAt(from);
-  if (!/^\s+``$/.test(view.state.sliceDoc(l.from, from)) || from !== l.to) return false;
-  for (let n = syntaxTree(view.state).resolveInner(from, -1); n; n = n.parent) if (n.name === 'FencedCode') {
-    view.dispatch({ changes: { from: l.from, to, insert: '```' }, selection: { anchor: l.from + 3 } });
-    return true;
+// ---------- code fences ----------
+// Markdown lets a ``` without an end run to the end of the note: while you were still typing the
+// block, everything under it would turn into code. So its end is put in with it, as Typora and
+// Obsidian do. Typing the end yourself, out of habit, goes over the one that is there.
+const FENCE = '```';
+// What a fence can stand behind on its line: quote marks, then a list marker, with spaces.
+const LEAD = '((?:[ \\t]*>)*[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?)';
+const HALF = new RegExp(`^${LEAD}\`\`$`);      // two of the three typed
+const WHOLE = new RegExp(`^${LEAD}\`\`\`$`);
+// The end of a block in a list stands under the text of its item.
+const endLead = (lead) => lead.replace(/[-*+]|\d+[.)]/, (m) => ' '.repeat(m.length));
+const wholeTree = (state) => ensureSyntaxTree(state, state.doc.length, 250) || syntaxTree(state);
+const ended = (block) => block.getChildren('CodeMark').length > 1;
+
+// The code block that `pos` is in and that began on an earlier line.
+function blockAround(state, pos) {
+  const { from } = state.doc.lineAt(pos);
+  for (let n = wholeTree(state).resolveInner(pos, -1); n; n = n.parent) if (n.name === 'FencedCode' && n.from < from) return n;
+  return null;
+}
+
+// The code block whose beginning is on the line of `pos`.
+function ownBlock(state, pos) {
+  const { from } = state.doc.lineAt(pos);
+  for (let n = wholeTree(state).resolveInner(pos, -1); n; n = n.parent) if (n.name === 'FencedCode') return n.from >= from ? n : null;
+  return null;
+}
+
+// A fence further down that has no end, such as the one left when its beginning was deleted. A new
+// beginning above it is what it lacks, and must not get an end of its own.
+function strayBelow(state, pos) {
+  let found = false;
+  wholeTree(state).iterate({ from: pos, enter: (n) => {
+    if (found || n.name !== 'FencedCode') return !found;
+    if (n.from >= pos && !ended(n.node)) found = true;
+    return false;
+  } });
+  return found;
+}
+
+const fences = EditorView.inputHandler.of((view, from, to, text) => {
+  if (text !== '`' || from !== to || view.composing) return false;
+  const { state } = view;
+  const l = state.doc.lineAt(from);
+  if (from !== l.to) return false;
+  const before = state.sliceDoc(l.from, from);
+  const block = blockAround(state, from);
+  if (block) {
+    if (!/^\s*``$/.test(before)) return false;
+    // The end is there already, on the next line: go over it instead of adding a second one.
+    const last = state.doc.lineAt(block.to);
+    if (ended(block) && last.number === l.number + 1 && /^[\s>]*```$/.test(last.text)) {
+      view.dispatch({ changes: { from: l.from, to: last.from }, selection: { anchor: l.from + last.length }, userEvent: 'input.type' });
+      return true;
+    }
+    // Indented code leaves the cursor indented, where ``` would not end the block.
+    if (/^\s+``$/.test(before)) {
+      view.dispatch({ changes: { from: l.from, to, insert: FENCE }, selection: { anchor: l.from + 3 } });
+      return true;
+    }
+    return false;
   }
-  return false;
+  const m = HALF.exec(before);
+  if (!m || strayBelow(state, l.to)) return false;
+  // The cursor stays behind the beginning, for the name of a language. Enter goes inside.
+  const tr = state.update({ changes: { from, insert: `\`\n${endLead(m[1])}${FENCE}` }, selection: { anchor: from + 1 }, userEvent: 'input.type' });
+  // Only where that makes a block: three backticks in indented code or a table are just text.
+  const made = ownBlock(tr.state, from + 1);
+  if (!made || !ended(made) || tr.state.doc.lineAt(made.to).number !== l.number + 1) return false;
+  view.dispatch(tr);
+  return true;
 });
+
+// Taking back the fence of an empty block takes its end along: left alone, that would be the
+// beginning of a block without an end.
+function unfence(view) {
+  const { state } = view;
+  const { from, empty } = state.selection.main;
+  const l = state.doc.lineAt(from);
+  if (!empty || from !== l.to || l.number === state.doc.lines) return false;
+  const m = WHOLE.exec(l.text);
+  const next = state.doc.line(l.number + 1);
+  if (!m || next.text !== endLead(m[1]) + FENCE) return false;
+  // Really one block that begins here and ends on the next line, not the end of one and the beginning of another.
+  const own = ownBlock(state, l.to);
+  if (!own || !ended(own) || state.doc.lineAt(own.to).number !== next.number) return false;
+  view.dispatch({ changes: { from: from - 1, to: next.to }, userEvent: 'delete.backward' });
+  return true;
+}
 
 export function noteView(parent) { return new EditorView({ parent }); }
 
