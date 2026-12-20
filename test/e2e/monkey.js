@@ -253,6 +253,17 @@ app.once('browser-window-created', (_e, win) => {
       await js(`const rows = all('#view-live .live-row'); rows[Math.floor(Math.random() * rows.length)]?.click()`);
       return '';
     },
+    async shortcut() {
+      // In whatever has the focus now: the message box, a note, the page, a menu.
+      const [k, shift] = pick([['w'], ['n'], ['t'], ['p'], ['b'], ['1'], ['2'], ['3'], ['5'], [','], ['f'], ['k'], ['n', true], ['Enter']]);
+      // ⌘W on a page without tabs closes the window, as on any Mac: not here.
+      if (k === 'w' && !await js(`return !!$('#view-chat.active, #view-notes.active')`)) return 'skip ⌘w';
+      const code = k === 'Enter' ? 'Enter' : k === ',' ? 'Comma' : /\d/.test(k) ? 'Digit' + k : 'Key' + k.toUpperCase();
+      await key(k, code, 4 | (shift ? 8 : 0));
+      await sleep(120);
+      if (await js(`return !!$('#quick-ask[open]')`)) await js(`$('#quick-ask [data-close]')?.click()`);
+      return `⌘${shift ? '⇧' : ''}${k}`;
+    },
     async reload() {
       await sleep(1500);   // drafts are saved a moment after typing
       const loaded = new Promise((res) => wc.once('did-finish-load', res));
@@ -262,7 +273,7 @@ app.once('browser-window-created', (_e, win) => {
       return '';
     },
   };
-  const weights = { permission: 2, model: 2, note: 3, live: 2, openRow: 8, newSession: 4, type: 8, send: 9, steer: 2, escape: 4, stopButton: 3, approve: 4, answer: 3, next: 5, view: 4, layout: 4, closeTab: 4,
+  const weights = { shortcut: 5, permission: 2, model: 2, note: 3, live: 2, openRow: 8, newSession: 4, type: 8, send: 9, steer: 2, escape: 4, stopButton: 3, approve: 4, answer: 3, next: 5, view: 4, layout: 4, closeTab: 4,
     preview: 4, reply: 4, picker: 2, context: 2, resize: 2, rail: 2, quickAsk: 2, remove: 2, archive: 2, find: 2, terminal: 1, reload: 1 };
   const bag = Object.entries(weights).flatMap(([k, n]) => Array(n).fill(k));
 
