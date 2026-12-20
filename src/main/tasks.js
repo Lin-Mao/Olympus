@@ -25,7 +25,7 @@ const { ArtifactStore, relInside, resolveInside, documentStamp, documentState, c
 const { Shelf } = require('./shelf');
 const { saveUploads, checkUploads, uploadPath, withAttachmentNote, safeName, PREFIX: UPLOADS } = require('./attachments');
 const { folderKeywords, englishKeywords, slugify } = require('./folder-name');
-const { shortTitle, fromMessage, applyTitle } = require('./titles');
+const { shortTitle, fromMessage, applyTitle, plainTitle } = require('./titles');
 const { writeFileAtomic, problems } = require('./files');
 
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
@@ -464,7 +464,7 @@ class TaskManager extends EventEmitter {
   update(id, patch) {
     const t = this.must(id);
     if (patch.archived !== undefined) return this.setArchived(t, !!patch.archived);
-    const title = patch.title === undefined ? t.title : patch.title.trim();
+    const title = patch.title === undefined ? t.title : plainTitle(patch.title);
     if (!title || title.length > 200) throw new Error('Enter a session title of up to 200 characters.');
     if (patch.addDirs !== undefined && BUSY.has(t.status)) throw new Error('Wait for the current turn to finish before changing folders.');
     const dirs = patch.addDirs === undefined ? null : sessionFolders(t.cwd, patch.addDirs);
@@ -599,7 +599,7 @@ class TaskManager extends EventEmitter {
     if (!prompt && !attachments.length) throw new Error('Write a message first.');
     const firstFile = attachments[0] && (attachments[0].name || path.basename(attachments[0].path || ''));
     // A session continued from History arrives with its CLI title, often the whole first message.
-    const given = opts.title?.trim();
+    const given = plainTitle(opts.title);
     const first = opts.importedEvents?.find((e) => e.kind === 'user')?.text;
     const source = !given ? prompt : fromMessage(given, first) ? first : '';
     const title = shortTitle(source) || given || firstFile || 'Attached files';

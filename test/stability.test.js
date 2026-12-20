@@ -884,6 +884,19 @@ test('Codex: a command it no longer runs, though it never said it ended, stops c
   assert.equal(s.background, false);
 });
 
+test('a title made of invisible marks is refused, and direction overrides do not reorder one', async (t) => {
+  const { plainTitle, shortTitle } = require('../src/main/titles');
+  assert.equal(plainTitle('\u200B\u200B '), '');
+  assert.equal(plainTitle('report \u202Egnp.exe'), 'report gnp.exe');
+  assert.equal(plainTitle('line\nbreak\ttab'), 'line break tab');
+  assert.equal(plainTitle('👨\u200D👩\u200D👧'), '👨\u200D👩\u200D👧', 'joiners stay');
+  assert.equal(shortTitle('\u202Eexe.txt please'), 'exe.txt please');
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'one', cwd: temp(t) });
+  assert.throws(() => tm.update(task.id, { title: '\u200B\u2060\uFEFF' }), /session title/);
+  assert.equal(tm.update(task.id, { title: ' a\u202Eb ' }).title, 'ab');
+});
+
 test('a program path typed in Settings may start with ~ or a space, and a folder is not a program', (t) => {
   const { which } = require('../src/main/env');
   const os = require('node:os');

@@ -74,9 +74,10 @@ class TerminalManager extends EventEmitter {
   update(id, { title, pinned, projectId }) {
     const info = this.terms.get(id)?.info;
     if (!info) throw new Error('Terminal is closed.');
-    if (!title?.trim() || title.trim().length > 200) throw new Error('Enter a title of up to 200 characters.');
+    title = require('./titles').plainTitle(title);
+    if (!title || title.length > 200) throw new Error('Enter a title of up to 200 characters.');
     this.pins.update(info, pinned, info.projectId !== projectId);
-    Object.assign(info, { title: title.trim(), projectId });
+    Object.assign(info, { title, projectId });
     return info;
   }
 

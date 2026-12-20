@@ -37,7 +37,7 @@ function shortTitle(message) {
   const lines = String(message || '').split('\n');
   const quoted = (l) => /^\s*>/.test(l);
   for (const raw of [...lines.filter((l) => !quoted(l)), ...lines.filter(quoted)]) {
-    const start = raw.replace(/\s+/g, ' ').trim();
+    const start = plainTitle(raw);
     let text = start;
     for (let before = null; before !== text;) {
       before = text;
@@ -55,9 +55,16 @@ function shortTitle(message) {
   return '';
 }
 
+// A title as it is shown: on one line, without the invisible marks that would make it look empty or show
+// its letters in another order (zero-width spaces, direction overrides). Joiners stay, for emoji and scripts.
+const INVISIBLE = /[\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g;
+function plainTitle(value) {
+  return (typeof value === 'string' ? value : '').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
+}
+
 // A title from the model, or '' when it is not usable as one.
 function cleanTitle(value) {
-  const text = (typeof value === 'string' ? value : '').replace(/\s+/g, ' ').trim()
+  const text = plainTitle(value)
     .replace(/^["'“”‘’「《]+|["'“”‘’」》。.!！,，;；:：]+$/g, '').trim();
   return /[\p{L}\p{N}]/u.test(text) ? fit(text, 60) : '';
 }
@@ -116,4 +123,4 @@ function applyTitle(task, { title, topic, turn }) {
   delete task.pendingTitle;
 }
 
-module.exports = { shortTitle, cleanTitle, fromMessage, columns, TOPICS, routineMessage, applyTitle };
+module.exports = { shortTitle, cleanTitle, plainTitle, fromMessage, columns, TOPICS, routineMessage, applyTitle };
