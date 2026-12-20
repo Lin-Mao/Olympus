@@ -87,7 +87,7 @@ function collections(obj, prefix, rows, seen, depth = 0) {
 }
 
 function processTree() {
-  const rows = execFileSync('ps', ['-axo', 'pid=,ppid=,rss=,command='], { encoding: 'utf8' }).split('\n').filter(Boolean).map(l => {
+  const rows = execFileSync('ps', ['-axo', 'pid=,ppid=,rss=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n').filter(Boolean).map(l => {
     const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(l);
     return m && { pid: +m[1], ppid: +m[2], rss: +m[3], cmd: m[4] };
   }).filter(Boolean);

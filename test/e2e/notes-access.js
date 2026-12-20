@@ -20,7 +20,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function children(pid = process.pid) {
   const { execFileSync } = require('node:child_process');
   let rows = [];
-  try { rows = execFileSync('ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8' }).split('\n').map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter(Boolean); } catch { return []; }
+  try { rows = execFileSync('ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n').map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter(Boolean); } catch { return []; }
   const out = [];
   const walk = (parent) => { for (const [, id, ppid, command] of rows) if (+ppid === parent && !/^ps /.test(command)) { out.push(command.slice(0, 80)); walk(+id); } };
   walk(pid);

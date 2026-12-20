@@ -22,7 +22,7 @@ LiveMonitor.prototype.discover = async () => {}; Traffic.prototype.start = () =>
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const v8 = require('v8'); v8.setFlagsFromString('--expose_gc'); const gc = require('vm').runInNewContext('gc');
 const children = () => {
-  const rows = execFileSync('ps', ['-axo', 'pid=,ppid=,rss=,command='], { encoding: 'utf8' }).split('\n').map((l) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter(Boolean);
+  const rows = execFileSync('ps', ['-axo', 'pid=,ppid=,rss=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n').map((l) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter(Boolean);
   const mine = new Set([process.pid]); let grew = true; while (grew) { grew = false; for (const r of rows) if (mine.has(+r[2]) && !mine.has(+r[1])) { mine.add(+r[1]); grew = true; } }
   const c = rows.filter((r) => mine.has(+r[1]) && /claude-agent-sdk|\/claude /.test(r[4]) && !/Helper/.test(r[4]));
   return { n: c.length, mb: Math.round(c.reduce((a, r) => a + +r[3], 0) / 1024) };

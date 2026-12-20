@@ -114,7 +114,7 @@ app.once('browser-window-created', (_e, win) => {
     }
     await wait('(await api.terms.list()).length === 0');
     const { execFileSync } = require('node:child_process');
-    const shells = () => execFileSync('ps', ['-axo', 'ppid=,command='], { encoding: 'utf8' }).split('\n').filter((l) => l.trim().startsWith(`${process.pid} `) && /\/bin\/sh/.test(l));
+    const shells = () => execFileSync('ps', ['-axo', 'ppid=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n').filter((l) => l.trim().startsWith(`${process.pid} `) && /\/bin\/sh/.test(l));
     for (let i = 0; i < 60 && shells().length; i++) await sleep(100);
     assert.deepEqual(shells(), []);
     assert.deepEqual(errors, []);
