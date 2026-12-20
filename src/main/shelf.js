@@ -170,12 +170,18 @@ class Shelf extends EventEmitter {
     return busy.find((t) => t.id === a.sessionId) || busy.find((t) => this.roots(t).some((dir) => { try { return within(fs.realpathSync(dir), real); } catch { return false; } }));
   }
 
-  // A merged worktree is gone, but its files are in the folder it came from.
+  // A merged worktree is gone, but its files are in the folder it came from. Only when the file there is
+  // what was last saved here: a worktree discarded without merging leaves the original's older file, and
+  // the document must not quietly become that one. It then stays missing, with its saved versions.
   relocate(a) {
     const w = this.tasks.get(a.sessionId)?.worktree;
     if (!w?.removed || !within(w.root, a.cwd)) return false;
     const cwd = path.join(w.source, path.relative(w.root, a.cwd));
-    if (!isFile(resolveInside(cwd, a.rel))) return false;
+    const file = resolveInside(cwd, a.rel);
+    if (!isFile(file)) return false;
+    let last;
+    try { last = this.store.index(a.id).files[a.rel]?.at(-1); } catch { return false; }
+    if (last?.hash && crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 24) !== last.hash) return false;
     a.cwd = cwd;
     return true;
   }
