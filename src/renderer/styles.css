@@ -381,6 +381,9 @@ label.field > span { display: block; font-size: 12px; color: var(--text-2); marg
 .pending-item { display: flex; gap: 8px; align-items: center; background: var(--bg-2); border: 1px dashed var(--line); border-radius: 7px; padding: 5px 8px; margin-bottom: 4px; }
 .pending-item .ptext { border: 0; padding: 0; background: none; font-family: inherit; text-align: left; cursor: text; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); font-size: 12.5px; }
 .pending-item .x { border: 0; background: none; color: var(--text-3); cursor: pointer; font-size: 15px; }
+.pending-head .held-note { text-transform: none; letter-spacing: 0; }
+.pending-item.held { border-style: dotted; }
+.pending-item.held .ptext { color: var(--text-3); }
 .pending-item .x:hover, .pending-item .ptext:hover { color: var(--text); }
 
 /* Status bar with plan usage */

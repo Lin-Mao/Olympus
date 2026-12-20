@@ -690,17 +690,17 @@ class TaskManager extends EventEmitter {
 
   enqueue(task, message) {
     const msg = { id: crypto.randomUUID(), ...message, t: Date.now() };
+    if (task.heldAt && msg.t <= task.heldAt) msg.t = task.heldAt + 1;   // written after the hold
     const before = task.lastMessageAt;
-    const held = task.heldAt;
-    task.pending.push(msg);
+    const order = task.pending;
+    task.pending = [...task.pending, msg];
     task.lastMessageAt = msg.t;
-    // Writing again after Stop or an error lets what was held go out too, in order.
-    delete task.heldAt;
+    // What you write after Stop or an error goes first; what was held stays held until you send it.
+    this.freshFirst(task);
     try { this.save(task, msg.t); } catch (err) {
       // Not kept, so it must not go out either: the message box still has it.
-      task.pending = task.pending.filter((p) => p !== msg);
+      task.pending = order;
       task.lastMessageAt = before;
-      if (held) task.heldAt = held;
       throw err;
     }
     if (!BUSY.has(task.status)) this.kick(task.id);
@@ -724,7 +724,8 @@ class TaskManager extends EventEmitter {
     if (turn.delivery) throw new Error('Still sending the previous message.');
     const session = this.live.get(id)?.session;
     if (!session?.steer) throw new Error('This session cannot receive a message mid-turn.');
-    const msg = pendingId ? task.pending.find((p) => p.id === pendingId) : this.message(task, text, attachments, memory);
+    // Like a queued message, with an id and its time: it can come back to the queue (see 'unread').
+    const msg = pendingId ? task.pending.find((p) => p.id === pendingId) : { id: crypto.randomUUID(), ...this.message(task, text, attachments, memory), t: Date.now() };
     if (!msg) throw new Error('This message has already left the queue.');
     turn.pendingId = pendingId;
     try {
@@ -773,7 +774,7 @@ class TaskManager extends EventEmitter {
     const i = task.pending.findIndex((p) => p.id === pendingId);
     if (i < 0) throw new Error('This message was sent already.');
     if (i > 0) task.pending.unshift(...task.pending.splice(i, 1));
-    if (task.pending.length > 1) task.heldAt ||= Date.now();
+    if (task.pending.length > 1) task.heldAt = Math.max(task.heldAt || 0, Date.now());   // the others wait for you
     this.kick(id);
   }
 
@@ -1102,7 +1103,7 @@ class TaskManager extends EventEmitter {
     task.error = message;
     if (unsent && !task.pending.includes(unsent)) task.pending.unshift(unsent);
     // What waits goes out when you say so, not on its own after an error.
-    if (task.pending.length) task.heldAt ||= Date.now();
+    if (task.pending.length) task.heldAt = Math.max(task.heldAt || 0, Date.now());
     // Whatever went wrong can also keep this from being written. The session must not stay busy for it.
     try {
       this.appendEvent(task, { kind: 'error', text: message });
@@ -1262,7 +1263,9 @@ class TaskManager extends EventEmitter {
     // Sent into a running turn and stopped before the agent read it: back to the front of the queue.
     on('unread', (n) => {
       const t = task(); if (!t) return;
-      const msgs = (this.turnInfo.get(id)?.steered || []).slice(-n);
+      const turn = this.turnInfo.get(id);
+      // Back in the queue as written before Stop, so held; with an id, so Send now and × reach it.
+      const msgs = (turn?.steered || []).slice(-n).map((m) => ({ ...m, id: m.id || crypto.randomUUID(), t: m.t || (turn.stoppedAt || Date.now()) - 1 }));
       if (!msgs.length) return;
       t.pending = [...msgs, ...t.pending];
       this.appendEvent(t, { kind: 'note', text: msgs.length === 1 ? 'Stopped before the agent read your last message. It is back in the queue.' : `Stopped before the agent read your last ${msgs.length} messages. They are back in the queue.`, keep: true });
@@ -1467,8 +1470,21 @@ class TaskManager extends EventEmitter {
   // going on after a background command) and through Send now, which sends only the one.
   goesOn(t, stoppedAt) {
     if (!t.pending.length) { delete t.heldAt; return false; }
-    if (t.status === 'failed' || (t.status === 'stopped' && !(stoppedAt && t.pending.at(-1).t > stoppedAt))) t.heldAt ||= Date.now();
-    return !t.heldAt && (t.status === 'done' || t.status === 'stopped');
+    // A turn that ended in an error or was stopped holds what waited for it (stoppedAt is given only where
+    // a turn ends). What was written after Stop is not held, and goes first.
+    if (stoppedAt !== undefined && (t.status === 'failed' || t.status === 'stopped')) {
+      t.heldAt = Math.max(t.heldAt || 0, t.status === 'stopped' && stoppedAt ? stoppedAt : Date.now());
+    }
+    this.freshFirst(t);
+    return (t.status === 'done' || t.status === 'stopped') && !this.isHeld(t, t.pending[0]);
+  }
+
+  // Held: written before the last Stop or error, and so sent only when you say (Send now).
+  isHeld(t, msg) { return !!t.heldAt && !!msg && msg.t <= t.heldAt; }
+  freshFirst(t) {
+    if (!t.heldAt) return;
+    const fresh = t.pending.filter((p) => !this.isHeld(t, p));
+    if (fresh.length && fresh.length < t.pending.length) t.pending = [...fresh, ...t.pending.filter((p) => this.isHeld(t, p))];
   }
 
   // The CLI no longer has this conversation (Claude Code deletes transcripts after some weeks). Olympus

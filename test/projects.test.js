@@ -581,15 +581,18 @@ test('a slow agent startup cannot take over a new turn after stop and retry', as
   assert.ok(task.heldAt);
   assert.match(tm.events(task.id).at(-1).text, /back in the queue/);
   tm.createSession = fake.createSession;
-  tm.send(task.id, 'second turn');   // writing again lets the queue go, in order
+  tm.send(task.id, 'second turn');   // what you write now goes; the held one waits for Send now
   await done(task);
   rejectStart(new Error('aborted startup'));
   await new Promise((resolve) => setImmediate(resolve));
+  await done(task);
+  assert.deepEqual(task.pending.map((p) => p.text), ['first turn']);
+  tm.sendPendingNow(task.id, task.pending[0].id);
   for (let i = 0; i < 100 && task.pending.length; i++) await new Promise((r) => setTimeout(r, 20));
   await done(task);
   assert.equal(task.status, 'done');
   assert.deepEqual(first.sent, []);
-  assert.deepEqual(tm.live.get(task.id).session.sent, ['first turn', 'second turn']);
+  assert.deepEqual(tm.live.get(task.id).session.sent, ['second turn', 'first turn']);
 });
 
 test('a session can start without a folder and add one after discussion while preserving its folder and id', async (t) => {

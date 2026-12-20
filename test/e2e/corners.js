@@ -192,6 +192,13 @@ app.once('browser-window-created', (_e, win) => {
     await js(`$('#composer [data-input]').focus()`);
     await escape();   // stops the turn; the queue is held
     await wait(`!$('#chat-timeline .working')`);
+    await wait(`/25 held/.test($('.pending-head').textContent) && all('.pending-item.held').length === 25`);
+    // What you write now goes first; the held messages wait for Send now.
+    await send('fresh after stop');
+    await wait(`all('#chat-timeline .ev.text').some(e => e.textContent.includes('Reply to: fresh after stop')) && !$('#chat-timeline .working')`);
+    await sleep(300);
+    assert.equal(await js(`return all('.pending-item.held').length`), 25, 'still held');
+    assert.ok(!await js(`return all('#chat-timeline .ev.user .bubble').some(b => b.textContent === 'queued 1')`), 'nothing held was sent');
     await js(`for (const x of all('.pending-item .x')) x.click()`);
     await wait(`!all('.pending-item').length`);
 
@@ -231,7 +238,7 @@ app.once('browser-window-created', (_e, win) => {
 
     await shot('corners');
     assert.deepEqual(errors, []);
-    console.log('Corners: New session before the shell answered, a stale drag, Escape over the reply box and panels, the model menu, a message that could not be kept, Live across a reload, a long paste, a long queue, Tab inside a dialog, and a relative folder in Settings passed.');
+    console.log('Corners: New session before the shell answered, a stale drag, Escape over the reply box and panels, the model menu, a message that could not be kept, Live across a reload, a long paste, a long queue held by Stop, Tab inside a dialog, and a relative folder in Settings passed.');
   }
   wc.once('did-finish-load', () => run().then(() => app.exit(0), (err) => { console.error(err); console.error('PAGE', errors); shot('corners-failed').finally(() => app.exit(1)); }));
 });

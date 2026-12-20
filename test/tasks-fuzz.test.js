@@ -93,7 +93,8 @@ async function runOnce(seed) {
         if (x.next && !x.closed) x.next();
         for (const id of [...x.pending.keys()]) { if (tm.tasks.has(x.task.id) && live(x.task.id) === x) { try { tm.respond(x.task.id, id, { decision: 'allow', answers: {} }); } catch { /* not asked yet */ } } else x.pending.delete(id); }
       }
-      if (round === 60) for (const t of alive()) if (!BUSY.includes(t.status) && t.pending.length) { const m = text('release'); tm.send(t.id, m); said.set(m, t.id); }
+      // What Stop or an error held goes only when sent (Send now), one at a time.
+      if (round >= 60 && round % 5 === 0) for (const t of alive()) if (!BUSY.includes(t.status) && t.pending.length) { try { tm.sendPendingNow(t.id, t.pending[0].id); } catch { /* moving meanwhile */ } }
       if (round > 80 && !alive().some((t) => BUSY.includes(t.status) || t.pending.length)) break;
       await sleep(30);
     }

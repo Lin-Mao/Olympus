@@ -136,9 +136,15 @@ test('stopping gives back what the agent did not read, and a message after Stop 
   await until(() => task.status === 'stopped');
   await sleep(80);
   assert.equal(task.turns, 1, 'the queue waits after Stop');
+  // What you write after Stop goes first; what was held waits for Send now.
   tm.send(task.id, 'go on');
+  await until(() => task.turns === 2 && task.status === 'done');
+  await sleep(80);
+  assert.deepEqual(s.sent, ['slow one', 'go on']);
+  assert.deepEqual(task.pending.map((m) => m.text), ['also this']);
+  tm.sendPendingNow(task.id, task.pending[0].id);
   await until(() => task.turns === 3 && task.status === 'done');
-  assert.deepEqual(s.sent, ['slow one', 'also this', 'go on']);
+  assert.deepEqual(s.sent, ['slow one', 'go on', 'also this']);
 
   tm.send(task.id, 'slow more');
   await working(task, 'slow more');
@@ -706,10 +712,15 @@ test('what Stop held stays held when the agent goes on by itself, and Send now s
   await until(() => s.sent.includes('second held') && task.status === 'done');
   await sleep(150);
   assert.deepEqual(task.pending.map((p) => p.text), ['first held']);
-  // A new message lets the rest go, in order.
+  // A new message goes on its own; what was held still waits.
   tm.send(task.id, 'new words');
   await until(() => s.sent.includes('new words') && task.status === 'done');
-  assert.deepEqual(s.sent.slice(-2), ['first held', 'new words']);
+  await sleep(150);
+  assert.equal(s.sent.at(-1), 'new words');
+  assert.ok(!s.sent.includes('first held'));
+  assert.deepEqual(task.pending.map((p) => p.text), ['first held']);
+  // Taken back, nothing is held any more.
+  tm.removePending(task.id, task.pending[0].id);
   assert.equal(task.heldAt, undefined);
 });
 
@@ -735,9 +746,14 @@ test('a message the agent never got goes back to the queue, held, also when Code
   assert.equal(a.status, 'failed');
   refuse = false;
   tm.closeSession(a.id);
+  // A new message goes on its own; the one that never arrived waits for Send now.
   tm.send(a.id, 'and now');
+  await until(() => a.status === 'done');
+  assert.deepEqual(last().sent, ['and now']);
+  assert.deepEqual(a.pending.map((p) => p.text), ['are you there']);
+  tm.sendPendingNow(a.id, a.pending[0].id);
   await until(() => a.status === 'done' && !a.pending.length);
-  assert.deepEqual(last().sent, ['are you there', 'and now']);
+  assert.deepEqual(last().sent, ['and now', 'are you there']);
 });
 
 test('a line that could not be finished on a full disk does not swallow the next one', async (t) => {

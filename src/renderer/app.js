@@ -1270,8 +1270,11 @@ function createChatPane(main, pane) {
     paintContext(root, t);
     const pend = $('.pending', root);
     const items = t?.pending || [];
-    const queue = items.length ? `<div class="pending-head">Queued (${items.length})</div>` + items.map((p, i) => `
-      <div class="pending-item" data-pid="${p.id}">
+    // Held: written before a Stop or an error. It goes when you send it; what you write now goes first.
+    const isHeld = (p) => !!t?.heldAt && p.t <= t.heldAt;
+    const held = items.filter(isHeld).length;
+    const queue = items.length ? `<div class="pending-head">Queued (${items.length})${held ? ` <span class="held-note" title="Held after ${t.status === 'failed' ? 'an error' : 'Stop'}: these go only when you send them. What you write now goes first.">· ${held} held</span>` : ''}</div>` + items.map((p, i) => `
+      <div class="pending-item${isHeld(p) ? ' held' : ''}" data-pid="${p.id}">
         <button class="ptext" title="Edit">${esc(p.text || '')}${p.files?.length ? ` <span class="muted">+${p.files.length} file${p.files.length > 1 ? 's' : ''}</span>` : ''}</button>
         ${!busy ? '<button class="btn small" data-now>Send now</button>' : i ? '' : steerButton('data-promote', 'Send this to the running task now')}
         <button class="x" title="Remove from queue">×</button>
