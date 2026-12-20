@@ -317,6 +317,7 @@ class LiveMonitor extends EventEmitter {
     super();
     Object.assign(this, { tasks, terms, getEnv });
     this.isPaused = () => false;
+    this.isAway = () => false;   // the window is open but you are in another app
     this.own = new Map();        // conversation id -> Activity
     this.followers = new Map();  // session file -> LogFollower
     this.files = new Map();      // claude session id -> transcript file
@@ -357,8 +358,13 @@ class LiveMonitor extends EventEmitter {
     if (this.stopped) return this.traffic.stop();
     const soon = this.again;
     this.again = false;
-    this.timer = setTimeout(() => this.loop(), soon ? 0 : this.watching ? 1000 : 5000);
+    // Each look lists every process (about 36 ms of CPU): once a second with Live open, every 5 seconds
+    // for its badge, and every 15 while you are in another app (see main.js: back at once on return).
+    this.timer = setTimeout(() => this.loop(), soon ? 0 : this.watching ? 1000 : this.isAway() ? 15000 : 5000);
   }
+
+  // You came back to the window: look now rather than at the next slow tick.
+  poke() { if (!this.stopped) this.loop(); }
 
   // ---- Olympus's conversations
 

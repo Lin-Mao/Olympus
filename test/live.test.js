@@ -89,6 +89,31 @@ test('lsof and traffic readings', () => {
   assert.equal(tr.receiving(2, 'claude', 0, 3000), null);
 });
 
+test('Live looks less often while you are in another app, and at once when you come back', async () => {
+  const env = { CLAUDE_CONFIG_DIR: path.join(tmp, 'away-claude'), CODEX_HOME: path.join(tmp, 'away-codex') };
+  const tasks = new EventEmitter();
+  tasks.list = () => [];
+  const monitor = new LiveMonitor({ tasks, terms: { terms: new Map() }, getEnv: async () => env });
+  monitor.discover = async () => {};
+  let away = false;
+  monitor.isAway = () => away;
+  const next = async () => { await monitor.loop(); return monitor.timer._idleTimeout; };
+  monitor.stopped = false;
+  assert.equal(await next(), 5000);
+  away = true;
+  assert.equal(await next(), 15000);
+  monitor.watching = true;
+  assert.equal(await next(), 1000, 'Live open: every second');
+  monitor.watching = false;
+  let looked = 0;
+  const loop = monitor.loop.bind(monitor);
+  monitor.loop = () => { looked++; return loop(); };
+  away = false;
+  monitor.poke();
+  assert.equal(looked, 1);
+  monitor.stop();
+});
+
 test('Live keeps Claude visible when the Codex home has never been created', async () => {
   const env = { CLAUDE_CONFIG_DIR: path.join(tmp, 'claude-only'), CODEX_HOME: path.join(tmp, 'no-codex') };
   const tasks = new EventEmitter();

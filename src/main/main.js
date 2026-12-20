@@ -205,6 +205,8 @@ app.whenReady().then(async () => {
 
   live = new LiveMonitor({ tasks, terms, getEnv });
   live.isPaused = () => !win || win.isDestroyed() || !win.isVisible();
+  live.isAway = () => !win || win.isDestroyed() || !win.isFocused();
+  app.on('browser-window-focus', () => live.poke());
   live.on('update', (rows) => { send('live:update', rows); usage.follow(rows); });
   handle('live:watch', (on) => live.watch(on));
 
