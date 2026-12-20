@@ -7,7 +7,7 @@ const { EventEmitter } = require('events');
 const fs = require('fs');
 const path = require('path');
 const { isUtf8 } = require('buffer');
-const { writeFileAtomic, readJson } = require('./files');
+const { writeFileAtomic, readJson, problems } = require('./files');
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const IMAGES = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' };
@@ -41,9 +41,16 @@ class Notes extends EventEmitter {
     Object.assign(this, { folder, trashItem, hasProject, watching: watch });
     this.file = path.join(dataDir, 'notes.json');
     this.groupFile = path.join(dataDir, 'note-groups.json');
-    this.groups = readJson(this.groupFile, [], { optional: true });
+    // An entry without its id or name (a damaged or hand-edited index) is left out, and said; one would
+    // otherwise keep the notes, and Olympus with them, from starting.
+    const usable = (list, what) => {
+      const ok = list.filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && typeof x.name === 'string');
+      if (ok.length < list.length) problems.push(`${list.length - ok.length} ${what} in ${what === 'groups' ? 'note-groups.json' : 'notes.json'} could not be read and ${list.length - ok.length === 1 ? 'was' : 'were'} left out.`);
+      return ok;
+    };
+    this.groups = usable(readJson(this.groupFile, [], { optional: true }), 'groups');
     // [{ id, name, ino, projectId, groupId?, pinned, created, fresh }]; fresh: made here and still empty
-    this.items = readJson(this.file, [], { optional: true });
+    this.items = usable(readJson(this.file, [], { optional: true }), 'entries');
     const known = new Set(this.groups.map(g => g.id));
     for (const note of this.items) if (!known.has(note.groupId)) delete note.groupId;
     this.cache = new Map();   // id -> { key, text, hash } as last read

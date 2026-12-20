@@ -930,3 +930,22 @@ test('a log or record of an older version, with fields of other kinds, is read i
   assert.ok(!('t' in odd[3]));
   again.stopAll();
 });
+
+test('a damaged entry in the notes or artifacts index is left out, and the rest still opens', async (t) => {
+  const { Notes } = require('../src/main/notes');
+  const files = require('../src/main/files');
+  const dir = temp(t);
+  fs.mkdirSync(path.join(dir, 'Notes'));
+  fs.writeFileSync(path.join(dir, 'Notes', 'Good.md'), '# Good');
+  fs.writeFileSync(path.join(dir, 'notes.json'), JSON.stringify([null, 5, { id: 'x', name: 7 }, { id: 'g', name: 'Good' }]));
+  fs.writeFileSync(path.join(dir, 'note-groups.json'), JSON.stringify([null, { id: 'grp', name: 'Group' }]));
+  const before = files.problems.length;
+  const notes = new Notes({ dataDir: dir, folder: () => path.join(dir, 'Notes'), trashItem: async () => {}, hasProject: () => false, watch: false });
+  assert.deepEqual(notes.list().map((n) => n.title), ['Good']);
+  assert.deepEqual(notes.groups.map((g) => g.name), ['Group']);
+  fs.writeFileSync(path.join(dir, 'artifacts.json'), JSON.stringify([null, { id: 'a' }, { id: 'b', rel: 'Notes/Good.md', cwd: dir, sessionId: null }]));
+  const tm = new TaskManager(dir, { get: () => ({ taskRoot: path.join(dir, 'w'), maxParallel: 1, idleMinutes: 30 }) }, { sessionFactory: (task) => fake.createSession(task) });
+  t.after(() => tm.stopAll());
+  assert.equal(tm.shelf.list().length, 1);
+  assert.equal(files.problems.length - before, 3);
+});
