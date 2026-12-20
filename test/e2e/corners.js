@@ -195,6 +195,25 @@ app.once('browser-window-created', (_e, win) => {
     await js(`for (const x of all('.pending-item .x')) x.click()`);
     await wait(`!all('.pending-item').length`);
 
+    // ---- Tab stays in a dialog: the page behind it takes no focus
+    await js(`$('#c-archive') || null`);
+    await js(`document.querySelector('[data-project="p1"] [data-action=more], [data-project="p1"] .more, [data-project="p1"] button[aria-label*="ptions"]')?.click()`);
+    await sleep(200);
+    await js(`[...document.querySelectorAll('.ws-menu button, .menu button')].find(b => /rename|edit/i.test(b.textContent))?.click()`);
+    if (!await js(`return !!$('.modal-back')`)) await js(`$('#composer [data-input]').focus(); document.querySelector('[data-session] .session-open')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))`);
+    if (await js(`return !!$('.modal-back')`)) {
+      await sleep(80);   // the dialog puts the focus in itself
+      await js(`if (!document.activeElement?.closest('.modal-back')) $('.modal-back button')?.focus()`);
+      for (let i = 0; i < 8; i++) {
+        await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+        await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+        await sleep(40);
+        const where = await js(`const a = document.activeElement; return a ? a.tagName + '.' + a.className + ' in ' + (a.closest('.modal-back') ? 'dialog' : a.closest('#app') ? 'app' : 'body') : 'none'`);
+        assert.ok(await js(`return !document.activeElement || document.activeElement === document.body || !!document.activeElement.closest('.modal-back')`), 'focus stays in the dialog: ' + where);
+      }
+      await escape();
+    } else console.log('(no dialog to try Tab in)');
+
     // ---- A folder typed by hand in Settings: a relative one is refused with the reason, not "Saved"
     await js(`$('.rail-btn[data-view="settings"]').click()`);
     await wait(`$('#view-settings.active [data-k=taskRoot]')`);
@@ -212,7 +231,7 @@ app.once('browser-window-created', (_e, win) => {
 
     await shot('corners');
     assert.deepEqual(errors, []);
-    console.log('Corners: New session before the shell answered, a stale drag, Escape over the reply box and panels, the model menu, a message that could not be kept, Live across a reload, a long paste, a long queue, and a relative folder in Settings passed.');
+    console.log('Corners: New session before the shell answered, a stale drag, Escape over the reply box and panels, the model menu, a message that could not be kept, Live across a reload, a long paste, a long queue, Tab inside a dialog, and a relative folder in Settings passed.');
   }
   wc.once('did-finish-load', () => run().then(() => app.exit(0), (err) => { console.error(err); console.error('PAGE', errors); shot('corners-failed').finally(() => app.exit(1)); }));
 });

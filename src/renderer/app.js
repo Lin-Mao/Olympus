@@ -153,6 +153,12 @@ function modal(title, bodyHtml, { okLabel = 'OK', onOk, danger = false, focus = 
   if (first) setTimeout(() => first.focus(), 30);
   back.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return;   // Escape drops half-typed Chinese, not the dialog
+    // Tab goes round the dialog's own fields and buttons, not on into the page behind it.
+    if (e.key === 'Tab') {
+      const stops = [...back.querySelectorAll('button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled && x.offsetParent);
+      const at = stops.indexOf(document.activeElement);
+      if (stops.length && (e.shiftKey ? at <= 0 : at === stops.length - 1)) { e.preventDefault(); stops.at(e.shiftKey ? -1 : 0).focus(); }
+    }
     if (e.key === 'Escape') close();
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) $('[data-ok]', back).click();
   });
