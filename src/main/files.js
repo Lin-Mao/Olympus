@@ -53,7 +53,7 @@ function keepAsItWas(file) {
   try {
     const data = fs.readFileSync(file);
     const copy = `${file}.damaged-${require('crypto').createHash('sha256').update(data).digest('hex').slice(0, 12)}`;
-    if (!fs.existsSync(copy)) fs.writeFileSync(copy, data);
+    if (!fs.existsSync(copy)) fs.writeFileSync(copy, data, { mode: 0o600 });   // as private as what it is a copy of
     return ` The file as it was is kept as ${path.basename(copy)}.`;
   } catch { return ''; }
 }

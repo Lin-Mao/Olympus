@@ -13,6 +13,12 @@
   // could bring the browser up by itself, again and again: with a link it clicks itself, or from a frame
   // it made, where this script is not. Asked only for a click; Olympus checks in its turn.
   const external = (url) => post({ olympus: 'external', url });
+  // A frame of the page (its own <iframe> of another file) has this script too, and its parent is the
+  // page, not Olympus: what it asks to have opened is passed on. Only that, and only from a frame of this page.
+  window.addEventListener('message', (e) => {
+    if (!e.data || e.data.olympus !== 'external' || typeof e.data.url !== 'string' || e.source === window.parent) return;
+    for (let i = 0; i < window.frames.length; i++) if (window.frames[i] === e.source) { external(e.data.url); return; }
+  });
   const open = window.open;
   window.open = (url, target, ...rest) => {
     if (!navigator.userActivation.isActive) return null;

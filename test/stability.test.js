@@ -1644,3 +1644,85 @@ test('an agent that tries its API again is shown as trying while that lasts, and
   assert.equal(again.retrying, undefined);
   assert.ok(!fs.readFileSync(path.join(tm.dir, again.id, 'task.json'), 'utf8').includes('retrying'));
 });
+
+test('what the second look at the day\'s fixes found: an unknown count stays unknown, trying again is forgotten with the agent', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'slow one' });
+  await working(task);
+  // The agent tries its API again, and is ended before it says more: nothing of it is left for the next turn.
+  last().emit('event', { kind: 'retry', attempt: 3, max: 10, status: 529, delayMs: 2000 });
+  assert.ok(task.retrying);
+  tm.closeSession(task.id);
+  assert.equal(task.retrying, undefined, 'gone with the agent that was trying');
+  assert.ok(!fs.readFileSync(path.join(tm.dir, task.id, 'task.json'), 'utf8').includes('retrying'));
+  tm.stopAll();
+  // A count of cached tokens that is not known (null) is not none (0) after a restart.
+  const file = path.join(tm.dir, task.id, 'task.json');
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...saved, cachedInputTokens: null, inputTokens: 'many' }));
+  t.mock.method(console, 'error', () => {});
+  const again = tm.load();
+  assert.equal(again.get(task.id).cachedInputTokens, null);
+  assert.equal(again.get(task.id).inputTokens, 0);
+  fs.writeFileSync(file, JSON.stringify({ ...saved, cachedInputTokens: 'x' }));
+  assert.equal(tm.load().get(task.id).cachedInputTokens, null, 'anything that is no number is not known');
+  // The copy of a damaged index is as private as the index.
+  const { keepAsItWas } = require('../src/main/files');
+  const index = path.join(tm.dir, 'private.json');
+  fs.writeFileSync(index, '[1]', { mode: 0o600 });
+  keepAsItWas(index);
+  const copy = fs.readdirSync(tm.dir).find((n) => n.startsWith('private.json.damaged-'));
+  assert.equal(fs.statSync(path.join(tm.dir, copy)).mode & 0o777, 0o600);
+});
+
+test('a first message with a large paste is still the first, also after a short note, without reading the whole log', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'one' });
+  await until(() => task.status === 'done');
+  tm.stopAll();
+  const file = path.join(tm.dir, task.id, 'events.jsonl');
+  const line = (ev) => JSON.stringify(ev) + '\n';
+  // A note first (as a queued or worktree conversation has), then the paste, with a character of three
+  // bytes just where the first read ends, then a long log.
+  const paste = 'the paste: ' + '中'.repeat(40 * 1024);   // 120 KB
+  fs.writeFileSync(file, line({ kind: 'note', text: 'Queued behind another conversation.', seq: 1 }) + line({ kind: 'user', text: paste, seq: 2 })
+    + Array.from({ length: 600 }, (_, i) => line({ kind: 'tool_result', id: 'x', text: 'y'.repeat(4000), seq: 3 + i })).join('')
+    + line({ kind: 'user', text: 'a later question', seq: 700 }) + line({ kind: 'text', text: 'the last reply', seq: 701 }));
+  assert.ok(fs.statSync(file).size > 2 * (64 + 1024) * 1024);
+  let read = 0;
+  const readSync = fs.readSync;
+  t.mock.method(fs, 'readSync', (...args) => { const n = readSync(...args); read += n; return n; });
+  const events = tm.eventsAround(task.id);
+  const first = events.find((e) => e.kind === 'user');
+  assert.equal(first.text, paste, 'the first message, whole and with every character');
+  assert.equal(events.at(-1).text, 'the last reply');
+  assert.ok(read < 2 * 1024 * 1024, `only its two ends were read: ${read} bytes of ${fs.statSync(file).size}`);
+});
+
+test('a question of work in the background is taken back when that work has ended without a word', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'one' });
+  await until(() => task.status === 'done');
+  const session = last();
+  // Between turns, work in the background asks; the conversation waits for you.
+  session.pending = new Map([['r1', {}]]);
+  session.cancelPending = (why) => { session.cancelled = why; session.pending.clear(); };
+  session.emit('background', ['a subagent']);
+  session.emit('request', { id: 'r1', requestKind: 'approval', title: 'Run a command?' });
+  await until(() => task.status === 'waiting');
+  assert.deepEqual(task.openRequests, ['r1']);
+  // The agent ends that work and says only that none is left. Nobody waits for the answer any more.
+  session.emit('background', []);
+  await until(() => task.status === 'done');
+  assert.deepEqual(task.openRequests, []);
+  assert.match(session.cancelled, /has ended/);
+  assert.equal(task.background, undefined);
+  // While work in the background goes on, the question stays.
+  session.pending = new Map([['r2', {}]]);
+  session.emit('background', ['another one']);
+  session.emit('request', { id: 'r2', requestKind: 'approval', title: 'Again?' });
+  await until(() => task.status === 'waiting');
+  session.emit('background', ['another one', 'and a second']);
+  assert.equal(task.status, 'waiting');
+  assert.deepEqual(task.openRequests, ['r2']);
+});

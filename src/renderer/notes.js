@@ -108,6 +108,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
         if (!typed) return;
         if (!checkbox && page.id === id && state.view === 'notes') tabs.retain(id);
         doc.dirty = true;
+        doc.retries = 0;   // written in again: tried again by itself for as long as before
         clearTimeout(doc.timer);
         doc.timer = setTimeout(() => save(doc), SAVE_MS);
       },
@@ -118,25 +119,34 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
   }
 
   // One write at a time per note; what was typed meanwhile follows.
-  async function save(doc) {
+  // byItself: tried again after a save that failed, not because something was written.
+  const RETRIES = 24;
+  async function save(doc, byItself = false) {
     clearTimeout(doc.timer);
-    if (doc.saving) { await doc.saving; return doc.dirty ? save(doc) : undefined; }
+    clearTimeout(doc.retry);
+    if (doc.saving) { await doc.saving; return doc.dirty ? save(doc, byItself) : undefined; }
     if (!doc.dirty) return undefined;
     doc.dirty = false;
     const text = doc.state.doc.toString();
     doc.saving = api.notes.write(doc.id, text, doc.base).then((r) => {
       doc.base = r.hash;
-      if (doc.failed) { doc.failed = 0; toast(`“${doc.title}” is saved now.`); }
+      if (doc.failed) { doc.failed = false; doc.retries = 0; toast(`“${doc.title}” is saved now.`); }
       if (r.other) toast(`This note was also changed by another program. That version is in “${r.other}”.`);
       if (r.restored) toast(`“${doc.title}” was removed by another program while you wrote in it. What you wrote is kept in it again.`);
     }, (err) => {
       doc.dirty = true;   // kept here
-      // Said once. A folder that was away for a moment (a disk taken out, a sync) is back before you
-      // write again, and what you wrote would wait for that: tried again by itself, for some ten minutes.
-      doc.failed = (doc.failed || 0) + 1;
-      if (doc.failed === 1) toast(`Could not save “${doc.title}”. ${err.message}`, true);
-      clearTimeout(doc.timer);
-      if (doc.failed <= 24) doc.timer = setTimeout(() => { if (docs.get(doc.id) === doc && doc.dirty) save(doc); }, Math.min(30000, 3000 * doc.failed));
+      // A folder that was away for a moment (a disk taken out, a sync) is back before you write again,
+      // and what you wrote would wait for that: it is tried again by itself, after three seconds and
+      // then less often, for some ten minutes. Only those tries count, not the ones your writing makes.
+      const first = !doc.failed;
+      doc.failed = true;
+      if (byItself) doc.retries = (doc.retries || 0) + 1;
+      const more = (doc.retries || 0) < RETRIES;
+      // Said at the first failure, and again when it is no longer tried by itself: not at every try.
+      if (first) toast(`Could not save “${doc.title}”. ${err.message}`, true);
+      else if (!more) toast(`“${doc.title}” is still not saved. ${err.message} It is kept here, and saved when you write in it again or leave it.`, true);
+      clearTimeout(doc.retry);
+      if (more) doc.retry = setTimeout(() => { if (docs.get(doc.id) === doc && doc.dirty && !doc.saving) save(doc, true); }, Math.min(30000, 3000 * ((doc.retries || 0) + 1)));
     }).finally(() => { doc.saving = null; });
     return doc.saving;
   }
@@ -203,7 +213,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
 
   async function remove(id) {
     const doc = docs.get(id);
-    if (doc) { await save(doc); clearTimeout(doc.timer); }
+    if (doc) { await save(doc); clearTimeout(doc.timer); clearTimeout(doc.retry); }
     if (!await attempt(() => api.notes.remove(id).then(() => true))) return;
     docs.delete(id);
     toast('Moved to the Trash.');

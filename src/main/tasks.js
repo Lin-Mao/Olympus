@@ -288,9 +288,11 @@ class TaskManager extends EventEmitter {
         if (!KNOWN.has(t.status)) t.status = 'stopped';
         t.addDirs = Array.isArray(t.addDirs) ? t.addDirs.filter((d) => typeof d === 'string' && d) : [];
         if (t.worktree && typeof t.worktree !== 'object') { t.worktree = null; t.worktreeBranch = null; }
-        for (const k of ['createdAt', 'updatedAt', 'turns', 'seq', 'costUsd', 'inputTokens', 'outputTokens', 'cachedInputTokens']) {
+        for (const k of ['createdAt', 'updatedAt', 'turns', 'seq', 'costUsd', 'inputTokens', 'outputTokens']) {
           if (k in t && !Number.isFinite(t[k])) t[k] = Number(t[k]) || 0;
         }
+        // Not known is not none: null stays, and is shown as no split. Anything else that is no number is not known.
+        if ('cachedInputTokens' in t && t.cachedInputTokens !== null && !Number.isFinite(t.cachedInputTokens)) t.cachedInputTokens = null;
         if ('heldAt' in t && !Number.isFinite(t.heldAt)) delete t.heldAt;
         if (t.error != null && typeof t.error !== 'string') t.error = null;
         if ('finished' in t && !Array.isArray(t.finished)) delete t.finished;
@@ -394,11 +396,24 @@ class TaskManager extends EventEmitter {
       const read = (from, n) => { const b = Buffer.alloc(n); return b.subarray(0, fs.readSync(fd, b, 0, n, from)).toString('utf8'); };
       // In the same shapes as events() gives them: the cards would stop at a field of another kind too.
       const parse = (text) => text.split('\n').flatMap((line) => { try { const e = JSON.parse(line); return e && typeof e === 'object' && typeof e.kind === 'string' ? [sound(e)] : []; } catch { return []; } });
-      const start = read(0, head), end = read(size - tail, tail);
-      // A first message with a large paste is longer than the start that is read, and a long last reply
-      // longer than the end: cut there, nothing of the conversation's start or end would be left. Such a
-      // log is read whole instead, as short ones are.
-      if (!start.includes('\n') || !end.replace(/\n+$/, '').includes('\n')) return this.events(id);
+      const bytes = (from, n) => { const b = Buffer.alloc(n); return b.subarray(0, fs.readSync(fd, b, 0, n, from)); };
+      const end = read(size - tail, tail);
+      // A long last reply is longer than the end that is read: cut there, nothing of the conversation's
+      // end would be left. Such a log is read whole, as short ones are.
+      if (!end.replace(/\n+$/, '').includes('\n')) return this.events(id);
+      // A first message with a large paste is longer than the start that is read (after a short note,
+      // too): cut there, a later message would be taken for the first. The start is read on to the end
+      // of the first message, not the whole log, which this is here to avoid.
+      let head0 = bytes(0, head);
+      let start = head0.toString('utf8');
+      const whole = (text) => parse(text.slice(0, text.lastIndexOf('\n') + 1));
+      for (let more = 256 * 1024; !whole(start).some((e) => e.kind === 'user') && head0.length < size - tail && head0.length < 16 * 1024 * 1024; more *= 2) {
+        const next = bytes(head0.length, Math.min(more, size - tail - head0.length));
+        if (!next.length) break;
+        head0 = Buffer.concat([head0, next]);
+        start = head0.toString('utf8');   // decoded as one, so that no character is cut where two reads meet
+      }
+      if (!start.includes('\n')) return this.events(id);
       const first = parse(start.slice(0, start.lastIndexOf('\n')));   // whole lines only, at both cuts
       const last = parse(end.slice(end.indexOf('\n') + 1));
       const seen = first.at(-1)?.seq ?? 0;
@@ -918,6 +933,7 @@ class TaskManager extends EventEmitter {
     const [msg = { auto: true, text: '' }] = task.pending;
     this.reporting.delete(task.id);
     delete task.sendNow;
+    delete task.retrying;
     task.status = 'running';
     task.error = null;
     task.turns = (task.turns || 0) + 1;
@@ -1320,6 +1336,14 @@ class TaskManager extends EventEmitter {
     on('background', (names) => {
       const t = task(); if (!t) return;
       if (names.length) t.background = names.slice(0, 5); else delete t.background;
+      // What is asked between turns is asked by work in the background. With none of it left, nobody
+      // waits for the answer any more (the agent ended what asked, and did not take the question back):
+      // left open, the conversation would wait for you, with its folder and its queue, for nothing.
+      if (!names.length && t.status === 'waiting' && !this.turnInfo.has(id) && t.openRequests?.length) {
+        entry.session.cancelPending?.('Withdrawn: the work that asked has ended.');
+        for (const rid of [...(t.openRequests || [])]) this.resolveRequest(id, rid, { decision: 'cancelled' });
+        return;
+      }
       this.save(t);
     });
     on('requestCancelled', (rid) => this.resolveRequest(id, rid, { decision: 'cancelled' }));
@@ -1393,6 +1417,7 @@ class TaskManager extends EventEmitter {
       clearTimeout(entry.idleTimer);
       const t = this.tasks.get(id); if (!t) return;
       delete t.background;
+      delete t.retrying;
       // It was asking for something between turns, so no turn ends for it.
       if (ACTIVE.has(t.status) && !this.turnInfo.get(id)?.starting) {
         const stopped = t.status === 'stopping';
@@ -1614,6 +1639,7 @@ class TaskManager extends EventEmitter {
     const t = this.tasks.get(id);
     if (t) {
       delete t.background;
+      delete t.retrying;   // of the agent that is closed: the next one has not tried anything yet
       if (!keepFolder && t.ownFolder && !BUSY.has(t.status)) removeIfEmpty(t.cwd);
       try { this.save(t); } catch (err) { console.error('task:', err.message); }   // the others must end too when you quit
     }

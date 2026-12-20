@@ -171,8 +171,19 @@ test('a document from a removed worktree follows a merge that changed it, and an
   fs.writeFileSync(path.join(cwd, 'plan.md'), 'changed again, and longer');
   for (let i = 0; i < 3; i++) assert.equal(tm.shelf.list()[0].missing, true);
   assert.equal(reads, 2);
-  // Its branch was merged when the worktree was put away: the document is the file there.
+  // Its branch was merged when the worktree was put away. A file Git does not keep did not come over
+  // with the merge: the one of that name in the original folder is still another file.
+  const git = (...args) => require('child_process').execFileSync('git', ['-C', cwd, '-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgSign=false', ...args], { stdio: 'ignore' });
+  git('init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(cwd, '.gitignore'), 'plan.md\n');
+  git('add', '.gitignore'); git('commit', '-qm', 'ignore the plan');
   task.worktree.merged = true;
+  fs.writeFileSync(path.join(cwd, 'plan.md'), 'ignored, and changed once more to be looked at');
+  assert.equal(tm.shelf.list()[0].missing, true, 'not the older file that Git does not keep');
+  // Kept by Git, it is the merged file: the document is found there.
+  fs.writeFileSync(path.join(cwd, '.gitignore'), '');
+  git('add', '-A'); git('commit', '-qm', 'the merge brought the plan');
+  fs.writeFileSync(path.join(cwd, 'plan.md'), 'the merge joined it with other changes, for good');
   const [a] = tm.shelf.list();
   assert.deepEqual([a.cwd, a.missing], [cwd, false]);
 });

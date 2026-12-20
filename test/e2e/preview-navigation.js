@@ -107,6 +107,9 @@ app.once('browser-window-created', (_e, win) => {
       { name: 'ext-link.html', click: true, html: page(`<a id="l" href="olytest-nothing:link" style="${blue}">a link</a>`) },
       { name: 'form.html', click: true, opens: ['https://example.com/form?'], html: page(`<form action="https://example.com/form"><button style="${blue}">send</button></form>`) },
       { name: 'refresh.html', html: '<!doctype html><meta http-equiv="refresh" content="1;url=https://example.com/refresh"><body style="margin:0;background:#00c000">' },
+      // A link in a frame of the page (another file of the folder, shown inside it): its parent is the page,
+      // not Olympus, so what it asks for has to be passed on.
+      { name: 'nested.html', click: true, opens: ['https://example.com/nested'], html: page(`<iframe src="nested-child.html" style="${blue}"></iframe>`) },
       // A button that goes to a site by script is a click as much as a link is.
       { name: 'script-link.html', click: true, opens: ['https://example.com/script'], html: page(`<button onclick="location.href = 'https://example.com/script'" style="${blue}">go</button>`) },
       { name: 'blank-link.html', click: true, opens: ['https://example.com/blank'], html: page(`<a href="https://example.com/blank" target="_blank" style="${blue}">a link</a>`) },
@@ -125,6 +128,7 @@ app.once('browser-window-created', (_e, win) => {
       { name: 'popups.html', refused: 6, html: page(`<script>let n = 0; const t = setInterval(() => { const a = document.createElement('a'); a.href = 'https://example.com/pop' + n; a.target = '_blank'; a.click(); if (++n > 5) clearInterval(t); }, 200)</script>`) },
       { name: 'frame-open.html', refused: 6, html: page(`<script>setTimeout(() => { const f = document.body.appendChild(document.createElement('iframe')); f.style.display = 'none'; for (let i = 0; i < 6; i++) f.contentWindow.open('https://example.com/frame' + i); }, 300)</script>`) },
     ];
+    pages.push({ name: 'nested-child.html', part: true, html: page(`<a href="https://example.com/nested" style="${blue}">a link in a frame</a>`) });
     for (const p of pages) fs.writeFileSync(path.join(project.cwd, p.name), p.html);
     await wait(`$('[data-project="p1"] [data-action=workspace]')`);
     await js(`$('[data-project="p1"] [data-action=workspace]').click()`);
@@ -141,7 +145,7 @@ app.once('browser-window-created', (_e, win) => {
     wc.on('did-fail-load', (_e, code, desc, url) => errors.push(`did-fail-load ${code} ${desc} ${url}`));
     const only = process.argv.find(a => a.startsWith('--pages='))?.slice(8).split(',');
     const seen = {};
-    for (const p of pages.filter((x) => !only || only.includes(x.name))) {
+    for (const p of pages.filter((x) => !x.part && (!only || only.includes(x.name)))) {
       const { name } = p;
       const before = [opened.length, saved.length];
       await js(`[...document.querySelectorAll('#side-files [data-rel], #side-files button, #side-files .row')].find(e => e.textContent.trim() === ${JSON.stringify(name)})?.click()`);

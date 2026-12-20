@@ -281,3 +281,32 @@ test('a note whose file is gone is still known for a month, then forgotten', () 
   third.list();
   assert.ok(Number.isFinite(index().find((n) => n.id === 'x1').goneAt));
 });
+
+test('notes pointed at another folder for more than a month are the same notes when you come back', () => {
+  const { notes, root, dir } = setup();
+  const kept = notes.create('p1');
+  notes.write(kept, 'in the first folder');
+  notes.rename(kept, 'Home');
+  notes.pin(kept, true);
+  notes.list();
+  const index = () => JSON.parse(fs.readFileSync(path.join(root, 'notes.json'), 'utf8'));
+  assert.equal(index()[0].seenIn, dir, 'where its file was last seen');
+  // The same index, the notes folder set to another place.
+  const other = path.join(root, 'Elsewhere');
+  fs.mkdirSync(other);
+  fs.writeFileSync(path.join(other, 'Visitor.md'), 'a note of the other folder');
+  const there = new Notes({ dataDir: root, folder: () => other, watch: false, hasProject: () => true, trashItem: async () => {} });
+  assert.deepEqual(there.list().map((n) => n.title), ['Visitor']);
+  assert.equal(index().find((n) => n.id === kept).goneAt, undefined, 'it did not go from this folder: no month runs for it');
+  // Even with a time on it from before, long past: not forgotten here.
+  const saved = index();
+  saved.find((n) => n.id === kept).goneAt = Date.now() - 90 * 24 * 3600 * 1000;
+  fs.writeFileSync(path.join(root, 'notes.json'), JSON.stringify(saved));
+  const still = new Notes({ dataDir: root, folder: () => other, watch: false, hasProject: () => true, trashItem: async () => {} });
+  still.list();
+  assert.ok(index().some((n) => n.id === kept));
+  // Back in the first folder: the same note, with its pin and project.
+  const home = new Notes({ dataDir: root, folder: () => dir, watch: false, hasProject: () => true, trashItem: async () => {} });
+  const back = home.list().find((n) => n.title === 'Home');
+  assert.deepEqual([back.id, back.pinned, back.projectId], [kept, true, 'p1']);
+});

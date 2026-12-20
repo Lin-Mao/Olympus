@@ -40,6 +40,13 @@ function takeMarks(text) {
 
 const isFile = (p) => !!p && !!fs.statSync(p, { throwIfNoEntry: false })?.isFile();
 const within = (root, p) => !leaves(path.relative(root, p));
+// Whether Git keeps this file in the checkout it is in. Any doubt (no Git, not a checkout, too slow) is a no.
+function tracked(repo, file) {
+  try {
+    require('child_process').execFileSync('git', ['-C', repo, 'ls-files', '--error-unmatch', '--', path.relative(fs.realpathSync(repo), file)], { stdio: 'ignore', timeout: 4000 });
+    return true;
+  } catch { return false; }
+}
 
 class Shelf extends EventEmitter {
   constructor(dataDir, tasks) {
@@ -188,13 +195,15 @@ class Shelf extends EventEmitter {
     const file = resolveInside(cwd, a.rel);
     const st = file && fs.statSync(file, { throwIfNoEntry: false });
     if (!st?.isFile()) return false;
-    // Its branch was merged when the worktree was put away: the work is in the original folder, also
-    // where the merge joined it with other changes to the same file.
-    if (!w.merged) {
-      // This is asked at every look at the list. A file found to be another one is not read again
-      // until it changes.
-      const stamp = `${file}\0${st.size}/${st.mtimeMs}`;
-      if (this.unlike.get(a.id) === stamp) return false;
+    // This is asked at every look at the list. A file found to be another one is not looked at again
+    // until it changes.
+    const stamp = `${file}\0${st.size}/${st.mtimeMs}`;
+    if (this.unlike.get(a.id) === stamp) return false;
+    // Its branch was merged when the worktree was put away: what Git keeps came over with the merge,
+    // also where the merge joined it with other changes to the same file. A file Git does not keep
+    // (ignored, as built reports often are) did not: the one of that name in the original folder is an
+    // older one, and the document must not quietly become it.
+    if (!(w.merged && tracked(w.source, file))) {
       let last;
       try { last = this.store.index(a.id).files[a.rel]?.at(-1); } catch { return false; }
       if (last?.hash && crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 24) !== last.hash) {

@@ -130,11 +130,19 @@ class Notes extends EventEmitter {
     // file may have been renamed while Olympus was closed, or its disk be away, and is known again by
     // its number. Not for good: the list of them would only grow, and on disks that give a number out
     // again a new file would one day take up what an old note left.
+    // The month runs only for a file that went from the folder it was last seen in: with the notes
+    // pointed at another folder for a while, the notes of the first are not there to begin with, and
+    // must be the same notes (their links say so) when you come back.
     const now = Date.now();
-    for (const { n } of rows) if (n.goneAt) { delete n.goneAt; changed = true; }
+    for (const { n } of rows) {
+      if (n.goneAt) { delete n.goneAt; changed = true; }
+      if (n.seenIn !== this.dir) { n.seenIn = this.dir; changed = true; }
+    }
     for (const n of gone) {
       if (n.matched) { delete n.matched; continue; }
-      if (!Number.isFinite(n.goneAt)) { n.goneAt = now; changed = true; }
+      const here = n.seenIn === undefined || n.seenIn === this.dir;
+      if (here && !Number.isFinite(n.goneAt)) { n.goneAt = now; changed = true; }
+      if (!here && n.goneAt !== undefined) { delete n.goneAt; changed = true; }
     }
     const kept = this.items.filter((n) => !(Number.isFinite(n.goneAt) && now - n.goneAt > KEEP_GONE_MS));
     if (kept.length < this.items.length) { this.items = kept; changed = true; }
