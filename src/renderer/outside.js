@@ -45,5 +45,7 @@ export function createOutside({ api, el, attempt, toast, tilde, projectOf, openP
     if (!find.isOpen()) list.scrollTop = list.scrollHeight;
   }
 
-  return { open, find, current: () => file };
+  // Something else was opened meanwhile, also in the view this was asked from: a session still being
+  // read must not take the window when it arrives.
+  return { open, find, current: () => file, cancel: () => { asked++; } };
 }

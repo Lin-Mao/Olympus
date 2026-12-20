@@ -9,7 +9,7 @@ const { EventEmitter } = require('events');
 const fs = require('fs');
 const path = require('path');
 const { kindOf, relInside, resolveInside } = require('./artifacts');
-const { writeFileAtomic, readJson, problems } = require('./files');
+const { writeFileAtomic, readJson, problems, keepAsItWas } = require('./files');
 
 const PREFIX = 'artifact-';
 const WORKING = new Set(['running', 'waiting', 'stopping']);
@@ -50,7 +50,7 @@ class Shelf extends EventEmitter {
     // An entry without its id, file or folder cannot be shown or opened; one would stop the whole list.
     this.items = read.filter((a) => a && typeof a === 'object' && typeof a.id === 'string' && /^artifact-[\w-]+$/.test(a.id)
       && typeof a.rel === 'string' && typeof a.cwd === 'string');
-    if (this.items.length < read.length) problems.push(`${read.length - this.items.length} ${read.length - this.items.length === 1 ? 'entry' : 'entries'} in artifacts.json could not be read and ${read.length - this.items.length === 1 ? 'was' : 'were'} left out.`);
+    if (this.items.length < read.length) problems.push(`${read.length - this.items.length} ${read.length - this.items.length === 1 ? 'entry' : 'entries'} in artifacts.json could not be read and ${read.length - this.items.length === 1 ? 'was' : 'were'} left out.${keepAsItWas(this.file)}`);
     this.seen = new Map();   // id -> size and time of the file when it was last compared
     this.unlike = new Map(); // id -> the file in the original folder that was found not to be its last version
   }

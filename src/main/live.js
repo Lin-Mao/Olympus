@@ -275,7 +275,7 @@ class Traffic {
     if (this.proc || process.platform !== 'darwin') return;
     try {
       // nettop holds its output back when writing to a pipe, so give it a terminal.
-      this.proc = require('node-pty').spawn('/usr/bin/nettop', ['-P', '-x', '-L', '0', '-s', '1', '-J', 'bytes_in'], { cols: 200, rows: 50 });
+      this.proc = require('./terminals').openPty('/usr/bin/nettop', ['-P', '-x', '-L', '0', '-s', '1', '-J', 'bytes_in'], { cols: 200, rows: 50 });
     } catch { return; }
     const proc = this.proc;
     proc.onData((d) => {

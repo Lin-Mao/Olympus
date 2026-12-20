@@ -671,11 +671,22 @@ test('a project entry without its id or name is left out and reported, and the o
   const files = require('../src/main/files');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-proj-odd-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(dir, 'projects.json'), JSON.stringify([{ id: 'a', name: 'Good', cwd: dir }, { id: 'b' }, null, { name: 'No id' }, { id: 'c', name: 'Odd folder', cwd: 5 }]));
+  const written = JSON.stringify([{ id: 'a', name: 'Good', cwd: dir }, { id: 'b', instructions: 'Answer in Chinese' }, null, { name: 'No id' }, { id: 'c', name: 'Odd folder', cwd: 5 }, { id: 'd', name: '  ' }]);
+  fs.writeFileSync(path.join(dir, 'projects.json'), written);
   const before = files.problems.length;
   const p = new Projects(dir);
-  assert.deepEqual(p.items.map((x) => x.id), ['a', 'c']);
-  assert.equal(p.items[1].cwd, '');
-  assert.match(files.problems.slice(before).join(' '), /3 projects in projects.json could not be read/);
+  // One that only lost its name is kept, with what it holds: its conversations stay in it.
+  assert.deepEqual(p.items.map((x) => [x.id, x.name]), [['a', 'Good'], ['b', 'Untitled project'], ['c', 'Odd folder'], ['d', 'Untitled project']]);
+  assert.equal(p.get('b').instructions, 'Answer in Chinese');
+  assert.equal(p.get('c').cwd, '');
+  assert.match(files.problems.slice(before).join(' '), /2 projects in projects.json could not be read and are left out\. The file as it was is kept as projects\.json\.damaged-[0-9a-f]{12}\./);
   assert.equal(p.save({ name: 'Another', cwd: dir }).name, 'Another');
+  p.save({ name: 'Once more', cwd: dir });
+  // What was left out is not lost with the second save, and starting again does not copy it again.
+  const kept = () => fs.readdirSync(dir).filter((n) => n.startsWith('projects.json.damaged-'));
+  assert.equal(kept().length, 1);
+  assert.equal(fs.readFileSync(path.join(dir, kept()[0]), 'utf8'), written);
+  fs.writeFileSync(path.join(dir, 'projects.json'), written);
+  new Projects(dir);
+  assert.equal(kept().length, 1);
 });

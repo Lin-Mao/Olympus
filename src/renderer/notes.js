@@ -76,9 +76,12 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
   // screen and saved are let go, looked at longest ago first, and read again when opened.
   const KEEP_DOCS = 20;
   function trimDocs() {
+    // A pane keeps hold of its note while the Notes page shows it (and has its `view`). Let go here,
+    // it would be read again as a second copy, and the pane would later save its old text over the new.
+    const held = new Set([...views].map((v) => v.id));
     for (const doc of [...docs.values()]) {
       if (docs.size <= KEEP_DOCS) return;
-      if (!doc.view && !doc.dirty && !doc.saving && !doc.pasting) docs.delete(doc.id);
+      if (!doc.view && !doc.dirty && !doc.saving && !doc.pasting && !held.has(doc.id)) docs.delete(doc.id);
     }
   }
   const loading = new Map();

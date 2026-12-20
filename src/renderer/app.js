@@ -77,7 +77,9 @@ function toast(msg, isErr = false, undo = null) {
 
 // A long paste (a log, a file) shows a screenful until opened. All of it stays in the page, for copying,
 // quoting and Find, which opens it on a match.
-function foldLong(bubble, text) {
+// opened, key: where the conversation remembers what was opened, as for its folded steps. The list is
+// drawn again when a turn ends or its tab is shown again, and what you were reading must not close.
+function foldLong(bubble, text, opened, key) {
   if (!bubble || !text) return;
   let lines = 1;
   for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) lines++;
@@ -90,9 +92,12 @@ function foldLong(bubble, text) {
   more.onclick = () => {
     const open = bubble.classList.toggle('open');
     more.setAttribute('aria-expanded', String(open));
+    if (key) opened?.set(key, open);
     if (!open && bubble.getBoundingClientRect().top < 0) bubble.scrollIntoView({ block: 'start' });
   };
-  more.setAttribute('aria-expanded', 'false');
+  const open = !!key && opened?.get(key) === true;
+  bubble.classList.toggle('open', open);
+  more.setAttribute('aria-expanded', String(open));
   bubble.after(more);
 }
 
@@ -185,6 +190,7 @@ function currentProject() {
   return state.view === 'chat' ? state.projectId : null;
 }
 
+let cancelOutside = () => {};   // outside.js: a session read from disk that has not arrived yet
 function setView(v) {
   closeReplyBox();
   const before = state.view;
@@ -192,6 +198,7 @@ function setView(v) {
   if (before === 'chat' && v !== 'chat') draftStorage.flush(workspace.activeChat());
   if (v !== 'chat') $('.token-details:popover-open')?.hidePopover();
   if ((v === 'live') !== (state.view === 'live')) attempt(() => api.live.watch(v === 'live'));
+  if (v !== 'outside') cancelOutside();
   state.view = v;
   document.body.classList.toggle('in-workspace', v === 'chat');
   $$('.rail-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
@@ -217,6 +224,7 @@ const outside = createOutside({
   api, el: $('#view-outside'), attempt, toast, tilde, projectOf,
   openProject: (id) => workspace.project(id), show: () => setView('outside'),
 });
+cancelOutside = outside.cancel;
 
 const live = createLive({
   el: $('#live-main'), badgeButton: $('.rail-btn[data-view="live"]'), tilde, agentLabel,
@@ -1596,7 +1604,9 @@ function createChatPane(main, pane) {
     const visible = [...turn.files.values()].filter(file => th.deliveryOrder.has(file.seq))
       .sort((a, b) => th.deliveryOrder.get(a.seq) - th.deliveryOrder.get(b.seq));
     for (const file of visible) {
-      th.el.append(outputCard(th, file));
+      // One that cannot be drawn (a record without its file name) is passed over, as an event is: the
+      // rest of the conversation, and its message box after it, are still drawn.
+      try { th.el.append(outputCard(th, file)); } catch (err) { console.warn('A file card could not be drawn.', err); continue; }
       // Office documents open externally, only on a user's click.
       if (file.fileKind) turn.preview ||= file;
     }
@@ -1639,7 +1649,7 @@ function createChatPane(main, pane) {
         node = div('ev user', `<div class="bubble">${ev.text ? renderMessage(ev.text) : ''}${ev.files?.length ? `<div class="bubble-files">${ev.files.map((f) => fileChip(th, f)).join('')}</div>` : ''}</div>`);
         if (ev.steered) node.title = 'Sent to the running turn';
         $$('.file-chip', node).forEach((b) => { b.onclick = () => openFileChip(th, b); });
-        foldLong($('.bubble', node), ev.text);
+        foldLong($('.bubble', node), ev.text, state.unfolded.get(th.id), ev.seq ? `bubble:${ev.seq}` : '');
         break;
       case 'text': {
         node = replyNode(th, ev, live);
@@ -2228,9 +2238,10 @@ async function renderSettings() {
   }
   for (const b of $$('.settings-tabs button', main)) b.onclick = () => select(b.dataset.tab, true);
   select(settingsTab, !requestedScope);
-  const save = async () => {
-    const patch = {};
-    $$('[data-k]', main).forEach((el) => { patch[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value; });
+  // Only the field that changed. Sent all together, one refused value still standing in its field
+  // (a folder that is no full path) would have every later change refused with it.
+  const save = async (el) => {
+    const patch = { [el.dataset.k]: el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value };
     const previous = state.settings;
     const saved = await attempt(() => api.settings.set(patch));
     state.settings = saved || previous;
@@ -2244,12 +2255,12 @@ async function renderSettings() {
     return !!saved;
   };
   // A refused value stays in its field with the reason, to be corrected. A folder shows as it was saved (~ expanded).
-  $$('[data-k]', main).forEach((el) => { el.onchange = async () => { if (!await save()) return; toast('Saved'); if (/Path$|Root$/.test(el.dataset.k)) renderSettings(); }; });
+  $$('[data-k]', main).forEach((el) => { el.onchange = async () => { if (!await save(el)) return; toast('Saved'); if (/Path$|Root$/.test(el.dataset.k)) renderSettings(); }; });
   for (const b of $$('[data-folder-for]', main)) b.onclick = async (e) => {
     e.preventDefault();
     const field = $(`[data-k="${b.dataset.folderFor}"]`, main);
     const p = await attempt(() => api.pickFolder(field.value || field.placeholder || undefined));
-    if (p) { field.value = p; if (await save()) toast('Saved'); }
+    if (p) { field.value = p; if (await save(field)) toast('Saved'); }
   };
 }
 

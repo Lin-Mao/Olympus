@@ -7,7 +7,7 @@ const { Worker } = require('worker_threads');
 const { isUtf8 } = require('buffer');
 const { isProjectColor } = require('../project-colors.mjs');
 const { projectItems, activeContext, contextUsage, RULE_LIMIT, KNOWLEDGE_LIMIT } = require('../project-context.mjs');
-const { writeFileAtomic, readJson, problems } = require('./files');
+const { writeFileAtomic, readJson, problems, keepAsItWas } = require('./files');
 
 function checkedContext(input) {
   if (!Array.isArray(input?.rules) || !Array.isArray(input?.knowledge)) throw new Error('Invalid project context.');
@@ -98,10 +98,13 @@ class Projects {
   constructor(dataDir) {
     this.file = path.join(dataDir, 'projects.json');
     const read = readJson(this.file, []);
-    // An entry without its id or name (edited by hand, another version) cannot be shown or kept apart from
-    // the others; left in, it would keep any project from being saved.
-    this.items = read.filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string' && p.name.trim());
-    if (this.items.length < read.length) problems.push(`${read.length - this.items.length === 1 ? 'A project' : `${read.length - this.items.length} projects`} in projects.json could not be read and ${read.length - this.items.length === 1 ? 'is' : 'are'} left out.`);
+    // An entry without its id (edited by hand, another version) cannot be kept apart from the others;
+    // left in, it would keep any project from being saved. One that only lost its name keeps its
+    // conversations, instructions and knowledge under a name that says so.
+    this.items = read.filter((p) => p && typeof p === 'object' && typeof p.id === 'string' && p.id);
+    for (const item of this.items) if (typeof item.name !== 'string' || !item.name.trim()) item.name = 'Untitled project';
+    const out = read.length - this.items.length;
+    if (out) problems.push(`${out === 1 ? 'A project' : `${out} projects`} in projects.json could not be read and ${out === 1 ? 'is' : 'are'} left out.${keepAsItWas(this.file)}`);
     for (const item of this.items) {
       if (!isProjectColor(item.color)) delete item.color;
       if (typeof item.cwd !== 'string') item.cwd = '';

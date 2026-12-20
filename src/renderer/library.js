@@ -287,6 +287,8 @@ export function createLibrary({ state, modal, attempt, toast, isBusy, ago, openS
     // Show it in place at once, then keep it.
     for (const p of state.projects) p.order = ids.indexOf(p.id);
     dragged = null;
+    // The block that was dragged is drawn anew and its dragend is never heard: take the line away here.
+    unmark();
     render();
     const saved = await attempt(() => api.projects.reorder(ids));
     if (saved) state.projects = saved;

@@ -16,12 +16,13 @@ const KEEP = 200000;   // characters of output kept per terminal, enough to draw
 // in all, for every app. Close both at once. Only character devices of the pseudo-terminal kind are
 // touched, never the ends that terminals still in use read from.
 const major = (rdev) => (rdev >>> 24) & 0xff;
-const reading = new Set();   // the ends Olympus reads from, until they are closed, also after a terminal is
+const reading = new Map();   // the ends Olympus reads from and what reads each, until they are closed
 function closeSpareEnds(proc) {
   if (process.platform !== 'darwin' || typeof proc._fd !== 'number' || !proc._pty) return;
   const own = proc._fd;
-  reading.add(own);
-  proc._socket?.once?.('close', () => reading.delete(own));
+  reading.set(own, proc);
+  // A number is given out again as soon as it is free, perhaps before this is heard: only its own.
+  proc._socket?.once?.('close', () => { if (reading.get(own) === proc) reading.delete(own); });
   let slave, master;
   try { slave = fs.statSync(proc._pty).rdev; master = fs.fstatSync(proc._fd).rdev; } catch { return; }
   // Descriptors are handed out from the lowest free number, so in a process that has been open a long
@@ -111,8 +112,7 @@ class TerminalManager extends EventEmitter {
       file = bins.shell;
       args = ['-l'];
     }
-    const proc = pty.spawn(file, args, { name: 'xterm-256color', cols, rows, cwd: dir, env });
-    closeSpareEnds(proc);
+    const proc = openPty(file, args, { name: 'xterm-256color', cols, rows, cwd: dir, env });
     const id = crypto.randomUUID();
     const info = {
       id, kind, projectId, cwd: dir, resumeId: resumeId || null,
@@ -181,4 +181,13 @@ class TerminalManager extends EventEmitter {
   closeAll() { for (const id of [...this.terms.keys()]) this.close(id); }
 }
 
-module.exports = { TerminalManager };
+// Every pseudo-terminal Olympus starts goes through here, also the one that is no terminal of yours
+// (live.js): one started on the side kept its spare end, a pseudo-terminal lost for each time it ran,
+// and had its own end closed under it when the next terminal was opened.
+function openPty(file, args, options) {
+  const proc = pty.spawn(file, args, options);
+  closeSpareEnds(proc);
+  return proc;
+}
+
+module.exports = { TerminalManager, openPty };

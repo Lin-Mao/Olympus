@@ -503,6 +503,10 @@ app.once('browser-window-created', (_e, win) => {
     // Ending a block that is open adds nothing, indented or not.
     await put('```js\nlet a = 1\n``|\nafter'); await tick(1); await is('```js\nlet a = 1\n```|\nafter', 'no second end');
     await put('```js\n  let a = 1\n  ``|\nafter'); await tick(1); await is('```js\n  let a = 1\n```|\nafter', 'the end is brought to the margin');
+    // In a list item the end stays under the item's text: at the margin it would end nothing.
+    await put('- item\n  ```js\n  let a = 1\n  ``|\n\nafter'); await tick(1); await is('- item\n  ```js\n  let a = 1\n  ```|\n\nafter', 'an end in a list item');
+    await put('- item\n  ```js\n      let a = 1\n      ``|\n\nafter'); await tick(1); await is('- item\n  ```js\n      let a = 1\n  ```|\n\nafter', 'brought back to the item, not to the margin');
+    await wait(`![...document.querySelectorAll('${PAGE} .cm-line')].some(l => l.textContent === 'after' && l.classList.contains('note-pre'))`);
     // A fence below without a beginning is given one, not left over.
     await put('``|\nlet a = 1\n```\nafter'); await tick(1); await is('```|\nlet a = 1\n```\nafter', 'pairs with the stray fence');
     // In the middle of a block that is whole, and inside a longer fence, a backtick is a backtick.

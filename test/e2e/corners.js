@@ -54,6 +54,10 @@ app.once('browser-window-created', (_e, win) => {
     await sleep(120);
   };
   const shot = async (name) => fs.writeFileSync(path.join(out, name + '.png'), (await wc.capturePage()).toPNG());
+  const cdpClick = async (expr) => {
+    const { x, y } = await js(`const r = (${expr}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }`);
+    for (const type of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+  };
   const send = (text, box = '#composer [data-input]') => js(`const t = $(${JSON.stringify(box)}); t.focus(); t.value = ${JSON.stringify(text)}; t.dispatchEvent(new Event('input', { bubbles: true }));
     t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
   const status = (id) => js(`return (await api.tasks.list()).find(t => t.id === ${JSON.stringify(id)})?.status`);
@@ -178,10 +182,39 @@ app.once('browser-window-created', (_e, win) => {
     await js(`const i = $('.find-bar input'); i.value = 'log line 377 of'; i.dispatchEvent(new Event('input', { bubbles: true }))`);
     await wait(`${long}.classList.contains('open')`);
     await escape();
+    {
+      // What Find opened stays open when the conversation is drawn again, as it is on coming back to it.
+      const longTask = await js(`return $('#chat-timeline').dataset.memoryTask`);
+      const other = await js(`return (await api.tasks.create({ prompt: 'hello elsewhere', agent: 'claude', autonomy: 'read' })).id`);
+      await wait(`$('[data-session="${other}"] .session-open')`);
+      await js(`$('[data-session="${other}"] .session-open').click()`);
+      await wait(`$('#chat-timeline').dataset.memoryTask === ${JSON.stringify(other)}`);
+      await js(`$('[data-session="${longTask}"] .session-open').click()`);
+      await wait(`$('#chat-timeline').dataset.memoryTask === ${JSON.stringify(longTask)} && all('#chat-timeline .ev.user .bubble.long').length === 1`);
+      assert.ok(await js(`return ${long}.classList.contains('open') && ${long}.nextElementSibling.getAttribute('aria-expanded') === 'true'`), 'still open after the list was drawn again');
+      await js(`${long}.nextElementSibling.click()`);
+      for (let i = 0; i < 80 && !['done', 'stopped', 'failed'].includes(await status(other)); i++) await sleep(100);
+      await js(`await api.tasks.remove(${JSON.stringify(other)})`);
+      // Opened by its button while the agent works, without scrolling first: it is being read, so the
+      // list does not run on to its end a second later.
+      await send('work on this log\n' + Array.from({ length: 400 }, (_, i) => `entry ${i} of another pasted file`).join('\n'));
+      await wait(`all('#chat-timeline .ev.user .bubble.long').length === 2 && $('#chat-timeline .working')`);
+      await sleep(400);
+      const latest = `all('#chat-timeline .ev.user .bubble.long')[1]`;
+      const before = await js(`return $('#chat-timeline').scrollTop`);
+      await cdpClick(`${latest}.nextElementSibling`);
+      await wait(`${latest}.classList.contains('open')`);
+      await sleep(1700);   // the line that says it is working is drawn again every second
+      const after = await js(`return [$('#chat-timeline').scrollTop, $('#chat-timeline').scrollHeight - $('#chat-timeline').clientHeight]`);
+      assert.ok(Math.abs(after[0] - before) < 60 && after[1] - after[0] > 1000, `Show all keeps the place: at ${before}, then ${after}`);
+      await js(`await api.tasks.stop(${JSON.stringify(longTask)})`);
+      await wait(`!$('#chat-timeline .working')`);
+      await js(`${latest}.nextElementSibling.click()`);
+    }
     // Many short lines are as tall as long ones.
     await send(Array.from({ length: 50 }, (_, i) => String(i)).join('\n'));
-    await wait(`all('#chat-timeline .ev.user .bubble.long').length === 2 && !$('#chat-timeline .working')`);
-    assert.equal(await js(`return getComputedStyle(all('#chat-timeline .ev.user .bubble.long')[1].nextElementSibling, '::after').content`), '"Show all · 50 lines"');
+    await wait(`all('#chat-timeline .ev.user .bubble.long').length === 3 && !$('#chat-timeline .working')`);
+    assert.equal(await js(`return getComputedStyle(all('#chat-timeline .ev.user .bubble.long')[2].nextElementSibling, '::after').content`), '"Show all · 50 lines"');
 
     // ---- A long queue scrolls on its own; the conversation above keeps its room
     await send('work with a long queue');

@@ -7,7 +7,7 @@ const { EventEmitter } = require('events');
 const fs = require('fs');
 const path = require('path');
 const { isUtf8 } = require('buffer');
-const { writeFileAtomic, readJson, problems } = require('./files');
+const { writeFileAtomic, readJson, problems, keepAsItWas } = require('./files');
 const { INVISIBLE } = require('./titles');
 
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -47,7 +47,7 @@ class Notes extends EventEmitter {
     // otherwise keep the notes, and Olympus with them, from starting.
     const usable = (list, what) => {
       const ok = list.filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && typeof x.name === 'string');
-      if (ok.length < list.length) problems.push(`${list.length - ok.length} ${what} in ${what === 'groups' ? 'note-groups.json' : 'notes.json'} could not be read and ${list.length - ok.length === 1 ? 'was' : 'were'} left out.`);
+      if (ok.length < list.length) problems.push(`${list.length - ok.length} ${what} in ${what === 'groups' ? 'note-groups.json' : 'notes.json'} could not be read and ${list.length - ok.length === 1 ? 'was' : 'were'} left out.${keepAsItWas(what === 'groups' ? this.groupFile : this.file)}`);
       return ok;
     };
     this.groups = usable(readJson(this.groupFile, [], { optional: true }), 'groups');

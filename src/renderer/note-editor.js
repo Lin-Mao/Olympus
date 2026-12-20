@@ -320,10 +320,16 @@ const fences = EditorView.inputHandler.of((view, from, to, text) => {
       view.dispatch({ changes: { from: l.from, to: last.from }, selection: { anchor: l.from + last.length }, userEvent: 'input.type' });
       return true;
     }
-    // Indented code leaves the cursor indented, where ``` would not end the block.
+    // Indented code leaves the cursor indented, where ``` would not end the block. The end goes where
+    // the beginning is: at the margin, or in a list under the text of its item. At the margin there it
+    // would end nothing, and begin a block that takes the rest of the note.
     if (/^\s+``$/.test(before)) {
-      view.dispatch({ changes: { from: l.from, to, insert: FENCE }, selection: { anchor: l.from + 3 } });
-      return true;
+      const first = state.doc.lineAt(block.from);
+      const lead = endLead(first.text.slice(0, block.from - first.from));
+      if (/^[ \t]*$/.test(lead) && lead !== before.slice(0, -2)) {
+        view.dispatch({ changes: { from: l.from, to, insert: lead + FENCE }, selection: { anchor: l.from + lead.length + 3 } });
+        return true;
+      }
     }
     return false;
   }

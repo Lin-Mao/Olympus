@@ -46,4 +46,16 @@ function readJson(file, missing, { optional = false } = {}) {
   return value === undefined ? missing : value;
 }
 
-module.exports = { writeFileAtomic, readJson, problems };
+// Entries that cannot be read are left out of what Olympus works with, and the next save writes the
+// file without them. So the file as it was is kept beside it first: once for each state it was in,
+// not once for each start. Returns the words to say so.
+function keepAsItWas(file) {
+  try {
+    const data = fs.readFileSync(file);
+    const copy = `${file}.damaged-${require('crypto').createHash('sha256').update(data).digest('hex').slice(0, 12)}`;
+    if (!fs.existsSync(copy)) fs.writeFileSync(copy, data);
+    return ` The file as it was is kept as ${path.basename(copy)}.`;
+  } catch { return ''; }
+}
+
+module.exports = { writeFileAtomic, readJson, keepAsItWas, problems };

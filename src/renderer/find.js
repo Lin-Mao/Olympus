@@ -105,7 +105,12 @@ export function createFind({ main, name, thread, leave }) {
     const { steps, follow } = thread();
     steps.reveal(range.startContainer.parentElement);
     const folded = range.startContainer.parentElement.closest('.bubble.long:not(.open)');
-    if (folded) { folded.classList.add('open'); folded.nextElementSibling?.setAttribute('aria-expanded', 'true'); }
+    // As its own button does: it is remembered as open when the list is drawn again.
+    if (folded) {
+      const more = folded.nextElementSibling;
+      if (more?.classList.contains('bubble-more')) more.click();
+      else folded.classList.add('open');
+    }
     follow.show(range, bar.offsetHeight + 24);
   }
 
