@@ -32,6 +32,9 @@ env.getEnv = async (...args) => { await new Promise((r) => setTimeout(r, Math.ma
 const { LiveMonitor, Traffic } = require('../../src/main/live');
 LiveMonitor.prototype.discover = async () => {};
 Traffic.prototype.start = () => {};
+let liveMonitor;
+const watch0 = LiveMonitor.prototype.watch;
+LiveMonitor.prototype.watch = function (on) { liveMonitor = this; return watch0.call(this, on); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 app.once('browser-window-created', (_e, win) => {
@@ -147,9 +150,20 @@ app.once('browser-window-created', (_e, win) => {
     await send('words that must not be lost');   // the disk has room again
     await wait(`all('#chat-timeline .ev.user .bubble').some(b => b.textContent.includes('words that must not be lost')) && $('#composer [data-input]').value === ''`);
 
+    // ---- The page loads again (a crash, or the dev reload) with the Live view open. Olympus watches every
+    // second only while the page shows Live, so it must not go on for a page that is gone.
+    await js(`$('.rail-btn[data-view="live"]').click()`);
+    await wait(`$('#view-live.active')`);
+    assert.equal(liveMonitor?.watching, true, 'Live is watched while open');
+    await new Promise((r) => { wc.once('did-finish-load', r); wc.reload(); });
+    await wait(`$('.view.active') && $('[data-project="p1"]')`);
+    await sleep(500);
+    assert.equal(liveMonitor.watching, await js(`return !!$('#view-live.active')`), 'watching follows the new page');
+    if (liveMonitor.watching) await js(`$('.rail-btn[data-view="chat"]')?.click()`);
+
     await shot('corners');
     assert.deepEqual(errors, []);
-    console.log('Corners: New session before the shell answered, a stale drag, Escape over the reply box and panels, the model menu, and a message that could not be kept passed.');
+    console.log('Corners: New session before the shell answered, a stale drag, Escape over the reply box and panels, the model menu, a message that could not be kept, and Live across a reload passed.');
   }
   wc.once('did-finish-load', () => run().then(() => app.exit(0), (err) => { console.error(err); console.error('PAGE', errors); shot('corners-failed').finally(() => app.exit(1)); }));
 });

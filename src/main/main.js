@@ -102,13 +102,15 @@ function createWindow({ front = app.isPackaged && !background } = {}) {
     if (!input.isAutoRepeat) send('app:shortcut', { key, shiftKey: input.shift });
   });
   // Minimize keeps the question. Closing or replacing its renderer discards it.
+  // A new page starts with the Live view closed, so stop watching for the old one (nettop, once a second).
   win.webContents.on('did-start-navigation', details => {
-    if (details.isMainFrame && !details.isSameDocument) { quickAsk.discard(); forgetLinks(); }
+    if (details.isMainFrame && !details.isSameDocument) { quickAsk.discard(); forgetLinks(); if (live?.watching) live.watch(false); }
   });
   const page = win;
   let crashedAt = 0;
   win.webContents.on('render-process-gone', (_event, { reason }) => {
     quickAsk.discard();
+    if (live?.watching) live.watch(false);
     if (reason === 'clean-exit') return;
     console.error('window:', reason);
     // Sessions and terminals run in this process, so a fresh page picks up where they are.
@@ -117,7 +119,7 @@ function createWindow({ front = app.isPackaged && !background } = {}) {
     crashedAt = Date.now();
     if (!again) setImmediate(() => { if (!page.isDestroyed()) page.webContents.reload(); });
   });
-  win.on('closed', () => { quickAsk.discard(); forgetLinks(); });
+  win.on('closed', () => { quickAsk.discard(); forgetLinks(); if (live?.watching) live.watch(false); });
   preview.guardFrames(win.webContents, (url) => shell.openExternal(url));
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   // Links in agent output open in the default browser, never inside the app.
