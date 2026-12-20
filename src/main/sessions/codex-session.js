@@ -144,6 +144,19 @@ class CodexSession extends EventEmitter {
     if (!this.turnActive) this.tellBackground();
   }
 
+  // Commands Codex no longer runs, though it never said they ended (an older Codex, after Stop): forgotten,
+  // so the conversation can go to sleep and quitting does not warn about them for ever.
+  async settleBackground() {
+    if (this.closed || this.turnActive || !this.commands.size) return;
+    let data;
+    try { ({ data } = await this.rpc.call('thread/backgroundTerminals/list', { threadId: this.threadId }, 5000)); } catch { return; }
+    if (!Array.isArray(data) || this.turnActive) return;
+    const running = new Set(data.map((t) => t.itemId));
+    let gone = false;
+    for (const id of [...this.commands.keys()]) if (!running.has(id)) { this.commands.delete(id); gone = true; }
+    if (gone) this.tellBackground();
+  }
+
   tellFinished(results) { this.emit('finished', results.map(({ command, exitCode, durationMs, output }) => ({ command, exitCode, durationMs, output }))); }
 
   // After a turn: what ended while Codex was already writing its last words.

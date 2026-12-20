@@ -1443,10 +1443,13 @@ class TaskManager extends EventEmitter {
     e.idleSince = Date.now();
     this.trimIdle(id);
     const minutes = Math.max(1, Number(this.settings.get().idleMinutes) || 60);
-    e.idleTimer = setTimeout(() => {
+    e.idleTimer = setTimeout(async () => {
       const t = this.tasks.get(id);
       if (!t || BUSY.has(t.status)) return;
-      // Sleeping would end the commands and agents it left running.
+      // Sleeping would end the commands and agents it left running, if they still run.
+      if (e.session.background) await Promise.resolve(e.session.settleBackground?.()).catch(() => {});
+      const now = this.tasks.get(id);
+      if (this.live.get(id) !== e || !now || BUSY.has(now.status)) return;
       if (e.session.background) this.scheduleIdle(id); else this.closeSession(id);
     }, minutes * 60000);
     if (e.idleTimer.unref) e.idleTimer.unref();

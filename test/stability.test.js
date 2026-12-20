@@ -868,3 +868,18 @@ test('a conversation cut off by quitting says so where it is read, once, and kee
   assert.equal(texts(third, task.id, 'note').filter((x) => /closed while/.test(x)).length, 1, 'said once');
   third.stopAll();
 });
+
+test('Codex: a command it no longer runs, though it never said it ended, stops counting as background work', async () => {
+  const rpc = new Rpc([{ itemId: 'a', processId: 'p1' }]);
+  const s = await codex(rpc);
+  await s.send('one');
+  item(rpc, 'started', 'a', 'npm run serve');
+  item(rpc, 'started', 'b', 'sleep 600');
+  ended(rpc, 'turn-1');
+  assert.equal(s.background, true);
+  await s.settleBackground();   // Codex still lists a; b ended without a word
+  assert.deepEqual([...s.commands.keys()], ['a']);
+  rpc.terminals = [];
+  await s.settleBackground();
+  assert.equal(s.background, false);
+});
