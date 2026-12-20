@@ -480,7 +480,10 @@ test('Claude: a change of model and effort is made as a whole or not at all, and
 
   const { ClaudeParser } = require('../src/main/parsers');
   const result = (errors) => new ClaudeParser().parseLine(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, errors })).find((e) => e.kind === 'result');
-  assert.equal(result(['[ede_diagnostic] result_type=user']).text, 'Stopped: error_during_execution');
+  // What Stop leaves: said in a word, as for Codex, not in the program's name for it.
+  assert.equal(result(['[ede_diagnostic] result_type=user']).text, 'Stopped.');
+  const ended = (subtype) => new ClaudeParser().parseLine(JSON.stringify({ type: 'result', subtype, is_error: true })).find((e) => e.kind === 'result').text;
+  assert.deepEqual([ended('error_max_turns'), ended('error_max_budget_usd'), ended('error_something_new'), ended(7)], ['Stopped: it reached the most steps a turn may take.', 'Stopped: it reached the spending limit.', 'Stopped: something new.', 'Stopped.']);
   assert.equal(result(['No conversation found with session ID: x']).text, 'No conversation found with session ID: x');
 });
 
@@ -1613,4 +1616,31 @@ test('a long log that begins with one very long message still has its beginning'
   const whole = tm.eventsAround(task.id);
   assert.equal(whole[0].text, 'short question');
   assert.ok(whole.at(-1).text.startsWith('a very long reply '));
+});
+
+test('an agent that tries its API again is shown as trying while that lasts, and it is no part of the conversation', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'slow one' });
+  await working(task);
+  const updates = [];
+  tm.on('task', (x) => { if (x.id === task.id) updates.push(x.retrying ? `${x.retrying.attempt}/${x.retrying.max}` : '-'); });
+  const before = tm.events(task.id).length;
+  last().emit('event', { kind: 'retry', attempt: 1, max: 10, status: 0, delayMs: 500 });
+  last().emit('event', { kind: 'retry', attempt: 2, max: 10, status: 529, delayMs: 1000 });
+  assert.deepEqual(task.retrying, { attempt: 2, max: 10, status: 529 });
+  assert.equal(tm.events(task.id).length, before, 'not in the log');
+  assert.deepEqual(updates.slice(0, 2), ['1/10', '2/10'], 'the window is told');
+  // The reply comes after all: it is no longer trying.
+  await until(() => task.status === 'done');
+  assert.equal(task.retrying, undefined);
+  assert.ok(updates.includes('-'));
+  // Stopped while trying: nothing of it is left either, nor after a restart.
+  const again = tm.create({ prompt: 'slow two' });
+  await working(again);
+  last().emit('event', { kind: 'retry', attempt: 4, max: 10, status: 0, delayMs: 4000 });
+  assert.ok(again.retrying);
+  tm.stop(again.id);
+  await until(() => again.status === 'stopped');
+  assert.equal(again.retrying, undefined);
+  assert.ok(!fs.readFileSync(path.join(tm.dir, again.id, 'task.json'), 'utf8').includes('retrying'));
 });

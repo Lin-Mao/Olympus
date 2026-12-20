@@ -1828,11 +1828,19 @@ function createChatPane(main, pane) {
     const html = t.status === 'waiting' ? '<span class="dot waiting"></span>Waiting for you'
       : t.status === 'queued' ? `<span class="dot queued"></span>${esc(queuedText(t))}`
       : t.status === 'stopping' ? '<span class="dot running"></span>Stopping…'
+      : t.retrying ? `<span class="dot queued"></span><span class="doing">${esc(retryText(t))}</span>`
       : `<span class="dot running"></span><span class="doing ${now.code ? 'code' : ''}">${esc(now.label || `${agentLabel(t.agent)} is working…`)}</span>`
         + `<span class="so-far">${[now.count ? `${now.count} step${now.count === 1 ? '' : 's'}` : '', time].filter(Boolean).map((x) => ` · ${x}`).join('')}</span>`;
     if (w.innerHTML !== html) { w.innerHTML = html; th.follow.sync(); }
     // Count the time on while it works.
     if (t.status === 'running') th.tick = setTimeout(() => updateWorking(th), 1000);
+  }
+
+  // The agent cannot reach its API and tries again by itself; Stop ends the waiting.
+  function retryText(t) {
+    const { attempt, max, status } = t.retrying;
+    const why = status === 529 ? 'The API is overloaded' : status === 429 ? 'The API says to slow down' : status >= 500 ? `The API answered with an error (${status})` : status ? `The API refused (${status})` : 'The API does not answer';
+    return `${why}. ${agentLabel(t.agent)} is trying again${attempt && max ? ` (${attempt} of ${max})` : ''}…`;
   }
 
   // What a queued session is waiting for.

@@ -1,4 +1,5 @@
 const test = require('node:test');
+// (the test of api_retry is at the end of this file)
 const assert = require('node:assert');
 const { ClaudeParser, LineBuffer } = require('../src/main/parsers');
 
@@ -90,4 +91,13 @@ test('messages of a shape the parser does not know are passed over, and a result
   for (const result of [{ type: 'result', errors: 'not a list', is_error: true, subtype: 'error_during_execution' }, { type: 'result', result: { odd: 1 }, usage: 5 }]) {
     assert.ok(p.parseEvent(result).some((e) => e.kind === 'result'), JSON.stringify(result));
   }
+});
+
+test('Claude Code trying its API again is passed on as that, with numbers that are numbers', () => {
+  const { ClaudeParser } = require('../src/main/parsers');
+  const parse = (msg) => new ClaudeParser().parseLine(JSON.stringify(msg));
+  assert.deepEqual(parse({ type: 'system', subtype: 'api_retry', attempt: 3, max_retries: 10, retry_delay_ms: 2224.4, error_status: 529, error: 'overloaded' }),
+    [{ kind: 'retry', attempt: 3, max: 10, status: 529, delayMs: 2224 }]);
+  assert.deepEqual(parse({ type: 'system', subtype: 'api_retry', attempt: 'x', max_retries: null, error_status: null }), [{ kind: 'retry', attempt: 0, max: 0, status: 0, delayMs: 0 }]);
+  assert.deepEqual(parse({ type: 'system', subtype: 'something_else' }), []);
 });

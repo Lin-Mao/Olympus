@@ -62,6 +62,16 @@ function claudeToolSummary(name, given = {}) {
   }
 }
 
+// A turn that ended without a reply and without saying why in words: only the kind of ending is given,
+// in the program's own terms. The one Stop gives reads as Codex's does.
+function stoppedBecause(subtype) {
+  const kind = typeof subtype === 'string' ? subtype : '';
+  if (!kind || kind === 'error_during_execution') return 'Stopped.';
+  if (kind === 'error_max_turns') return 'Stopped: it reached the most steps a turn may take.';
+  if (kind === 'error_max_budget_usd') return 'Stopped: it reached the spending limit.';
+  return `Stopped: ${kind.replace(/^error_/, '').replace(/_/g, ' ')}.`;
+}
+
 class ClaudeParser {
   parseLine(line) {
     let ev;
@@ -83,6 +93,12 @@ class ClaudeParser {
         break;
       case 'system':
         if (ev.subtype === 'init') out.push({ kind: 'session', sessionId: ev.session_id, model: ev.model });
+        // The API did not answer, or refused, and Claude Code tries again: up to ten times, minutes in all.
+        // Shown while it lasts (tasks.js), so that "working" does not stand for "nothing is coming".
+        if (ev.subtype === 'api_retry') {
+          const whole = (n) => (Number.isFinite(n) && n >= 0 ? Math.round(n) : 0);
+          out.push({ kind: 'retry', attempt: whole(ev.attempt), max: whole(ev.max_retries), status: whole(ev.error_status), delayMs: whole(ev.retry_delay_ms) });
+        }
         break;
       case 'assistant': {
         if (ev.parent_tool_use_id) break; // subagent chatter; the parent tool call already shows it
@@ -129,7 +145,7 @@ class ClaudeParser {
         });
         const isError = !!ev.is_error || (ev.subtype && ev.subtype !== 'success');
         const errors = Array.isArray(ev.errors) ? ev.errors.filter((e) => typeof e === 'string' && !e.startsWith('[ede_diagnostic]')) : [];
-        out.push({ kind: 'result', text: str(ev.result) || (isError ? errors.join('\n') || `Stopped: ${ev.subtype}` : ''), isError });
+        out.push({ kind: 'result', text: str(ev.result) || (isError ? errors.join('\n') || stoppedBecause(ev.subtype) : ''), isError });
         if (ev.session_id) out.push({ kind: 'session', sessionId: ev.session_id });
         break;
       }

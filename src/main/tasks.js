@@ -276,6 +276,7 @@ class TaskManager extends EventEmitter {
         delete t.queuedFor;
         delete t.sendNow;   // a restart holds what waited, also what Send now had released
         delete t.background;
+        delete t.retrying;
         t.openRequests = [];
         t.pending = Array.isArray(t.pending) ? t.pending.filter((p) => p && typeof p === 'object' && typeof p.text === 'string') : [];
         // A record of an older version, or edited: what the list shows and who answers must be usable.
@@ -1256,6 +1257,14 @@ class TaskManager extends EventEmitter {
     });
     on('event', (ev) => {
       const t = task(); if (!t) return;
+      // The agent could not reach its API and tries again. Said beside "working" while it lasts; no
+      // part of the conversation, so not in its log.
+      if (ev.kind === 'retry') {
+        t.retrying = { attempt: ev.attempt, max: ev.max, status: ev.status };
+        this.emit('task', t);
+        return;
+      }
+      if (t.retrying) { delete t.retrying; this.emit('task', t); }
       if (ev.kind === 'result' && ev.isError && t.sessionId && LOST.test(ev.text || '')) return;   // turnEnd takes care of it
       const current = this.turnInfo.get(id);
       // A reply can end with a request for Artifacts and a memory proposal, in either order.
@@ -1325,6 +1334,7 @@ class TaskManager extends EventEmitter {
     });
     on('rateLimits', (snap) => this.emit('rateLimit', 'codex', snap));
     on('turnEnd', async ({ isError, text, interrupted }) => {
+      { const t = task(); if (t) delete t.retrying; }
       const t = task(); if (!t) return;
       // A completion notification can race the steer acknowledgement. Only drain
       // the next queued message once a successful promotion has removed it.

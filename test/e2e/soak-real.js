@@ -67,7 +67,10 @@ app.once('browser-window-created', (_e, win) => {
         console.log(JSON.stringify({ round, claude: c.n, claudeMB: c.mb, mainHeap: Math.round(process.memoryUsage().heapUsed / 1048576), mainMB: ws('Browser'), windowMB: ws('Tab'), nodes: m('Nodes'), listeners: m('JSEventListeners') }));
       }
       console.log('errors', errors.slice(0, 5));
-    } catch (err) { console.error(err); }
+      // A run that stopped half way, or left errors on the page, is no pass.
+      if (errors.length) throw Error('Errors on the page: ' + errors.slice(0, 3).join(' | '));
+      console.log(`Real Claude Code: ${ROUNDS} rounds done.`);
+    } catch (err) { console.error(err); app.exit(1); return; }
     app.exit(0);
   });
 });
