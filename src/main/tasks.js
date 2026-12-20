@@ -1595,7 +1595,8 @@ class TaskManager extends EventEmitter {
     fs.rmSync(path.join(this.dir, id), { recursive: true, force: true });
     this.activity?.forget(id);
     this.missingNewline.delete(id);
-    if (staged) this.trashItem(staged).catch(() => fs.rmSync(staged, { recursive: true, force: true }));
+    // When the Trash cannot take them, they stay where they were put, rather than gone for good.
+    if (staged) this.trashItem(staged).catch((err) => console.error('uploads kept in', staged, err.message));
     if (t.ownFolder) removeIfEmpty(t.cwd);
     this.emit('removed', id);
   }

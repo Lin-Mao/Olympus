@@ -60,13 +60,20 @@ class ArtifactStore {
     return id.startsWith('artifact-') ? path.join(path.dirname(this.tasksDir), 'artifacts', id, 'versions') : path.join(this.tasksDir, id, 'versions');
   }
 
+  // The list of a conversation's versions. A damaged one is not taken for an empty one: the next version
+  // would be written over the whole history. Its last good copy is used, or saving versions stops.
   index(id) {
-    try { return JSON.parse(fs.readFileSync(path.join(this.dir(id), 'index.json'), 'utf8')); } catch { return { files: {} }; }
+    const file = path.join(this.dir(id), 'index.json');
+    const read = (f) => { const v = JSON.parse(fs.readFileSync(f, 'utf8')); if (!v || typeof v.files !== 'object' || !v.files) throw Error('Unexpected contents.'); return v; };
+    if (!fs.existsSync(file)) return { files: {} };
+    try { return read(file); } catch {
+      try { return read(`${file}.bak`); } catch { throw new Error('The saved versions of this conversation could not be read. They are left as they are.'); }
+    }
   }
 
   writeIndex(id, idx) {
     fs.mkdirSync(this.dir(id), { recursive: true });
-    writeFileAtomic(path.join(this.dir(id), 'index.json'), JSON.stringify(idx));
+    writeFileAtomic(path.join(this.dir(id), 'index.json'), JSON.stringify(idx), { backup: true });
   }
 
   // Record the current contents of a file as a new version if it changed.
@@ -90,7 +97,9 @@ class ArtifactStore {
     const blob = hash + path.extname(rel).toLowerCase();
     fs.mkdirSync(this.dir(id), { recursive: true });
     const blobPath = path.join(this.dir(id), blob);
-    if (!fs.existsSync(blobPath)) fs.writeFileSync(blobPath, buf);
+    // Named by its contents, so an existing one is reused: it must then be whole. One cut short by a crash
+    // or a full disk is written again, and a new one appears only once it is complete.
+    if (fs.statSync(blobPath, { throwIfNoEntry: false })?.size !== buf.length) writeFileAtomic(blobPath, buf);
     const n = (list.length ? list[list.length - 1].n : 0) + 1;
     list.push({ n, t: Date.now(), size: st.size, hash, blob });
     const dropped = list.length > MAX_VERSIONS ? list.splice(0, list.length - MAX_VERSIONS) : [];

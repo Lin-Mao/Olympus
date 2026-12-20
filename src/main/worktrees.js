@@ -157,7 +157,8 @@ async function reviewWorktree(w, paths) {
   const since = targetOK ? await git(root, 'merge-base', destination, tip) : base;
   let diff;
   try {
-    diff = await git(root, 'diff', '--no-color', '--no-renames', '--no-ext-diff', '--no-textconv', since, '--');
+    // Only reading: without taking the index's lock, which would make the agent's own git commands fail.
+    diff = await git(root, '--no-optional-locks', 'diff', '--no-color', '--no-renames', '--no-ext-diff', '--no-textconv', since, '--');
   } catch (err) {
     if (err.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw err;
     diff = err.stdout;

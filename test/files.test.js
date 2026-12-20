@@ -58,3 +58,28 @@ test('the login shell is shared, and asked again after it did not answer', async
   await getEnv(read);
   assert.equal(reads, 2);
 });
+
+test('a damaged list of versions is not taken for an empty one, and a blob cut short is written again', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-versions-'));
+  const store = new ArtifactStore(path.join(dir, 'tasks'));
+  const cwd = path.join(dir, 'work');
+  fs.mkdirSync(cwd);
+  const save = (text) => { fs.writeFileSync(path.join(cwd, 'a.md'), text); return store.snapshot('t1', cwd, 'a.md'); };
+  save('one'); save('two'); save('three');
+  const index = path.join(store.dir('t1'), 'index.json');
+  fs.writeFileSync(index, '{"files": {"a.md": [');   // torn by a crash
+  assert.deepEqual(store.versions('t1', 'a.md').map((v) => v.n), [1, 2], 'its last good copy');
+  fs.rmSync(index + '.bak');
+  fs.writeFileSync(index, 'garbage');
+  assert.throws(() => save('four'), /could not be read/);
+  assert.equal(fs.readFileSync(index, 'utf8'), 'garbage', 'left as it is');
+  // A blob of the same contents that a crash left short is not reused as it is.
+  fs.rmSync(index);
+  const big = 'x'.repeat(10000);
+  save(big);
+  const blob = path.join(store.dir('t1'), JSON.parse(fs.readFileSync(index, 'utf8')).files['a.md'].at(-1).blob);
+  fs.writeFileSync(blob, 'x'.repeat(100));
+  save('other'); save(big);
+  assert.equal(fs.statSync(blob).size, 10000);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
