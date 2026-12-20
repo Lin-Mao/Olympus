@@ -315,7 +315,10 @@ app.once('browser-window-created', (_e, win) => {
     async clickAny() {
       // Any control on screen: buttons, tabs, menu items, links and checkboxes, wherever we are.
       const n = await js(`window.__clickable = all('button, [role=tab], [role=menuitem], a[href], input[type=checkbox], input[type=radio], summary, select')
-        .filter(e => { const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2 && r.bottom > 0 && r.top < innerHeight && !e.disabled && !e.closest('[hidden], [inert]'); });
+        .filter(e => { const r = e.getBoundingClientRect(); if (!(r.width > 2 && r.height > 2 && r.bottom > 0 && r.top < innerHeight && !e.disabled && !e.closest('[hidden], [inert]'))) return false;
+          // Only what a pointer can reach: not what lies under a dialog's backdrop or another layer.
+          const x = Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2)), y = Math.min(innerHeight - 1, Math.max(0, r.top + r.height / 2));
+          const top = document.elementFromPoint(x, y); return !!top && (top === e || e.contains(top) || top.contains(e) || top.closest('label') === e.closest('label') && !!e.closest('label')); });
         return window.__clickable.length`);
       if (!n) return 'nothing';
       const i = Math.floor(r() * n);
@@ -402,7 +405,11 @@ app.once('browser-window-created', (_e, win) => {
         if (busy !== (p.icon === 'stop')) problems.push(`${p.id.slice(0, 8)} is ${s.status[p.id]} but its button shows ${p.icon}`);
       }
       const want = p.id && drafts.get(p.id);
-      if (typeof want === 'string' && p.value !== null && p.value.trim() !== want.trim()) problems.push(`${p.id.slice(0, 8)}: message box has ${JSON.stringify(p.value.slice(0, 30))}, expected ${JSON.stringify(want.slice(0, 30))}`);
+      if (typeof want === 'string' && p.value !== null && p.value.trim() !== want.trim()) {
+        const saved = await js(`return JSON.stringify(await api.drafts.read(${JSON.stringify(p.id)}).catch(e => 'error ' + e.message)).slice(0, 200)`);
+        const where = await js(`return { focused: document.activeElement?.className, views: all('.view.active').map(v => v.id), panes: all('.ws-group.open').map(g => g.querySelector('.ws-tab.active')?.dataset.key) }`);
+        problems.push(`${p.id.slice(0, 8)}: message box has ${JSON.stringify(p.value.slice(0, 30))}, expected ${JSON.stringify(want.slice(0, 30))}; saved draft ${saved}; ${JSON.stringify(where)}`);
+      }
     }
     for (const [id, st] of s.dots) if (s.status[id] && st && st !== s.status[id] && !(st === 'done' && !BUSY.includes(s.status[id]))) problems.push(`row of ${id.slice(0, 8)} says ${st}, it is ${s.status[id]}`);
     return problems;
