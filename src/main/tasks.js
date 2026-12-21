@@ -637,7 +637,11 @@ class TaskManager extends EventEmitter {
   allocateFolder(root, label) {
     fs.mkdirSync(root, { recursive: true });
     const used = new Set([...this.tasks.values()].map((t) => t.cwd));
-    const prefix = `${new Date().toISOString().slice(0, 10)}-${slugify(label)}`;
+    // The day as the calendar here has it, not as it is in Greenwich: in California every session begun
+    // after four in the afternoon had a folder named for the next day.
+    const now = new Date();
+    const day = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
+    const prefix = `${day}-${slugify(label)}`;
     for (let i = 0; i < 16; i++) {
       const id = crypto.randomUUID();
       const cwd = path.join(root, `${prefix}-${id.slice(0, 4)}`);

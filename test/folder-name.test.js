@@ -61,7 +61,9 @@ test('an automatic folder uses an English topic while the original title and pat
   const { id, cwd } = task;
   assert.deepEqual(inputs, ['帮我分析这篇论文']);
   assert.equal(task.title, '分析这篇论文');
-  assert.equal(cwd, path.join(taskRoot, new Date(task.createdAt).toISOString().slice(0, 10) + '-paper-analysis-' + id.slice(0, 4)));
+  const made = new Date(task.createdAt);
+  const day = [made.getFullYear(), String(made.getMonth() + 1).padStart(2, '0'), String(made.getDate()).padStart(2, '0')].join('-');
+  assert.equal(cwd, path.join(taskRoot, day + '-paper-analysis-' + id.slice(0, 4)));
   tm.update(id, { title: '新的名称' });
   tm.closeSession(id);
   assert.ok(!fs.existsSync(cwd));
@@ -132,10 +134,26 @@ test('short ID collisions skip existing directories and sleeping sessions', (t) 
   const { tm, taskRoot } = setup(t);
   const ids = ['aaaa', 'bbbb', 'cccc'];
   t.mock.method(crypto, 'randomUUID', () => ids.shift() + '-1234-1234-1234-123456789012');
-  const prefix = new Date().toISOString().slice(0, 10) + '-paper-analysis-';
+  const now = new Date();
+  const prefix = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-') + '-paper-analysis-';
   fs.mkdirSync(path.join(taskRoot, prefix + 'aaaa'), { recursive: true });
   tm.tasks.set('sleeping', { cwd: path.join(taskRoot, prefix + 'bbbb') });
   const result = tm.allocateFolder(taskRoot, 'paper-analysis');
   assert.equal(result.cwd, path.join(taskRoot, prefix + 'cccc'));
   assert.ok(fs.statSync(result.cwd).isDirectory());
+});
+
+test('the folder of a session is named for the day it is here, not in Greenwich', (t) => {
+  const { tm, taskRoot } = setup(t);
+  const zone = process.env.TZ;
+  t.after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+  // Five in the afternoon in California is one in the morning of the next day in Greenwich.
+  process.env.TZ = 'America/Los_Angeles';
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 21, 1, 0, 0) });
+  assert.equal(new Date().getDate(), 20, 'the test: the zone is taken');
+  assert.match(path.basename(tm.allocateFolder(taskRoot, 'evening').cwd), /^2026-12-20-/);
+  // And seven in the morning in Shanghai is still the day before there.
+  process.env.TZ = 'Asia/Shanghai';
+  t.mock.timers.setTime(Date.UTC(2026, 11, 20, 23, 0, 0));
+  assert.match(path.basename(tm.allocateFolder(taskRoot, 'morning').cwd), /^2026-12-21-/);
 });
