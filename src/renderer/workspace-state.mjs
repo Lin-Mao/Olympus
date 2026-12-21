@@ -123,7 +123,10 @@ export class Workspace {
   plain() {
     this.active = [null, null];
     Object.assign(this.view('new'), { selected: [null, null], zoom: null });
-    this.openChat('new', 0);
+    const shown = this.openChat('new', 0);
+    // A group with nothing shown in it is not drawn, its bar neither: the files of the new session's
+    // page come into the bar that is, or their tabs could not be found again.
+    for (const t of this.tabs) if (t.owner === 'new') t.group = shown.group;
   }
 
   openChat(id, group) {

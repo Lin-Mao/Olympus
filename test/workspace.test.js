@@ -342,7 +342,10 @@ test('after the window stopped twice in a row a workspace shows the new session 
   w = again(w);
   w.plain();
   assert.deepEqual(w.active.map((k) => w.tab(k)?.chat || (k ? 'a file' : null)), ['new', null]);
-  assert.ok(w.tabs.some((t) => t.rel === 'big.html'), 'the file is still in its bar');
+  assert.ok(w.tabs.some((t) => t.rel === 'big.html'), 'the file is still a tab');
+  // And in a bar that is drawn: a group with nothing shown in it is hidden, its bar with it.
+  const drawn = [0, 1].filter((i) => w.active[i]);
+  assert.ok(drawn.some((i) => w.bar(i).some((t) => t.rel === 'big.html')), 'the tab of the file is in a bar that is not shown');
   // A conversation was shown with its own file, while the new session had an older file of its own.
   w = new Workspace();
   w.openChat('new');

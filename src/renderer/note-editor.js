@@ -266,7 +266,8 @@ export function noteState(text, { change, image, pasted, artifacts, refused }) {
       // would make the note too large to save: whatever was written after that would not be kept.
       const files = [...(e.dataTransfer?.files || [])];
       // Text dragged here from another program counts like a paste. Text moved inside the note adds nothing.
-      if (!files.length && view.inputState?.draggedContent) return false;
+      // With the key that makes the drag a copy (⌥ on a Mac, Ctrl elsewhere) it does add.
+      if (!files.length && view.inputState?.draggedContent && !(/Mac/.test(navigator.platform) ? e.altKey : e.ctrlKey)) return false;
       const more = files.length ? files.reduce((n, f) => n + f.size, 0) : bytes(e.dataTransfer?.getData('text/plain') || '');
       if (!more || !tooLarge(view, more)) return false;
       e.preventDefault();

@@ -332,16 +332,18 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       // The window mostly comes back by itself, a while after it stopped, with nobody looking: said now
       // and once more at the first move of the pointer or key. True also when a clicked notification
       // opens its conversation next.
-      const say = () => toast('The window stopped twice in a row. What was shown before was not opened again; it is still in its tab.', true);
-      say();
-      let said = false;
+      const words = 'The window stopped twice in a row, so it did not open on what it showed before. That is still in its tab.';
+      const kinds = ['pointermove', 'pointerdown', 'keydown'];
+      toast(words, true);
       const again = () => {
-        if (said) return;
-        said = true;
-        for (const type of ['pointermove', 'pointerdown', 'keydown']) document.removeEventListener(type, again, true);
-        say();
+        // Not over another notice (that an agent is missing, or one with an Undo to press): after it.
+        const up = document.querySelector('#toast.show');
+        if (up && up.textContent !== words) return;
+        for (const type of kinds) document.removeEventListener(type, again, true);
+        // Not when something was opened meanwhile, by a clicked notification or by hand.
+        if (w?.chat === 'new') toast(words, true);
       };
-      setTimeout(() => { for (const type of ['pointermove', 'pointerdown', 'keydown']) document.addEventListener(type, again, true); }, 3000);
+      setTimeout(() => { for (const type of kinds) document.addEventListener(type, again, true); }, 3000);
     }
   }
   function enter(id) {

@@ -123,7 +123,7 @@ app.once('browser-window-created', (_e, win) => {
     assert.equal(plain.users, 0, 'the conversation that was shown is shown again at once');
     assert.equal(plain.selected, null);
     assert.ok(plain.tabs.includes('chat:' + id) && plain.tabs.includes('term:' + term.id), 'its tabs are kept: ' + plain.tabs);
-    assert.match(plain.said, /stopped twice in a row.*not opened again/);
+    assert.match(plain.said, /stopped twice in a row.*did not open on what it showed before/);
     assert.equal(plain.address, '', 'a later reload is an ordinary one');
     assert.ok(wc.getURL().endsWith('index.html'));
     // One click, and it is there as it was.
