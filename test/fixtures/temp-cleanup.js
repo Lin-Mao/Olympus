@@ -28,6 +28,9 @@ process.on('exit', (code) => {
   if (endToEnd && (code !== 0 || process.env.OLYMPUS_KEEP_TEMP === '1')) {
     const there = [...made].filter((dir) => fs.existsSync(dir));
     if (there.length) console.error(`Temporary folders kept: ${there.join(' ')}`);
+    // Screenshots and reports are not in them unless --out says so (see `out` in each test).
+    const results = path.join(os.tmpdir(), 'olympus-out');
+    if (process.exitCode !== 0 && code !== 0 && fs.existsSync(results)) console.error(`What the test wrote for a look, if anything: ${results}`);
     return;
   }
   // The app is still putting things in order when it says it ends (agents being stopped write their last

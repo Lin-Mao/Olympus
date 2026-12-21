@@ -117,6 +117,15 @@ export class Workspace {
     this.reconcile();
   }
 
+  // After the window stopped twice in a row (workspace.js): the new session alone, and nothing beside
+  // it. A file that was open beside the new session's page is part of what was shown, and would be put
+  // back by reconcile() from what that page remembers: forgotten here too. Every tab stays in its bar.
+  plain() {
+    this.active = [null, null];
+    Object.assign(this.view('new'), { selected: [null, null], zoom: null });
+    this.openChat('new', 0);
+  }
+
   openChat(id, group) {
     let t = this.tab(chatKey(id));
     if (!t) {

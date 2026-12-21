@@ -323,15 +323,26 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     // may be what stopped it. Its tabs stay in their bars. Said once, and a later reload is an ordinary one.
     const plain = new URLSearchParams(location.search).get('plain') === '1';
     if (plain) {
-      for (const space of spaces.values()) {
-        space.zoom = null;
-        space.active = [null, null];
-        space.openChat('new', 0);
-      }
+      // Only the one that is about to be shown: the others keep what they had open.
+      spaces.get(spaces.has(last) ? last : null)?.plain();
       try { history.replaceState(null, '', location.pathname); } catch { /* shown again plain on a reload, no harm */ }
     }
     project(spaces.has(last) ? last : null);
-    if (plain) toast('The window stopped twice in a row. It is open on a new session now; what was shown before is still in its tab.');
+    if (plain) {
+      // The window mostly comes back by itself, a while after it stopped, with nobody looking: said now
+      // and once more at the first move of the pointer or key. True also when a clicked notification
+      // opens its conversation next.
+      const say = () => toast('The window stopped twice in a row. What was shown before was not opened again; it is still in its tab.', true);
+      say();
+      let said = false;
+      const again = () => {
+        if (said) return;
+        said = true;
+        for (const type of ['pointermove', 'pointerdown', 'keydown']) document.removeEventListener(type, again, true);
+        say();
+      };
+      setTimeout(() => { for (const type of ['pointermove', 'pointerdown', 'keydown']) document.addEventListener(type, again, true); }, 3000);
+    }
   }
   function enter(id) {
     pid = id || null;

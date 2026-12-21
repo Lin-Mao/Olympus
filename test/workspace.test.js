@@ -330,3 +330,45 @@ test('closing a chat goes to the chat beside it, not to its own files or an empt
     assert.deepEqual(w.group(group).filter((t) => t.rel).map((t) => t.rel), ['a', 'b'], 'its files come back with it');
   }
 });
+
+test('after the window stopped twice in a row a workspace shows the new session alone, and keeps its tabs', () => {
+  const again = (w) => new Workspace(JSON.parse(JSON.stringify(w)));   // as it is saved and read at the next start
+  const file = (rel) => ({ key: fileKey('/p', rel, 'project-p'), cwd: '/p', rel, scope: 'project-p' });
+  // The page of a new session with a file open beside it: both were shown, and the file may be what stopped the window.
+  let w = new Workspace();
+  w.openChat('new');
+  w.openFile(file('big.html'), { group: 1 });
+  assert.equal(w.active.filter(Boolean).length, 2, 'the test: the file is beside the new session');
+  w = again(w);
+  w.plain();
+  assert.deepEqual(w.active.map((k) => w.tab(k)?.chat || (k ? 'a file' : null)), ['new', null]);
+  assert.ok(w.tabs.some((t) => t.rel === 'big.html'), 'the file is still in its bar');
+  // A conversation was shown with its own file, while the new session had an older file of its own.
+  w = new Workspace();
+  w.openChat('new');
+  w.openFile(file('old.md'), { group: 1 });
+  w.openChat('s1');
+  w.openFile({ ...file('report.md'), key: fileKey('/p', 'report.md', 's1'), scope: 's1' }, { group: 1 });
+  w = again(w);
+  w.plain();
+  assert.equal(w.chat, 'new');
+  assert.deepEqual(w.active.map((k) => w.tab(k)?.chat || (k ? 'a file' : null)), ['new', null]);
+  assert.ok(w.tabs.some((t) => t.chat === 's1'), 'the conversation is still a tab');
+  // Shown again by one click, with what was beside it.
+  w.activate(w.tabs.find((t) => t.chat === 's1'));
+  assert.equal(w.chat, 's1');
+  // A zoomed group, and the new session in the right group.
+  w = new Workspace();
+  w.openChat('s1', 0);
+  w.openChat('new', 1);
+  w.zoom = 1;
+  w = again(w);
+  w.plain();
+  assert.equal(w.zoom, null);
+  assert.equal(w.tab(w.active[w.focused])?.chat, 'new');
+  assert.equal(w.active.filter(Boolean).length, 1);
+  // Nothing at all before.
+  w = new Workspace();
+  w.plain();
+  assert.deepEqual([w.chat, w.tabs.length, w.active.filter(Boolean).length], ['new', 1, 1]);
+});

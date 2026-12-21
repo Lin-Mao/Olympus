@@ -57,7 +57,7 @@ test('what the disk refused is said in words', () => {
   try { fs.writeFileSync(path.join(dir, 'note.md'), 'x'); } catch (err) { refused = inWords(err); }
   fs.chmodSync(dir, 0o700);
   fs.rmSync(dir, { recursive: true, force: true });
-  assert.match(refused, /^Olympus is not allowed to read or change .*note\.md\.$/);
+  if (process.getuid?.() !== 0) assert.match(refused, /^Olympus is not allowed to read or change .*note\.md\.$/);   // root is refused nothing
   assert.equal(tried('rename'), 'Olympus is not allowed to change /a/locked.txt.');
   // What was written for a person already, and anything else, stays as it is.
   assert.equal(inWords(Object.assign(new Error('Choose an existing folder using its full path.'), { code: 'ENOENT' })), 'Choose an existing folder using its full path.');
