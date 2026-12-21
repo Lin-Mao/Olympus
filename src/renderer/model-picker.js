@@ -103,7 +103,7 @@ export function createModelPicker({ api, rememberedModel, getPlan }) {
     pop.innerHTML = `
       <div class="mp-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <input placeholder="Search models" aria-label="Search models"></div>
-      <div class="mp-body"><div class="mp-providers"></div><div class="mp-list" role="listbox"></div></div>
+      <div class="mp-body"><div class="mp-providers"></div><div class="mp-list" role="listbox" aria-label="Models"></div></div>
       <div class="mp-foot"></div>`;
     document.body.appendChild(pop);
     const pane = anchor.closest('.chat-pane');
