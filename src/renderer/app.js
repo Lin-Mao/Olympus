@@ -194,6 +194,7 @@ let cancelOutside = () => {};   // outside.js: a session read from disk that has
 function setView(v) {
   closeReplyBox();
   const before = state.view;
+  if (v !== before) { closeMenu(); $('#ctx-pop')?.remove(); }   // they belong to the page they were opened on
   if (v !== before) artifacts.close();
   if (before === 'chat' && v !== 'chat') draftStorage.flush(workspace.activeChat());
   if (v !== 'chat') $('.token-details:popover-open')?.hidePopover();
@@ -678,6 +679,7 @@ function createChatPane(main, pane) {
       draftStorage.flush(selected);
       // The model menu belongs to the session it was opened for. Left open, it would set the next one's.
       if (document.querySelector('#model-pop')) picker.close();
+      document.querySelector('#ctx-pop')?.remove();   // and what fills its context is that session's
       CSS.highlights?.delete('quote-at');
     }
     thread?.follow.remember();

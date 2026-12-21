@@ -140,6 +140,33 @@ app.once('browser-window-created', (_e, win) => {
       await wait(`all('#composer .att-chip').length === 1`, 3000);
     }
 
+    // ---- The menu of a tab is open and a shortcut shows another page: the menu goes, it does not stay above
+    // that page with Close tab in reach for a tab no longer in sight
+    {
+      const menuOf = async (expr) => {
+        const { x, y } = await js(`const r = (${expr}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }`);
+        for (const type of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 });
+        await wait(`all('.ws-menu button').some(b => b.textContent === 'Close tab')`, 3000);
+      };
+      const command = async (key, code, vk) => {
+        for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key, code, modifiers: process.platform === 'darwin' ? 4 : 2, windowsVirtualKeyCode: vk });
+        await sleep(200);
+      };
+      const open = await tabs();
+      await menuOf(`$('#primary-group .ws-tab')`);
+      await command('2', 'Digit2', 50);
+      assert.equal(await js(`return $('.view.active').id`), 'view-notes');
+      assert.equal(await js(`return all('.ws-menu').length`), 0, 'the menu of a tab stayed above the Notes page');
+      await command('2', 'Digit2', 50);
+      assert.equal(await js(`return $('.view.active').id`), 'view-chat');
+      // The keys the main process takes before the page (here the one that looks for a file) close it as well.
+      await menuOf(`$('#primary-group .ws-tab')`);
+      wc.send('app:shortcut', { key: 'p', shiftKey: false });
+      await wait(`!$('.ws-menu')`, 3000);
+      await escape();
+      assert.deepEqual(await tabs(), open, 'no tab was closed');
+    }
+
     // ---- Escape after clicking inside the reply box, while the agent works: the box closes, the work goes on
     const n = created.length;
     const shown = await js(`return $('#session-list .session-row.selected').dataset.session`);   // moving a tab shows it

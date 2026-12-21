@@ -35,7 +35,12 @@ export function menu(e, entries, prepare) {
   box.style.top = Math.max(4, Math.min(e.clientY, innerHeight - box.offsetHeight - 8)) + 'px';
   const signal = controller.signal;
   document.addEventListener('pointerdown', ev => { if (!box.contains(ev.target)) close(); }, { signal, capture: true });
-  document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopImmediatePropagation(); close(); } }, { signal, capture: true });
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopImmediatePropagation(); close(); }
+    // A shortcut changes what is shown: the menu was opened for what was there before, and left open it
+    // would stay above another page with its items in reach (Close tab, for a tab no longer in sight).
+    else if ((ev.metaKey || ev.ctrlKey) && !['Meta', 'Control', 'Shift', 'Alt'].includes(ev.key)) close();
+  }, { signal, capture: true });
   window.addEventListener('blur', close, { signal });
   (box.querySelector('[aria-pressed=true]') || box.firstElementChild)?.focus();
 }
@@ -890,6 +895,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     if (changed && t.id === w.chat) explorer.refresh();
   }
   api.workspace.onShortcut(input => {
+    dismissMenu?.();   // these keys do not reach the page, where an open menu listens for shortcuts
     const quick = $('#quick-ask[open]');
     if (quick && input.key === 'w') quick.requestClose();
     if (!w || quick || input.key === 'n' || $('.modal-back, #model-pop, .image-preview[open]')) return;
