@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-corners-'));
-const out = process.argv.find((a) => a.startsWith('--out='))?.slice(6) || tmp;
+const out = process.argv.find((a) => a.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'olympus-out', 'corners');
 fs.mkdirSync(out, { recursive: true });
 app.setPath('userData', tmp);
 Object.assign(process.env, {

@@ -14,8 +14,10 @@ function pattern(query) {
   };
   let re = null;
   // A text of a thousand words pasted into the box is more than a pattern can hold: nothing is found.
-  // Tried on nothing here, as it is only then that the pattern is really made.
-  try { if (words.length) { re = new RegExp(words.map(either).join('\\s+'), 'giu'); re.test(''); re.lastIndex = 0; } } catch { re = null; }
+  // Tried here, as it is only then that the pattern is really made: once for text of plain letters and
+  // once for any other, which the engine makes separately (and the second is the one that fails for a
+  // query with a curly quote or a Chinese word in it).
+  try { if (words.length) { re = new RegExp(words.map(either).join('\\s+'), 'giu'); re.test(''); re.test(String.fromCodePoint(0x100)); re.lastIndex = 0; } } catch { re = null; }
   last = { query, re };
   return re;
 }

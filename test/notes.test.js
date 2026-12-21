@@ -310,3 +310,19 @@ test('notes pointed at another folder for more than a month are the same notes w
   const back = home.list().find((n) => n.title === 'Home');
   assert.deepEqual([back.id, back.pinned, back.projectId], [kept, true, 'p1']);
 });
+
+test('what would make a note too large to save is counted in bytes, without what a paste replaces', () => {
+  const { noteState, tooLarge } = require('../src/renderer/note-editor.js');
+  const view = (text) => ({ state: noteState(text, { change() {} }) });
+  const MB = 1024 * 1024;
+  const plain = view('a'.repeat(3.5 * MB));
+  assert.equal(tooLarge(plain, 0.4 * MB), false);
+  assert.equal(tooLarge(plain, 1.2 * MB), true);
+  assert.equal(tooLarge(plain, 1.2 * MB, 0, MB), false, 'a megabyte of the note is replaced by it');
+  assert.equal(tooLarge(plain, 1.2 * MB, 0, 0.5 * MB), true);
+  // A note in Chinese is three times its length in the file: 3.6 MB here.
+  const chinese = view(String.fromCodePoint(0x6587).repeat(1.2 * MB));
+  assert.equal(tooLarge(chinese, 0.3 * MB), false);
+  assert.equal(tooLarge(chinese, 0.7 * MB), true, 'counted as the file has it');
+  assert.equal(tooLarge(chinese, 0.7 * MB, 0, 0.2 * MB), false);
+});

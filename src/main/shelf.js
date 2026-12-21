@@ -208,9 +208,10 @@ class Shelf extends EventEmitter {
     // (ignored, as built reports often are) did not: the one of that name in the original folder is an
     // older one, and the document must not quietly become it.
     // Git could not say a moment ago: not asked at every look (it may take seconds), but again later,
-    // after half a minute, then two minutes, then every ten. At once when the file has changed.
+    // after half a minute, then two minutes, eight, and from then on every ten. When the file has changed
+    // meanwhile, after half a minute: a file that grows at every look must not have Git asked at every look.
     const doubt = this.unsure.get(a.id);
-    if (doubt && doubt.stamp === stamp && Date.now() - doubt.at < Math.min(600000, 30000 * 4 ** (doubt.tries - 1))) return false;
+    if (doubt && Date.now() - doubt.at < (doubt.stamp === stamp ? Math.min(600000, 30000 * 4 ** (doubt.tries - 1)) : 30000)) return false;
     const kept = w.merged ? tracked(w.source, file) : false;
     if (!kept) {
       let last;

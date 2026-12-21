@@ -19,7 +19,7 @@ fs.mkdirSync(process.env.HOME);
 const { app, shell, dialog, clipboard } = require('electron');
 const number = (name, or) => Number(process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1] ?? or);
 const seed = number('seed', 1), rounds = number('rounds', 1500);
-const out = process.argv.find((a) => a.startsWith('--out='))?.slice(6) || tmp;
+const out = process.argv.find((a) => a.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'olympus-out', 'ipc-fuzz');
 fs.mkdirSync(out, { recursive: true });
 app.setPath('userData', path.join(tmp, 'data'));
 fs.mkdirSync(path.join(tmp, 'data'));

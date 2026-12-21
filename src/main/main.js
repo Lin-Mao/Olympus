@@ -108,11 +108,14 @@ function createWindow({ front = app.isPackaged && !background } = {}) {
   const page = win;
   const index = path.join(__dirname, '..', 'renderer', 'index.html');
   let loadedAt = 0, crashes = 0, retry = null, stopped = false;
-  const reopen = () => {
+  // plain: after the window stopped twice in a row. What was shown may be what stopped it, and shown
+  // again at once it would stop the window again, every time and for good: the page then opens on a new
+  // session, with its tabs still in their bars (workspace.js).
+  const reopen = (plain = false) => {
     clearTimeout(retry);
     stopped = false;
     loadedAt = Date.now();
-    if (!page.isDestroyed()) page.loadFile(index);
+    if (!page.isDestroyed()) page.loadFile(index, plain === true ? { query: { plain: '1' } } : undefined);
   };
   win.webContents.on('render-process-gone', (_event, { reason }) => {
     quickAsk.discard();
@@ -123,16 +126,16 @@ function createWindow({ front = app.isPackaged && !background } = {}) {
     // stops again soon after is not loaded again at once: a plain page says so, and the window tries
     // again later, a little later each time.
     crashes = Date.now() - loadedAt < 10000 ? crashes + 1 : 0;
-    if (!crashes) return setImmediate(reopen);
+    if (!crashes) return setImmediate(() => reopen());
     const secs = Math.min(30 * 2 ** (crashes - 1), 600);
     clearTimeout(retry);
-    retry = setTimeout(reopen, secs * 1000);
+    retry = setTimeout(() => reopen(true), secs * 1000);
     stopped = true;
     setImmediate(() => { if (!page.isDestroyed()) page.loadFile(path.join(__dirname, '..', 'renderer', 'stopped.html'), { query: { wait: String(secs) } }); });
   });
   win.on('closed', () => { clearTimeout(retry); quickAsk.discard(); forgetLinks(); if (live?.watching) live.watch(false); });
   // A notification clicked while that page is shown asks for the conversation: the app comes back first.
-  win.reopenStopped = () => { if (!stopped) return false; reopen(); return true; };
+  win.reopenStopped = () => { if (!stopped) return false; reopen(true); return true; };
   preview.guardFrames(win.webContents, (url) => shell.openExternal(url));
   win.loadFile(index);
   // Links in agent output open in the default browser, never inside the app.
@@ -142,7 +145,7 @@ function createWindow({ front = app.isPackaged && !background } = {}) {
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   // "Reload now" on the page shown after repeated crashes.
-  win.webContents.on('did-navigate-in-page', (_e, url) => { if (stopped && url.endsWith('#reload')) reopen(); });
+  win.webContents.on('did-navigate-in-page', (_e, url) => { if (stopped && url.endsWith('#reload')) reopen(true); });
 }
 
 function handle(channel, fn) {

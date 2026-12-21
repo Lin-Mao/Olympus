@@ -18,7 +18,7 @@ const FOCUS = arg('focus', '');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-monkey-'));
 // What is in the folder it was started from: nothing typed into a field may make files there.
 const startedIn = new Set(fs.readdirSync(process.cwd()));
-const out = path.resolve(arg('out', path.join(tmp, 'out')));
+const out = path.resolve(arg('out', path.join(os.tmpdir(), 'olympus-out', 'monkey')));
 fs.mkdirSync(out, { recursive: true });
 app.setPath('userData', path.join(tmp, 'data'));
 fs.mkdirSync(path.join(tmp, 'data'), { recursive: true });

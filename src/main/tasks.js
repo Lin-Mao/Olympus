@@ -80,7 +80,7 @@ const cleanModel = (m) => (typeof m === 'string' && /^[\w.:@/-]{0,100}$/.test(m.
 // sentence about a page, and stays whole.
 // Between the tags there is white space, or what stands for it where the page came inside a quoted string.
 const GAP = '(?:\\s|\\\\[rnt]){0,200}';
-const PAGE = new RegExp(`<!doctype\\s{1,20}html[^<>]{0,200}>${GAP}<(?:html|head|body|title|meta|script|style|link|!--)|<html[^<>]{0,200}>${GAP}<(?:head|body|title|meta|script|style|link|h1|div|center|!--)`, 'i');
+const PAGE = new RegExp(`<!doctype\\s{1,20}html[^<>]{0,200}>${GAP}<(?:html|head|body|title|meta|script|style|link|!--)|<html[^<>]{0,200}>${GAP}<(?:head|body|title|meta|script|style|link|h1|center|!--)`, 'i');
 const CUT = /… \([\d,]+ more characters\)$/;
 function readable(text) {
   let s = typeof text === 'string' ? text : text == null ? '' : String(text);
@@ -639,9 +639,7 @@ class TaskManager extends EventEmitter {
     const used = new Set([...this.tasks.values()].map((t) => t.cwd));
     // The day as the calendar here has it, not as it is in Greenwich: in California every session begun
     // after four in the afternoon had a folder named for the next day.
-    const now = new Date();
-    const day = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
-    const prefix = `${day}-${slugify(label)}`;
+    const prefix = `${localDay(Date.now())}-${slugify(label)}`;
     for (let i = 0; i < 16; i++) {
       const id = crypto.randomUUID();
       const cwd = path.join(root, `${prefix}-${id.slice(0, 4)}`);

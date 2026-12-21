@@ -202,11 +202,11 @@ const outside = Annotation.define();   // a change that comes from the file, not
 // file has them: a Chinese character is one in the editor and three in the file.
 const MOST = 4 * 1024 * 1024;
 const bytes = (text) => new TextEncoder().encode(text).length;
-// Would the note with `more` bytes put in be too large to save? Counted exactly only when it is close.
-function tooLarge(view, more, taken = 0) {
-  const length = view.state.doc.length - taken;
-  if (length * 3 + more <= MOST) return false;
-  return bytes(view.state.doc.toString()) + more > MOST;
+// Would the note be too large to save with `more` bytes put in, in place of what is between from and to?
+// Counted exactly only when it is close.
+export function tooLarge(view, more, from = 0, to = 0) {
+  if ((view.state.doc.length - (to - from)) * 3 + more <= MOST) return false;
+  return bytes(view.state.doc.toString()) - (to > from ? bytes(view.state.sliceDoc(from, to)) : 0) + more > MOST;
 }
 
 export function noteState(text, { change, image, pasted, artifacts, refused }) {
@@ -229,7 +229,7 @@ export function noteState(text, { change, image, pasted, artifacts, refused }) {
       }
       if (keep(e, data, from, to)) return true;
       // As for a file dropped here: what would make the note too large to save does not go in.
-      if (tooLarge(view, bytes(data?.getData('text/plain') || ''), to - from)) {
+      if (tooLarge(view, bytes(data?.getData('text/plain') || ''), from, to)) {
         e.preventDefault();
         refused?.('This is too large to paste into a note.');
         return true;
@@ -253,6 +253,8 @@ export function noteState(text, { change, image, pasted, artifacts, refused }) {
       e.preventDefault();
       navigator.clipboard.readText().then((text) => {
         if (!text || !view.dom.isConnected) return;
+        const { from, to } = view.state.selection.main;
+        if (tooLarge(view, bytes(text), from, to)) { refused?.('This is too large to paste into a note.'); return; }
         view.dispatch(view.state.replaceSelection(text.replace(/\r\n?/g, '\n')), { scrollIntoView: true, userEvent: 'input.paste' });
       }, () => { /* nothing to paste, or not allowed to read it */ });
       return true;
@@ -263,9 +265,11 @@ export function noteState(text, { change, image, pasted, artifacts, refused }) {
       // The words of a file dropped here go into the note (the editor does that). Not those of a file that
       // would make the note too large to save: whatever was written after that would not be kept.
       const files = [...(e.dataTransfer?.files || [])];
-      if (!files.length || !tooLarge(view, files.reduce((n, f) => n + f.size, 0))) return false;
+      // Text dragged here from another program counts like a paste.
+      const more = files.length ? files.reduce((n, f) => n + f.size, 0) : bytes(e.dataTransfer?.getData('text/plain') || '');
+      if (!more || !tooLarge(view, more)) return false;
       e.preventDefault();
-      refused?.(files.length === 1 ? `“${files[0].name}” is too large to put in a note.` : 'These files are too large to put in a note.');
+      refused?.(files.length === 1 ? `“${files[0].name}” is too large to put in a note.` : files.length ? 'These files are too large to put in a note.' : 'This is too large to put in a note.');
       return true;
     },
     mousedown: (e) => {

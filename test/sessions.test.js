@@ -44,7 +44,11 @@ test('steering can follow immediately, promote a queued file exactly once, and k
   const tm = manager();
   const t = tm.create({ prompt: 'slow first' });
   await tm.steer(t.id, { turn: 1, text: 'only read' });
-  assert.equal(t.lastMessageAt, tm.events(t.id).find(e => e.steered).t);
+  // The time the message was sent, which is kept with it: the line is written when the agent has taken it,
+  // a moment later. (Compared with that moment, this failed whenever a millisecond had passed between.)
+  const steered = tm.events(t.id).find(e => e.steered);
+  assert.equal(t.lastMessageAt, steered.sentAt);
+  assert.ok(steered.t >= steered.sentAt);
   const s = fake.created.at(-1);
   tm.send(t.id, 'include this file', [{ name: 'data.txt', data: Buffer.from('data').toString('base64') }]);
   tm.send(t.id, 'afterwards');

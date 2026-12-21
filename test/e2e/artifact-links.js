@@ -11,7 +11,7 @@ const { setTimeout: sleep } = require('node:timers/promises');
 const { LiveMonitor, Traffic } = require('../../src/main/live');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-artifact-links-'));
 const work = path.join(dir, 'work');
-const out = process.argv.find(a => a.startsWith('--out='))?.slice(6) || dir;
+const out = process.argv.find(a => a.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'olympus-out', 'artifact-links');
 fs.mkdirSync(out, { recursive: true });
 app.setPath('userData', dir);
 Object.assign(process.env, { OLYMPUS_SESSION_FACTORY: path.resolve(__dirname, '../fixtures/fake-session.js'),

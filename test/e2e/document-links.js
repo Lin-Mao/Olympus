@@ -10,7 +10,7 @@ const { pathToFileURL } = require('node:url');
 const { projectColors } = require('../../src/project-colors.mjs');
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-links-')));
 const root = path.join(tmp, 'worktree');
-const out = path.resolve(process.argv.find(a => a.startsWith('--out='))?.slice(6) || tmp);
+const out = path.resolve(process.argv.find(a => a.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'olympus-out', 'document-links'));
 const handbook = path.join(tmp, '.local/design/Olympus.html');
 for (const dir of [root, out, path.dirname(handbook)]) fs.mkdirSync(dir, { recursive: true });
 fs.writeFileSync(handbook, '<h1>Olympus 设计手册</h1>');

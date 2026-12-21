@@ -22,7 +22,7 @@ const ROUNDS = Number(arg('rounds', 30));
 const WARMUP = Number(arg('warmup', Math.min(6, Math.floor(ROUNDS / 4))));
 const KEEP = Number(arg('keep', 4));            // conversations kept; older ones are deleted
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-soak-'));
-const out = path.resolve(arg('out', path.join(dir, 'out')));
+const out = path.resolve(arg('out', path.join(os.tmpdir(), 'olympus-out', 'soak')));
 fs.mkdirSync(out, { recursive: true });
 app.setPath('userData', path.join(dir, 'data'));
 fs.mkdirSync(path.join(dir, 'data'), { recursive: true });

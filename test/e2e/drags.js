@@ -250,6 +250,14 @@ app.once('browser-window-created', (_e, win) => {
     await drop(inView, { items: [], files: [medium], dragOperationsMask: 1 });
     await wait(`/medium[.]log.*too large to put in a note/.test($('#toast.show')?.textContent || '')`, 4000);
     assert.ok(Math.abs(await js(`return $('.notes-main .cm-scroller').scrollHeight`) - grown) < 2000, 'the file went into a note that it made too large');
+    // Pasted over a selection, what is replaced does not count: all of that long note for one megabyte.
+    await js(`$('#toast').className = ''; $('.notes-main .cm-content').focus()`);
+    for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: 'a', code: 'KeyA', modifiers: process.platform === 'darwin' ? 4 : 2, windowsVirtualKeyCode: 65 });
+    await sleep(200);
+    await paste(`'REPLACED ' + 'y'.repeat(1024 * 1024)`);
+    // Only what is in view of a long note is in the page: the note is seen to have become another one by its length.
+    await wait(`Math.abs($('.notes-main .cm-scroller').scrollHeight - ${grown}) > 50000`, 8000);
+    assert.equal(await js(`return /too large/.test($('#toast.show')?.textContent || '')`), false, 'a paste over the whole note was refused for the size of what it replaced');
 
     assert.ok(drags >= 8, 'real drags began: ' + drags);
     assert.deepEqual(left, [], 'the window was sent elsewhere');

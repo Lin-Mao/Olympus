@@ -26,7 +26,8 @@ const endToEnd = !!process.versions.electron || /[\\/]test[\\/]e2e[\\/]/.test(pr
 process.on('exit', (code) => {
   if (!made.size) return;
   if (endToEnd && (code !== 0 || process.env.OLYMPUS_KEEP_TEMP === '1')) {
-    console.error(`Temporary folders kept: ${[...made].join(' ')}`);
+    const there = [...made].filter((dir) => fs.existsSync(dir));
+    if (there.length) console.error(`Temporary folders kept: ${there.join(' ')}`);
     return;
   }
   // The app is still putting things in order when it says it ends (agents being stopped write their last

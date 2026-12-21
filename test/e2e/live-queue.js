@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { LiveMonitor, Traffic } = require('../../src/main/live');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-live-queue-'));
-const out = process.argv.find(s => s.startsWith('--out='))?.slice(6) || dir;
+const out = process.argv.find(s => s.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'olympus-out', 'live-queue');
 fs.mkdirSync(out, { recursive: true });
 app.setPath('userData', dir);
 Object.assign(process.env, {

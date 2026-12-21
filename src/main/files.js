@@ -71,7 +71,8 @@ function inWords(err) {
     case 'EROFS': return 'This disk cannot be written to.';
     // Said as what was tried: a file attached to a message that may not be read is not "changed".
     case 'EACCES': case 'EPERM': {
-      const tried = err.syscall === 'copyfile' ? 'copy' : READS.has(err.syscall) ? 'read' : err.syscall === 'open' ? 'open' : 'change';
+      // "open" is what the system calls a refused save as well as a refused read: said as either.
+      const tried = err.syscall === 'copyfile' ? 'copy' : READS.has(err.syscall) ? 'read' : err.syscall === 'open' ? 'read or change' : 'change';
       return what ? `Olympus is not allowed to ${tried} ${what}.` : `Olympus is not allowed to ${tried} this.`;
     }
     case 'ENOENT': return what ? `${what} is not there.` : raw;

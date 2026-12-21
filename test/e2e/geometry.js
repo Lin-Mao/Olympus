@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-geo-'));
-const out = path.resolve(process.argv.find((a) => a.startsWith('--out='))?.slice(6) || path.join(tmp, 'out'));
+const out = path.resolve(process.argv.find((a) => a.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'olympus-out', 'geometry'));
 fs.mkdirSync(out, { recursive: true });
 app.setPath('userData', path.join(tmp, 'data'));
 fs.mkdirSync(path.join(tmp, 'data'), { recursive: true });

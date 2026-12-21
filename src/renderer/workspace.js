@@ -319,7 +319,19 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       }
       last = saved?.pid || null;
     } catch { spaces.clear(); }
+    // The window stopped twice in a row (main.js): opened on a new session, not on what was shown, which
+    // may be what stopped it. Its tabs stay in their bars. Said once, and a later reload is an ordinary one.
+    const plain = new URLSearchParams(location.search).get('plain') === '1';
+    if (plain) {
+      for (const space of spaces.values()) {
+        space.zoom = null;
+        space.active = [null, null];
+        space.openChat('new', 0);
+      }
+      try { history.replaceState(null, '', location.pathname); } catch { /* shown again plain on a reload, no harm */ }
+    }
     project(spaces.has(last) ? last : null);
+    if (plain) toast('The window stopped twice in a row. It is open on a new session now; what was shown before is still in its tab.');
   }
   function enter(id) {
     pid = id || null;

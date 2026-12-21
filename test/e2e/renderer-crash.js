@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-renderer-crash-'));
-const out = process.argv.find((a) => a.startsWith('--out='))?.slice(6) || tmp;
+const out = process.argv.find((a) => a.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'olympus-out', 'renderer-crash');
 fs.mkdirSync(out, { recursive: true });
 app.setPath('userData', tmp);
 Object.assign(process.env, {
@@ -113,9 +113,22 @@ app.once('browser-window-created', (_e, win) => {
     const t0 = Date.now();
     next = loaded();
     await next;
-    await wait(`$('[data-project="p1"]') && $('#chat-timeline .ev.user')`);
+    // What was shown may be what stopped the window, and shown again at once it would stop it again, every
+    // time: it comes back on a new session. The conversation and the terminal are still in their tabs.
+    await wait(`$('[data-project="p1"]') && $('#composer [data-input]')`);
     const waited = (Date.now() - t0) / 1000;
     assert.ok(waited > 25 && waited < 40, `came back after ${waited} s`);
+    await sleep(600);
+    const plain = await js(`return { users: all('#chat-timeline .ev.user').length, tabs: all('.ws-tab').map(t => t.dataset.key).sort(), selected: $('#session-list .session-row.selected')?.dataset.session || null, said: $('#toast.show')?.textContent || '', address: location.search }`);
+    assert.equal(plain.users, 0, 'the conversation that was shown is shown again at once');
+    assert.equal(plain.selected, null);
+    assert.ok(plain.tabs.includes('chat:' + id) && plain.tabs.includes('term:' + term.id), 'its tabs are kept: ' + plain.tabs);
+    assert.match(plain.said, /stopped twice in a row.*new session/);
+    assert.equal(plain.address, '', 'a later reload is an ordinary one');
+    assert.ok(wc.getURL().endsWith('index.html'));
+    // One click, and it is there as it was.
+    await js(`$('.ws-tab[data-key="chat:${id}"] .ws-pick').click()`);
+    await wait(`$('#chat-timeline .ev.user') && $('#session-list .session-row.selected')?.dataset.session === ${JSON.stringify(id)}`);
     // At once again: a minute now. Reload now brings it back.
     next = loaded();
     await crash();
@@ -126,7 +139,7 @@ app.once('browser-window-created', (_e, win) => {
     await js(`document.querySelector('a[href="#reload"]').click()`);
     await next;
     assert.ok(Date.now() - t1 < 5000, 'Reload now');
-    await wait(`$('[data-project="p1"]') && $('#chat-timeline .ev.user')`);
+    await wait(`$('[data-project="p1"]') && $('#composer [data-input]') && !$('#chat-timeline .ev.user')`);
     // ⌘R on that page (and the reload of a development copy) counts as Reload now.
     next = loaded();
     await crash();
@@ -137,14 +150,22 @@ app.once('browser-window-created', (_e, win) => {
     wc.reload();
     await next;   // the plain page again, which then asks for the app
     for (let i = 0; i < 50 && !wc.getURL().endsWith('index.html'); i++) await sleep(100);
-    await wait(`$('[data-project="p1"]') && $('#chat-timeline .ev.user')`);
+    await wait(`$('[data-project="p1"]') && $('#composer [data-input]')`);
     assert.ok(Date.now() - t2 < 8000, 'a reload brings the app back');
+    // An ordinary reload after that (the window has been well for a while) shows what was shown.
+    await js(`$('.ws-tab[data-key="chat:${id}"] .ws-pick').click()`);
+    await wait(`$('#chat-timeline .ev.user')`);
+    await sleep(11000);
+    next = loaded();
+    wc.reload();
+    await next;
+    await wait(`$('[data-project="p1"]') && $('#chat-timeline .ev.user')`);
     // The window's own page still cannot be sent anywhere else.
     await js(`location.href = 'https://example.com/'`).catch(() => {});
     await sleep(500);
     assert.ok(await js(`return !!$('[data-project="p1"]')`), 'navigation stays blocked');
     assert.deepEqual([...new Set(errors)], []);
-    console.log('Renderer crash: the page came back with its tabs, draft, working agent and terminal; repeated stops showed a plain page that retried later and on Reload now.');
+    console.log('Renderer crash: the page came back with its tabs, draft, working agent and terminal; repeated stops showed a plain page that retried later and on Reload now, and came back on a new session with the tabs kept.');
   }
   wc.once('did-finish-load', () => run().then(() => app.exit(0), (err) => { console.error(err); console.error('PAGE', errors); shot('failed').finally(() => app.exit(1)); }));
 });

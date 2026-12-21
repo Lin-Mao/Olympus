@@ -236,10 +236,14 @@ test('where Git cannot say whether a file came over with the merge, it is asked 
   assert.equal(asked, 2);
   look(30000);
   assert.equal(asked, 3);
-  // The file changes: asked at once.
+  // The file changes: asked again after half a minute, not after two more minutes, and not at every look.
   fs.writeFileSync(path.join(cwd, 'plan.md'), 'changed, and longer than before');
   look(1000);
+  assert.equal(asked, 3);
+  look(31000);
   assert.equal(asked, 4);
+  for (let i = 0; i < 5; i++) { fs.appendFileSync(path.join(cwd, 'plan.md'), ' and more'); look(2000); }
+  assert.equal(asked, 4, 'a file that grows at every look');
 });
 
 test('a document whose saved versions cannot be read does not take the list down with it', async (t) => {

@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { LiveMonitor, Traffic } = require('../../src/main/live');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-notes-'));
-const out = process.argv.find(s => s.startsWith('--out='))?.slice(6) || dir;
+const out = process.argv.find(s => s.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'olympus-out', 'notes');
 fs.mkdirSync(out, { recursive: true });
 app.setPath('userData', dir);
 Object.assign(process.env, { OLYMPUS_SESSION_FACTORY: path.resolve(__dirname, '../fixtures/fake-session.js'), CLAUDE_CONFIG_DIR: path.join(dir, 'claude'), CODEX_HOME: path.join(dir, 'codex') });

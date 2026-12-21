@@ -8,7 +8,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { randomUUID } = require('node:crypto');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-memory-'));
-const out = process.argv.find(s => s.startsWith('--out='))?.slice(6) || tmp;
+const out = process.argv.find(s => s.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'olympus-out', 'memory');
 fs.mkdirSync(out, { recursive: true });
 app.setPath('userData', tmp);
 const exportPath = path.join(tmp, 'export.md');

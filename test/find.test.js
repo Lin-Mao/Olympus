@@ -53,6 +53,17 @@ test('find takes a word as it was typed, whatever its spelling, and makes the pa
   const began = Date.now();
   for (let i = 0; i < 20000; i++) matches('some words here', huge);
   assert.ok(Date.now() - began < 1500, `looked for in 20,000 texts in ${Date.now() - began} ms`);
+  // The same with a curly quote in the query and a dash in the texts: for such text the engine makes
+  // the pattern apart from the one for plain letters, and that making must not be tried again each time either.
+  const curly = huge + ' it' + String.fromCodePoint(0x2019) + 's';
+  const dashed = 'some words ' + String.fromCodePoint(0x2014) + ' here';
+  const again = Date.now();
+  for (let i = 0; i < 20000; i++) matches(dashed, curly);
+  assert.ok(Date.now() - again < 1500, `with other letters: 20,000 texts in ${Date.now() - again} ms`);
+  const accented = Array(800).fill('caf' + e).join(' ');
+  const third = Date.now();
+  for (let i = 0; i < 20000; i++) matches(dashed, accented);
+  assert.ok(Date.now() - third < 1500, `accented words: 20,000 texts in ${Date.now() - third} ms`);
   // One query after another, and back: each finds what it should.
   assert.deepEqual(matches('alpha beta', 'beta'), [[6, 10]]);
   assert.deepEqual(matches('alpha beta', 'alpha'), [[0, 5]]);

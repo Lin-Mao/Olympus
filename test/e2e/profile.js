@@ -16,7 +16,7 @@ if (process.env.OLYMPUS_TEST_SECOND_PROFILE) {
   return;
 }
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olympus-profile-'));
-const out = process.argv.find(s => s.startsWith('--out='))?.slice(6) || dir;
+const out = process.argv.find(s => s.startsWith('--out='))?.slice(6) || path.join(os.tmpdir(), 'olympus-out', 'profile');
 fs.mkdirSync(out, { recursive: true });
 app.setPath('userData', dir);
 Object.assign(process.env, {
