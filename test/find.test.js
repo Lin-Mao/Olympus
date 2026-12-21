@@ -38,3 +38,24 @@ test('find takes a letter with a mark in either of its two spellings, and a past
   assert.deepEqual(await found('some words here', Array(3000).fill('words').join(' ')), []);
   assert.deepEqual(await found('some words here', 'x'.repeat(300000)), []);
 });
+
+test('find takes a word as it was typed, whatever its spelling, and makes the pattern of a query once', async () => {
+  const { matches } = await import('../src/text-match.mjs');
+  // A path with one folder written in one piece and the next as letter and mark: neither of the two
+  // spellings of the whole, and still found as it stands.
+  const e = String.fromCodePoint(0xe9);
+  const mixed = `/Users/x/caf${e}/r${e.normalize('NFD')}sum${e.normalize('NFD')}.pdf`;
+  assert.notEqual(mixed, mixed.normalize('NFC'));
+  assert.notEqual(mixed, mixed.normalize('NFD'));
+  assert.deepEqual(matches(`see ${mixed} here`, mixed), [[4, 4 + mixed.length]]);
+  // A query that is more than a pattern can hold fails once, not again for every text it is looked for in.
+  const huge = Array(3000).fill('words').join(' ');
+  const began = Date.now();
+  for (let i = 0; i < 20000; i++) matches('some words here', huge);
+  assert.ok(Date.now() - began < 1500, `looked for in 20,000 texts in ${Date.now() - began} ms`);
+  // One query after another, and back: each finds what it should.
+  assert.deepEqual(matches('alpha beta', 'beta'), [[6, 10]]);
+  assert.deepEqual(matches('alpha beta', 'alpha'), [[0, 5]]);
+  assert.deepEqual(matches('alpha beta alpha', 'alpha'), [[0, 5], [11, 16]]);
+  assert.deepEqual(matches('alpha beta alpha', 'alpha'), [[0, 5], [11, 16]], 'the same pattern used again starts from the beginning');
+});

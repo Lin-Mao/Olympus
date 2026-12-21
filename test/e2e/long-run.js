@@ -1,6 +1,7 @@
 // What must not grow while Olympus stays open for weeks: conversations kept in memory, page nodes and
 // listeners, terminals and their processes. A temporary profile and fake agents, in the background.
 // Run: npx electron test/e2e/long-run.js
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 process.env.SHELL = '/bin/sh';
 const { app } = require('electron');

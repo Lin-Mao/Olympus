@@ -1,6 +1,7 @@
 // The whole app with the real Claude Code, against the local stand-in for the API: rounds of new
 // conversations, messages and an approval; old ones deleted. What every process holds after each round.
 // Run: npx electron test/e2e/soak-real.js [--rounds=20]
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const { app } = require('electron');
 const fs = require('fs'), os = require('os'), path = require('path');

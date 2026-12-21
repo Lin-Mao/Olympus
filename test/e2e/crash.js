@@ -1,6 +1,7 @@
 // Kill Olympus at random moments while conversations, notes and drafts are being written, then look at
 // what it left: every file whole, and nothing busy when it starts again. Temporary data, in the background.
 // Run with: node test/e2e/crash.js [rounds] [--out=…]
+require('../fixtures/temp-cleanup');
 const { spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
 const root = path.resolve(__dirname, '../..');

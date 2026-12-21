@@ -1,6 +1,7 @@
 // Offline integration: what Claude Code and Codex can read of the user's notes. The real CLIs, temporary
 // homes, made-up notes and local model responses; nothing is sent anywhere.
 // Run with: node test/e2e/notes-access.js
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

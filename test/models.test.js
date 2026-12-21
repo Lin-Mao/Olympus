@@ -44,6 +44,12 @@ test('what the disk refused is said in words', () => {
   assert.equal(inWords(sys('EROFS', 'read-only file system', '/abc')), 'This disk cannot be written to.');
   assert.equal(inWords(sys('EACCES', 'permission denied', '/Volumes/Disk/Notes')), 'Olympus is not allowed to change /Volumes/Disk/Notes.');
   assert.equal(inWords(sys('ENOENT', 'no such file or directory', '/gone/x.md')), '/gone/x.md is not there.');
+  // Said as what was tried.
+  const tried = (syscall) => inWords(Object.assign(sys('EACCES', 'permission denied', '/a/locked.txt'), { syscall }));
+  assert.equal(tried('copyfile'), 'Olympus is not allowed to copy /a/locked.txt.');
+  assert.equal(tried('scandir'), 'Olympus is not allowed to read /a/locked.txt.');
+  assert.equal(tried('open'), 'Olympus is not allowed to open /a/locked.txt.');
+  assert.equal(tried('rename'), 'Olympus is not allowed to change /a/locked.txt.');
   // What was written for a person already, and anything else, stays as it is.
   assert.equal(inWords(Object.assign(new Error('Choose an existing folder using its full path.'), { code: 'ENOENT' })), 'Choose an existing folder using its full path.');
   assert.equal(inWords(new Error('This note is no longer in its folder.')), 'This note is no longer in its folder.');

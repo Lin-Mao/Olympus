@@ -1,6 +1,7 @@
 // Search in sessions from the sidebar, and reading one run outside Olympus: the real app with scripted
 // sessions (test/fixtures/fake-session.js) and a few saved by the CLIs. Run with:
 //   npx electron test/e2e/search.js --out=/tmp/olympus-search
+require('../fixtures/temp-cleanup');
 const { app, nativeTheme } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('fs');

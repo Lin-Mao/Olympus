@@ -1,5 +1,6 @@
 // Closing, crashing and reopening the window while sessions and terminals go on in the main process, and quitting.
 // Fake agents, a plain shell and temporary data; nothing takes the keyboard.
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 process.env.SHELL = '/bin/sh';
 const { app, dialog, powerMonitor } = require('electron');

@@ -198,8 +198,16 @@ const outside = Annotation.define();   // a change that comes from the file, not
 
 // Checkbox changes save normally but don't promote a preview tab.
 // The note owns an image paste even if the editor switches tabs before it finishes.
-// A note larger than this cannot be saved (notes.js of the main process).
+// A note larger than this cannot be saved (notes.js of the main process). The limit is in bytes as the
+// file has them: a Chinese character is one in the editor and three in the file.
 const MOST = 4 * 1024 * 1024;
+const bytes = (text) => new TextEncoder().encode(text).length;
+// Would the note with `more` bytes put in be too large to save? Counted exactly only when it is close.
+function tooLarge(view, more, taken = 0) {
+  const length = view.state.doc.length - taken;
+  if (length * 3 + more <= MOST) return false;
+  return bytes(view.state.doc.toString()) + more > MOST;
+}
 
 export function noteState(text, { change, image, pasted, artifacts, refused }) {
   // [[ opens the picker of what to link to.
@@ -220,6 +228,12 @@ export function noteState(text, { change, image, pasted, artifacts, refused }) {
         return true;
       }
       if (keep(e, data, from, to)) return true;
+      // As for a file dropped here: what would make the note too large to save does not go in.
+      if (tooLarge(view, bytes(data?.getData('text/plain') || ''), to - from)) {
+        e.preventDefault();
+        refused?.('This is too large to paste into a note.');
+        return true;
+      }
       const html = data?.getData('text/html');
       if (!hasTable(html)) return false;
       const text = htmlToMarkdown(new DOMParser().parseFromString(html, 'text/html').body);
@@ -249,7 +263,7 @@ export function noteState(text, { change, image, pasted, artifacts, refused }) {
       // The words of a file dropped here go into the note (the editor does that). Not those of a file that
       // would make the note too large to save: whatever was written after that would not be kept.
       const files = [...(e.dataTransfer?.files || [])];
-      if (!files.length || view.state.doc.length + files.reduce((n, f) => n + f.size, 0) <= MOST) return false;
+      if (!files.length || !tooLarge(view, files.reduce((n, f) => n + f.size, 0))) return false;
       e.preventDefault();
       refused?.(files.length === 1 ? `“${files[0].name}” is too large to put in a note.` : 'These files are too large to put in a note.');
       return true;

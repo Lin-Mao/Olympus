@@ -1,5 +1,6 @@
 // Notes on their page and as tabs, the menu of the plus, and terminals as tabs. Real files in a
 // temporary folder, a plain shell and fake agents. Run: npx electron test/e2e/notes.js --out=/tmp/n
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 process.env.SHELL = '/bin/sh';
 const { app, nativeTheme, shell } = require('electron');

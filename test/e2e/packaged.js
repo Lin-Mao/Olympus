@@ -4,6 +4,7 @@
 // cleanly with nothing left running. A temporary home and data folder, in the background; the app in
 // /Applications and its data are not touched.
 // Run: node test/e2e/packaged.js /path/to/Olympus.app   (a copy taken out of the dmg, not the installed one)
+require('../fixtures/temp-cleanup');
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
 const appPath = process.argv.slice(2).find((a) => !a.startsWith('--'));
@@ -87,7 +88,7 @@ const get = (url) => new Promise((res, rej) => http.get(url, (r) => { let b = ''
     // 6. The folder name helper (a Swift script kept on disk) and the model list.
     out.steps.models = await js(`try { const m = await api.models.list('claude'); return (m.models || []).length + ' models' + (m.error ? ', error: ' + m.error : '') } catch (e) { return 'ERR ' + e.message }`);
     out.steps.files = await js(`return (await api.workspace.browse(${JSON.stringify(id)}, {})).rows.map(r => r.name)`);
-    if (/^ERR/.test(out.steps.models)) fail('the model list: ' + out.steps.models);
+    if (/^ERR|error:/.test(out.steps.models) || /^0 models/.test(out.steps.models)) fail('the model list: ' + out.steps.models);
     if (!Array.isArray(out.steps.files) || !out.steps.files.includes('readme.md')) fail('the files of the conversation are not listed: ' + JSON.stringify(out.steps.files));
     out.pageErrors = await js(`return window.__errs`);
     if (!Array.isArray(out.pageErrors) || out.pageErrors.length) fail('errors in the page: ' + JSON.stringify(out.pageErrors).slice(0, 400));

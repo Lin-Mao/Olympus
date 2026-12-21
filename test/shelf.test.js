@@ -208,6 +208,40 @@ test('a name with brackets in it is that name to Git, not a pattern another file
   assert.equal(tm.shelf.list()[0].missing, true, 'the document became the older file that Git does not keep');
 });
 
+test('where Git cannot say whether a file came over with the merge, it is asked again less and less often', async (t) => {
+  const { tm, cwd, dir } = setup(t);
+  const root = path.join(dir, 'tree');
+  fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root, 'plan.md'), 'plan from the worktree');
+  fs.writeFileSync(path.join(cwd, 'plan.md'), 'another text under the same name');
+  const task = await done(tm, tm.create({ cwd: root, prompt: 'hello' }));
+  tm.shelf.add(task.id, path.join(root, 'plan.md'));
+  fs.rmSync(root, { recursive: true });
+  // Merged, but the original folder is no checkout: Git has no answer.
+  task.worktree = { root, source: cwd, removed: true, merged: true };
+  const cp = require('child_process');
+  let asked = 0;
+  const execFileSync = cp.execFileSync;
+  t.mock.method(cp, 'execFileSync', (cmd, args, ...rest) => { if (cmd === 'git' && args.includes('ls-files')) asked++; return execFileSync(cmd, args, ...rest); });
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const look = (after) => { now += after; return tm.shelf.list()[0].missing; };
+  assert.equal(look(0), true);
+  assert.equal(asked, 1);
+  for (let i = 0; i < 5; i++) look(5000);          // 25 s on: not yet
+  assert.equal(asked, 1);
+  look(10000);                                     // 35 s: again
+  assert.equal(asked, 2);
+  for (let i = 0; i < 5; i++) look(20000);         // 100 s after that: not yet, the wait is two minutes now
+  assert.equal(asked, 2);
+  look(30000);
+  assert.equal(asked, 3);
+  // The file changes: asked at once.
+  fs.writeFileSync(path.join(cwd, 'plan.md'), 'changed, and longer than before');
+  look(1000);
+  assert.equal(asked, 4);
+});
+
 test('a document whose saved versions cannot be read does not take the list down with it', async (t) => {
   const { tm, cwd } = setup(t);
   for (const name of ['good.md', 'bad.md']) fs.writeFileSync(path.join(cwd, name), name);

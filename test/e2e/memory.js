@@ -1,4 +1,5 @@
 // Isolated memory manager and per-message delivery. No personal projects, real accounts or foreground windows.
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const { app, nativeTheme, dialog } = require('electron');
 const assert = require('node:assert/strict');

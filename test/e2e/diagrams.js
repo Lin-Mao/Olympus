@@ -1,5 +1,6 @@
 // Diagrams shown inside a reply, with the real app and a scripted session (src/renderer/diagrams.js).
 // Run with: npx electron test/e2e/diagrams.js --out=/tmp/olympus-diagrams
+require('../fixtures/temp-cleanup');
 const { app, nativeTheme } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('fs');

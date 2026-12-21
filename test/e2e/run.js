@@ -2,6 +2,7 @@
 // Claude conversations run on the real Agent SDK against a fake Messages API (fake-anthropic.js);
 // Codex conversations talk to a fake `codex app-server` (bin/codex).
 // Run with:  npx electron test/e2e/run.js --out=/tmp/olympus-e2e   (--dark for the dark theme)
+require('../fixtures/temp-cleanup');
 const { app, BrowserWindow, nativeTheme } = require('electron');
 const fs = require('fs');
 const assert = require('node:assert/strict');

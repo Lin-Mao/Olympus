@@ -1,6 +1,7 @@
 // Run: npx electron test/e2e/odd-logs.js
 // Conversations whose logs hold events of every kind, then the same with fields of odd kinds:
 // each must still be drawn, with no error on the page.
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const { app } = require('electron');
 const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');

@@ -4,6 +4,7 @@
 // collections the main process keeps. Each round ends where it started, so a round that leaves something
 // behind shows as a slope over the rounds.
 // Run: npx electron test/e2e/soak.js --rounds=40 [--out=/tmp/olympus-soak] [--keep=4]
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 process.env.SHELL = '/bin/sh';
 const { app } = require('electron');

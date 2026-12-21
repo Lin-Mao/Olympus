@@ -3,6 +3,7 @@
 // must go on (Stop ends only the turn), and Claude answers the message in a turn of its own; nothing is
 // queued twice. Without background work, the message comes back to the queue (stability tests).
 // Run with: node test/e2e/claude-stop-background.js
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const assert = require('node:assert/strict');
 const fs = require('fs'), os = require('os'), path = require('path');

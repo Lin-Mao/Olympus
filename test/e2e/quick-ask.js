@@ -1,4 +1,5 @@
 // Run with electron test/e2e/quick-ask.js. The real UI, a scripted CLI and temporary data.
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const { app, nativeTheme } = require('electron');
 const assert = require('node:assert/strict');

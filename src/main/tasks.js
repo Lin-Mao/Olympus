@@ -78,7 +78,9 @@ const cleanModel = (m) => (typeof m === 'string' && /^[\w.:@/-]{0,100}$/.test(m.
 // What stood before the page and the page's title say enough, and nothing is longer than a screenful.
 // A page begins with its first tags one after the other. "expected <html> at line 1, found <body>" is a
 // sentence about a page, and stays whole.
-const PAGE = /<!doctype\s{1,20}html[^<>]{0,200}>\s{0,200}<(?:html|head|body|title|meta|!--)|<html[^<>]{0,200}>\s{0,200}<(?:head|body|title|meta|script|style|link|!--)/i;
+// Between the tags there is white space, or what stands for it where the page came inside a quoted string.
+const GAP = '(?:\\s|\\\\[rnt]){0,200}';
+const PAGE = new RegExp(`<!doctype\\s{1,20}html[^<>]{0,200}>${GAP}<(?:html|head|body|title|meta|script|style|link|!--)|<html[^<>]{0,200}>${GAP}<(?:head|body|title|meta|script|style|link|h1|div|center|!--)`, 'i');
 const CUT = /… \([\d,]+ more characters\)$/;
 function readable(text) {
   let s = typeof text === 'string' ? text : text == null ? '' : String(text);
@@ -90,7 +92,8 @@ function readable(text) {
     s = `${s.slice(0, at).trimEnd()} ${title ? `(an error page: ${title})` : '(an error page)'}`.trim();
   }
   // What was shortened before (the same text comes by as an event and again as the end of the turn) is not cut again.
-  return s.length > 2000 && !CUT.test(s) ? `${s.slice(0, 2000).trimEnd()}… (${(s.length - 2000).toLocaleString('en-US')} more characters)` : s;
+  // Only what is as short as a shortened text is: a long one that merely ends the same way is cut like any other.
+  return s.length > 2000 && !(s.length < 2100 && CUT.test(s)) ? `${s.slice(0, 2000).trimEnd()}… (${(s.length - 2000).toLocaleString('en-US')} more characters)` : s;
 }
 
 const RETRY_SHOWN_MS = 20000;   // how long "trying again" stays after the try it announced has begun

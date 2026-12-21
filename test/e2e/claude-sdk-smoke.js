@@ -1,6 +1,7 @@
 // Drives the real ClaudeSession (Agent SDK + its bundled Claude Code runtime) against the fake
 // Messages API: approval of a Bash call, a multiple-choice question, and a multi-turn conversation
 // in one process. Run with:  node test/e2e/claude-sdk-smoke.js
+require('../fixtures/temp-cleanup');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');

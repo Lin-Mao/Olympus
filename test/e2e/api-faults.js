@@ -4,6 +4,7 @@
 // it in time; the message is not lost; and when the API is well again the same conversation goes on.
 // A local stand-in for the API, temporary data, in the background.
 // Run: npx electron test/e2e/api-faults.js [--out=/tmp/olympus-api-faults]
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const { app } = require('electron');
 const assert = require('node:assert/strict');

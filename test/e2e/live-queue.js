@@ -1,4 +1,5 @@
 // A real scheduler, fake agents, and temporary data; no personal sessions or notifications.
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const { app, nativeTheme } = require('electron');
 const assert = require('node:assert/strict');

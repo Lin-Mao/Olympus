@@ -1,6 +1,7 @@
 // The page of a project, the page with all projects, and what the sidebar lists: the real app with
 // scripted sessions (test/fixtures/fake-session.js). Run with:
 //   npx electron test/e2e/project-page.js --out=/tmp/olympus-project-page
+require('../fixtures/temp-cleanup');
 const { app, nativeTheme, dialog } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('fs');

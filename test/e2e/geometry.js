@@ -2,6 +2,7 @@
 // right-to-left text, emoji, HTML-looking text, long paths and wide tables. Nothing may spill out of the
 // window, and every visible button must be reachable where it is drawn. Screenshots for a look.
 // Run: npx electron test/e2e/geometry.js [--out=/tmp/olympus-geometry]
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const { app, nativeTheme } = require('electron');
 const fs = require('node:fs');

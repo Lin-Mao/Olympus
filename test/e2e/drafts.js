@@ -1,4 +1,5 @@
 // Run with node test/e2e/drafts.js. Two independent app launches with the same temporary profile.
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

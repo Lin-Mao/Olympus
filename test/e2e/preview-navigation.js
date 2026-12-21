@@ -3,6 +3,7 @@
 // other application is asked to open. A file a page offers is saved; a page that is not a PDF is not shown
 // as one. Temporary data, scripted agents, in the background.
 // Run: npx electron test/e2e/preview-navigation.js [--out=/tmp/olympus-preview-navigation]
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const { app, net } = require('electron');
 const assert = require('node:assert/strict');

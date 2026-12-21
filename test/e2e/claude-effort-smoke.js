@@ -1,6 +1,7 @@
 // Real ClaudeSession (Agent SDK + bundled Claude Code) against the fake Messages API: the effort
 // level reaches the API, can be changed mid-conversation, and context usage is reported after a
 // turn without extra token-count requests. Run with:  node test/e2e/claude-effort-smoke.js
+require('../fixtures/temp-cleanup');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');

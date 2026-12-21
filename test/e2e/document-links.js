@@ -1,4 +1,5 @@
 // Historical and new local links in a real background window, using a fake provider.
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const { app, dialog, nativeTheme, shell } = require('electron');
 const assert = require('node:assert/strict');

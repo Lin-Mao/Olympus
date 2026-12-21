@@ -1,6 +1,7 @@
 // Offline integration: the real Codex app-server leaves commands running and Olympus gives it a turn to
 // report when they are over. Temporary home and local model responses, nothing is sent anywhere.
 // Run with: node test/e2e/codex-background.js
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

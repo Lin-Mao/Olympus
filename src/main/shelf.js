@@ -63,7 +63,7 @@ class Shelf extends EventEmitter {
     if (this.items.length < read.length) problems.push(`${read.length - this.items.length} ${read.length - this.items.length === 1 ? 'entry' : 'entries'} in artifacts.json could not be read and ${read.length - this.items.length === 1 ? 'was' : 'were'} left out.${keepAsItWas(this.file)}`);
     this.seen = new Map();   // id -> size and time of the file when it was last compared
     this.unlike = new Map(); // id -> the file in the original folder that was found not to be its last version
-    this.unsure = new Map(); // id -> when Git could not say whether that file is the document
+    this.unsure = new Map(); // id -> { at, stamp, tries }: when Git could not say whether that file is the document
   }
 
   write(items = this.items) {
@@ -207,8 +207,10 @@ class Shelf extends EventEmitter {
     // also where the merge joined it with other changes to the same file. A file Git does not keep
     // (ignored, as built reports often are) did not: the one of that name in the original folder is an
     // older one, and the document must not quietly become it.
-    // Git could not say a moment ago: not asked at every look (it may take seconds), but again later.
-    if (this.unsure.get(a.id) > Date.now() - 30000) return false;
+    // Git could not say a moment ago: not asked at every look (it may take seconds), but again later,
+    // after half a minute, then two minutes, then every ten. At once when the file has changed.
+    const doubt = this.unsure.get(a.id);
+    if (doubt && doubt.stamp === stamp && Date.now() - doubt.at < Math.min(600000, 30000 * 4 ** (doubt.tries - 1))) return false;
     const kept = w.merged ? tracked(w.source, file) : false;
     if (!kept) {
       let last;
@@ -216,7 +218,8 @@ class Shelf extends EventEmitter {
       if (last?.hash && crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 24) !== last.hash) {
         // Remembered as another file only when that is known. Where Git gave no answer, the file may
         // be the document after all, joined with other changes by the merge.
-        if (kept === false) this.unlike.set(a.id, stamp); else this.unsure.set(a.id, Date.now());
+        if (kept === false) this.unlike.set(a.id, stamp);
+        else this.unsure.set(a.id, { at: Date.now(), stamp, tries: (doubt?.stamp === stamp ? doubt.tries : 0) + 1 });
         return false;
       }
     }

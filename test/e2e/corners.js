@@ -2,6 +2,7 @@
 // after a drag whose tab was drawn again, Escape after a click left the focus on the page, and the model
 // menu when its conversation goes away. Temporary data, scripted agents, in the background.
 // Run: npx electron test/e2e/corners.js [--out=/tmp/olympus-corners]
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const { app } = require('electron');
 const assert = require('node:assert/strict');

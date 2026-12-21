@@ -1,5 +1,6 @@
 // Where a conversation scrolls to as you send, read back and get answers (src/renderer/follow.js).
 // Run with: npx electron test/e2e/follow.js --out=/tmp/olympus-follow
+require('../fixtures/temp-cleanup');
 const { app, nativeTheme } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('fs');

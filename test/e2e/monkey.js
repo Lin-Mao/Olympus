@@ -2,6 +2,7 @@
 // Seeded, so a failure can be replayed: the seed, the step and the last actions are printed.
 // Temporary data and scripted agents, in the background; nothing takes the keyboard.
 // Run: npx electron test/e2e/monkey.js [--seed=1] [--steps=400] [--out=/tmp/olympus-monkey] [--keep-going]
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 process.env.SHELL = '/bin/sh';
 const { app } = require('electron');

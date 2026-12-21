@@ -1,5 +1,6 @@
 // What you are doing survives what the agent does meanwhile, and drawing again and again leaves nothing behind.
 // Run with: npx electron test/e2e/stable.js --out=/tmp/olympus-stable
+require('../fixtures/temp-cleanup');
 const { app, nativeTheme } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('fs');

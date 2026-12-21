@@ -1,6 +1,7 @@
 // Artifacts, the documents a user asks to keep: the real app with scripted sessions
 // (test/fixtures/fake-session.js). Run with:
 //   npx electron test/e2e/artifacts.js --out=/tmp/olympus-artifacts
+require('../fixtures/temp-cleanup');
 const { app, nativeTheme } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('fs');

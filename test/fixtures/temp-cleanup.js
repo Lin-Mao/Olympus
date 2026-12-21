@@ -1,4 +1,4 @@
-// Loaded into every unit test process (package.json). The tests make many temporary folders and not all
+// Loaded into every unit test process (package.json), and by each end-to-end test. The tests make many temporary folders and not all
 // of them remove theirs, also because a manager stopped after the cleanup writes its folder again:
 // hundreds were left by every run. Each folder made in the system temp folder goes when its process ends.
 const fs = require('fs');
@@ -19,7 +19,25 @@ fs.mkdtemp = function (prefix, ...rest) {
   return mkdtempCb.call(this, prefix, ...rest, (err, dir) => cb(err, err ? dir : note(dir)));
 };
 
-process.on('exit', () => {
+// End-to-end tests load this too (their first line). Most of them never removed their folder, a whole
+// profile each: a night of them in a loop left thousands of folders and gigabytes. One that fails keeps
+// its folder, to be looked at, and says where it is. OLYMPUS_KEEP_TEMP=1 keeps it after a pass as well.
+const endToEnd = !!process.versions.electron || /[\\/]test[\\/]e2e[\\/]/.test(process.argv[1] || '');
+process.on('exit', (code) => {
+  if (!made.size) return;
+  if (endToEnd && (code !== 0 || process.env.OLYMPUS_KEEP_TEMP === '1')) {
+    console.error(`Temporary folders kept: ${[...made].join(' ')}`);
+    return;
+  }
+  // The app is still putting things in order when it says it ends (agents being stopped write their last
+  // lines, Chromium its own files into the profile): its folder goes from outside, once the process is gone.
+  if (process.versions.electron) {
+    try {
+      require('child_process').spawn('/bin/sh', ['-c', 'while kill -0 "$0" 2>/dev/null; do sleep 0.2; done; sleep 1; rm -rf -- "$@"', String(process.pid), ...made],
+        { detached: true, stdio: 'ignore' }).unref();
+    } catch { /* left behind this once */ }
+    return;
+  }
   for (const dir of made) {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* in use or gone */ }
   }

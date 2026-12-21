@@ -1,4 +1,5 @@
 // Isolated workspace interactions. No personal projects, real accounts or foreground windows.
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const { app } = require('electron');
 const assert = require('node:assert/strict');

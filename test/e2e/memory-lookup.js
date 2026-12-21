@@ -1,5 +1,6 @@
 // Offline integration: real Claude Agent SDK and Codex app-server, only
 // synthetic memories, temporary homes and local model responses.
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

@@ -1,4 +1,5 @@
 // Isolated profiles, two unrelated projects and a note. No personal data, model or system clipboard.
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const { app, nativeTheme } = require('electron');
 const { randomUUID } = require('node:crypto');

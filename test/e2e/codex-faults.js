@@ -4,6 +4,7 @@
 // be read, or Stop ends it in time; the message is not lost; and when the endpoint is well again the same
 // conversation goes on. Temporary home and local model responses, nothing is sent anywhere.
 // Run with: node test/e2e/codex-faults.js
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

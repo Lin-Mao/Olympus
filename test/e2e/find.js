@@ -1,5 +1,6 @@
 // Find in a conversation with the real app and scripted sessions (src/renderer/find.js).
 // Run with: npx electron test/e2e/find.js --out=/tmp/olympus-find
+require('../fixtures/temp-cleanup');
 const { app, nativeTheme } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('fs');

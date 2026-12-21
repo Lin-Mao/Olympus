@@ -61,6 +61,7 @@ function keepAsItWas(file) {
 // What the disk refused, in words, for the window to show: not "ENOSPC: no space left on device, open
 // '/a/long/path/task.json.tmp'". Only the plain errors of the file system; anything written for a
 // person already is passed on as it is.
+const READS = new Set(['read', 'scandir', 'opendir', 'stat', 'lstat', 'access', 'readlink', 'realpath']);
 function inWords(err) {
   const raw = (err && err.message) || String(err);
   if (!err || typeof err.code !== 'string' || !raw.startsWith(`${err.code}:`)) return raw;
@@ -68,7 +69,11 @@ function inWords(err) {
   switch (err.code) {
     case 'ENOSPC': case 'EDQUOT': return 'The disk is full. Free some space, then try again.';
     case 'EROFS': return 'This disk cannot be written to.';
-    case 'EACCES': case 'EPERM': return what ? `Olympus is not allowed to change ${what}.` : 'Olympus is not allowed to change this.';
+    // Said as what was tried: a file attached to a message that may not be read is not "changed".
+    case 'EACCES': case 'EPERM': {
+      const tried = err.syscall === 'copyfile' ? 'copy' : READS.has(err.syscall) ? 'read' : err.syscall === 'open' ? 'open' : 'change';
+      return what ? `Olympus is not allowed to ${tried} ${what}.` : `Olympus is not allowed to ${tried} this.`;
+    }
     case 'ENOENT': return what ? `${what} is not there.` : raw;
     default: return raw;
   }

@@ -1,6 +1,7 @@
 // End-to-end test of conversations and the preview pane: launches the real app with scripted agent
 // sessions (test/fixtures/fake-session.js), drives the UI, checks what the preview frames render,
 // and saves screenshots. Run with:  npx electron test/e2e/preview.js --out=/tmp/olympus-preview
+require('../fixtures/temp-cleanup');
 const { app, BrowserWindow, clipboard, dialog, nativeTheme } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -471,6 +472,23 @@ async function drive(win) {
   // Taken away under the pointer: nothing stays marked.
   await js(`document.querySelector('#composer .q-chip .q-x').click()`);
   assert.equal(await js(`CSS.highlights.has('quote-at')`), false);
+  // A word that is in one message many hundreds of times, as in a log: the place chosen near its end is
+  // the one that is found again, not one of the first few hundred and not the last of the conversation.
+  const far = await js(`(async () => {
+    const { anchor, findQuote } = await import('./quote-mark.js');
+    const host = document.querySelector('#chat-timeline [data-event-seq]');
+    const p = document.createElement('p');
+    p.textContent = 'the line of a log, and the next. '.repeat(900);
+    host.append(p);
+    const node = p.firstChild, from = node.data.lastIndexOf('the', node.data.length - 40);
+    const range = document.createRange(); range.setStart(node, from); range.setEnd(node, from + 3);
+    const at = anchor(range, 'the');
+    const found = findQuote(document.querySelector('#chat-timeline'), 'the', at);
+    const result = [at?.n > 400, found?.startContainer === node, found?.startOffset === from];
+    p.remove();
+    return result;
+  })()`);
+  assert.deepEqual(far, [true, true, true], 'the place of a word that is in a message hundreds of times');
 
   // A code block in a reply: the copy button comes to the block the pointer is on, and copies the code alone.
   await js(`(() => { window.copiedCode = []; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { window.copiedCode.push(t); } } }); })()`);

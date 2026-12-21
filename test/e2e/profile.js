@@ -1,4 +1,5 @@
 // Run with electron test/e2e/profile.js. Only temporary, synthetic data.
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const { app, nativeTheme } = require('electron');
 const assert = require('node:assert/strict');

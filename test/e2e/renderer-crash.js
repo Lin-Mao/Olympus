@@ -3,6 +3,7 @@
 // page says so and the window tries again later, or at once on Reload now. Temporary data, scripted
 // agents, a plain shell, in the background. About a minute: one retry is waited for.
 // Run: npx electron test/e2e/renderer-crash.js [--out=/tmp/olympus-renderer-crash]
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const { app } = require('electron');
 const assert = require('node:assert/strict');

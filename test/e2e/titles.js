@@ -1,4 +1,5 @@
 // Exercise both visible titles and sidebar search with scripted card classifications.
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const { app } = require('electron');
 const fs = require('node:fs');

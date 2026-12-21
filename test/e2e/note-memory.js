@@ -2,6 +2,7 @@
 // not grow with every key (CodeMirror kept each partial parse; see finishParse in note-editor.js).
 // Temporary data, in the background. About half a minute.
 // Run: npx electron test/e2e/note-memory.js [--out=/tmp/olympus-note-memory]
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const { app } = require('electron');
 const assert = require('node:assert/strict');

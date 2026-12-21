@@ -1,5 +1,6 @@
 // Small previews of files where a reply mentions them (src/renderer/thumbs.js, src/main/thumbs.js), with
 // the real app and a scripted session. Run with: npx electron test/e2e/thumbs.js --out=/tmp/olympus-thumbs
+require('../fixtures/temp-cleanup');
 const { app, BrowserWindow, nativeTheme } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('fs');

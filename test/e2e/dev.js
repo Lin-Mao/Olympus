@@ -1,5 +1,6 @@
 // Run with: npx electron test/e2e/dev.js
 // Exercise the real window and filesystem watchers without editing the checkout.
+require('../fixtures/temp-cleanup');
 const { app } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

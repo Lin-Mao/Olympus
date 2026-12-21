@@ -4,6 +4,7 @@
 // asked, so no question of macOS ever appears in Olympus's name. Olympus's own page keeps the clipboard.
 // Temporary data, scripted agents, in the background; the clipboard is asked about, never written.
 // Run: npx electron test/e2e/permissions.js [--out=/tmp/olympus-permissions]
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const { app, dialog, shell } = require('electron');
 const assert = require('node:assert/strict');

@@ -1805,6 +1805,12 @@ test('what an agent says went wrong is shown as words: no page of markup, nothin
   const long = readable('e'.repeat(70000));
   assert.ok(long.length < 2100 && long.endsWith('(68,000 more characters)'));
   assert.equal(readable(long), long, 'what was shortened is not cut again');
+  // A long text that merely ends as a shortened one does is cut like any other.
+  assert.ok(readable('x'.repeat(500000) + '… (1 more characters)').length < 2100);
+  // A page as it comes inside a quoted string (its line breaks written out), and pages that begin otherwise.
+  assert.equal(readable('unexpected: ' + JSON.stringify('<html>\n<head><title>502 Bad Gateway</title></head>\n<body>x</body></html>')), 'unexpected: " (an error page: 502 Bad Gateway)');
+  assert.equal(readable('503 <html><h1>Service Unavailable</h1></html>'), '503 (an error page)');
+  assert.equal(readable('<!DOCTYPE html><style>a{}</style><title>Oops</title>'), '(an error page: Oops)');
   // A page made to be slow to read: this runs in the main process.
   const began = Date.now();
   for (const hostile of ['<html><head>' + '<title '.repeat(100000), '<html><head><title>' + 'x'.repeat(500000), '<html '.repeat(100000), '<!doctype html' + ' '.repeat(300000), '<html>' + ' '.repeat(300000) + 'x']) readable(hostile);

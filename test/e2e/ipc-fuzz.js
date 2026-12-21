@@ -4,6 +4,7 @@
 // outside its own folders, and open nothing. Temporary data and a temporary home, scripted agents, in
 // the background. Seeded: a failure names the call.
 // Run: npx electron test/e2e/ipc-fuzz.js [--seed=1] [--rounds=1500] [--out=/tmp/olympus-ipc-fuzz]
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const fs = require('node:fs');
 const os = require('node:os');

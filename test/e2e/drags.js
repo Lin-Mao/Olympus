@@ -3,6 +3,7 @@
 // files from Finder over each part of the window, and drags given up after what was dragged was drawn
 // again, whose end the page never hears. Temporary data, scripted agents, in the background.
 // Run: npx electron test/e2e/drags.js
+require('../fixtures/temp-cleanup');
 process.env.OLYMPUS_BACKGROUND = '1';
 const { app, shell } = require('electron');
 const assert = require('node:assert/strict');
@@ -226,6 +227,29 @@ app.once('browser-window-created', (_e, win) => {
     await wait(`/large[.]log.*too large to put in a note/.test($('#toast.show')?.textContent || '')`, 4000);
     assert.ok(Math.abs((await written()).length - before) < 50, 'the large file went into the note');
     assert.ok(await js(`return $('.notes-main .cm-scroller').scrollHeight < 20000`), 'the note grew');
+    // The same for a paste of that size, while a paste of a few words goes in as ever.
+    const paste = (text) => js(`const dt = new DataTransfer(); dt.setData('text/plain', ${text});
+      $('.notes-main .cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))`);
+    await paste(`'x'.repeat(5 * 1024 * 1024)`);
+    await wait(`/too large to paste into a note/.test($('#toast.show')?.textContent || '')`, 4000);
+    assert.ok(await js(`return $('.notes-main .cm-scroller').scrollHeight < 20000`), 'the large paste went into the note');
+    await paste(`'PASTED WORDS'`);
+    await wait(`$('.notes-main .cm-content').innerText.includes('PASTED WORDS')`, 4000);
+    // The limit is in bytes as the file has them. A note in Chinese is three times its length there:
+    // with 3.6 MB of it, a file of 0.7 MB does not fit, though the characters of the two add up to less.
+    await paste(`(String.fromCodePoint(0x6587).repeat(99) + '\\n').repeat(12000)`);
+    await wait(`$('.notes-main .cm-scroller').scrollHeight > 100000`, 8000);
+    await js(`$('#toast').className = ''`);
+    const medium = path.join(projects[0].cwd, 'medium.log');
+    fs.writeFileSync(medium, 'a line of a log\n'.repeat(44000));   // about 0.7 MB
+    const grown = await js(`return $('.notes-main .cm-scroller').scrollHeight`);
+    // Where the note is in view: it is far longer than the window now.
+    const inView = await js(`const r = $('.notes-main .cm-content').getBoundingClientRect(), x = Math.round(r.left + r.width / 2), y = Math.round(innerHeight / 2);
+      return document.elementFromPoint(x, y)?.closest('.cm-content') ? { x, y } : null`);
+    assert.ok(inView, 'the note is under the middle of the window');
+    await drop(inView, { items: [], files: [medium], dragOperationsMask: 1 });
+    await wait(`/medium[.]log.*too large to put in a note/.test($('#toast.show')?.textContent || '')`, 4000);
+    assert.ok(Math.abs(await js(`return $('.notes-main .cm-scroller').scrollHeight`) - grown) < 2000, 'the file went into a note that it made too large');
 
     assert.ok(drags >= 8, 'real drags began: ' + drags);
     assert.deepEqual(left, [], 'the window was sent elsewhere');

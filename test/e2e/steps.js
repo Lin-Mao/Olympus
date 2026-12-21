@@ -1,6 +1,7 @@
 // How an agent's work folds in a conversation: the real app with a scripted session that moves on one
 // stage at a time (test/fixtures/fake-session.js). Run with:
 //   npx electron test/e2e/steps.js --out=/tmp/olympus-steps
+require('../fixtures/temp-cleanup');
 const { app, nativeTheme } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('fs');
