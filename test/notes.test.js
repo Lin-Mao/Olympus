@@ -175,6 +175,41 @@ test('Markdown table cells retain their source ranges, escaped pipes, empty slot
   assert.equal(doc.sliceString(gap.from - 1, gap.to + 1), '||');
 });
 
+test('editing a table in place changes only the cells, rows and columns concerned', () => {
+  const { markdownLanguage } = require('@codemirror/lang-markdown');
+  const { Text, ChangeSet } = require('@codemirror/state');
+  const t = require('../src/renderer/note-tables.js');
+  const apply = (lines, edit) => {
+    const doc = Text.of(lines), table = markdownLanguage.parser.parse(doc.toString()).topNode.getChild('Table');
+    const result = edit(doc, table);
+    const spec = Array.isArray(result) || !result.changes ? result : result.changes;
+    return ChangeSet.of(spec, doc.length).apply(doc).toString().split('\n');
+  };
+  const piped = ['Before', '', '| A  |  B |', '| :-- | --: |', '| a\\|b | **x** |', '|  | z |', '', 'After'];
+  // A cell: only what differs, pipes escaped, and lines as <br>.
+  assert.deepEqual(apply(piped, (d, tb) => t.fill(d, tb, 1, 0, [['a|c']])), [...piped.slice(0, 4), '| a\\|c | **x** |', ...piped.slice(5)]);
+  assert.deepEqual(apply(piped, (d, tb) => t.fill(d, tb, 2, 0, [['one\ntwo']]))[5], '| one<br>two | z |');
+  assert.deepEqual(apply(piped, (d, tb) => t.fill(d, tb, 0, 1, [['Bee']]))[2], '| A  |  Bee |');
+  // A block wider and longer than the table adds a column, aligned left, and rows.
+  assert.deepEqual(apply(piped, (d, tb) => t.fill(d, tb, 2, 1, [['1', '2'], ['3', '4']])),
+    ['Before', '', '| A  |  B |  |', '| :-- | --: | --- |', '| a\\|b | **x** |  |', '|  | 1 | 2 |', '|  | 3 | 4 |', '', 'After']);
+  // Rows and columns, before and after, keep the formatting of the lines around them.
+  assert.deepEqual(apply(piped, (d, tb) => t.insertRow(d, tb, 1)).slice(2, 7), ['| A  |  B |', '| :-- | --: |', '|  |  |', '| a\\|b | **x** |', '|  | z |']);
+  assert.deepEqual(apply(piped, (d, tb) => t.insertRow(d, tb, 3)).slice(5, 8), ['|  | z |', '|  |  |', '']);
+  assert.deepEqual(apply(piped, (d, tb) => t.deleteRow(d, tb, 1)).slice(2, 6), ['| A  |  B |', '| :-- | --: |', '|  | z |', '']);
+  assert.deepEqual(apply(piped, (d, tb) => t.insertColumn(d, tb, 1)).slice(2, 6), ['| A  |  |  B |', '| :-- | --- | --: |', '| a\\|b |  | **x** |', '|  |  | z |']);
+  assert.deepEqual(apply(piped, (d, tb) => t.insertColumn(d, tb, 2)).slice(2, 4), ['| A  |  B |  |', '| :-- | --: | --- |']);
+  assert.deepEqual(apply(piped, (d, tb) => t.deleteColumn(d, tb, 0)).slice(2, 6), ['|  B |', '| --: |', '| **x** |', '| z |']);
+  // Lines without outer pipes are given them when a column changes, so none can swallow another.
+  const bare = ['甲 | 乙', '--- | :-:', 'one | two', 'short'];
+  assert.deepEqual(apply(bare, (d, tb) => t.deleteColumn(d, tb, 0)), ['| 乙 |', '| :-: |', '| two |', '|  |']);
+  assert.deepEqual(apply(bare, (d, tb) => t.insertColumn(d, tb, 0)), ['|  | 甲 | 乙 |', '| --- | --- | :-: |', '|  | one | two |', '|  | short |']);
+  // A short row gets the cells it lacks up to the one written.
+  assert.deepEqual(apply(bare, (d, tb) => t.fill(d, tb, 2, 1, [['x']]))[3], 'short | x');
+  assert.equal(t.escapeCell('a|b\\|c'), 'a\\|b\\\\\\|c');
+  for (const s of ['a \\| b', '`x\\|y`', '\\\\\\|']) assert.equal(t.escapeCell(t.unescapeCell(s)), s);
+});
+
 test('inserting a note table preserves surrounding text and selects just the first label', () => {
   const { noteState, insertTable } = require('../src/renderer/note-editor.js');
   for (const [text, at] of [['', 0], ['A\n\nB', 2], ['AB', 1], ['A\n\nB', 3]]) {

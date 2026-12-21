@@ -97,6 +97,7 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
   }
   async function read(id) {
     editor ||= await import('./note-editor.js');
+    editor.tableMenu(menu);
     const note = await attempt(() => api.notes.read(id));
     if (!note) return null;
     const doc = { id, title: note.title, base: note.hash, dirty: false, saving: null, view: null, pasting: 0 };
@@ -309,7 +310,9 @@ export function createNotes({ api, state, el, toast, attempt, ago, project, moda
     $('.note-paper').onmousedown = (e) => {
       if (e.target !== $('.note-paper') && e.target !== $('.note-text')) return;
       e.preventDefault();
-      view.dispatch({ selection: { anchor: view.state.doc.length } });
+      // Below a table that ends the note, a new line to write on.
+      const end = view.state.doc.length;
+      view.dispatch(editor.inTable(view.state, end) ? { changes: { from: end, insert: '\n' }, selection: { anchor: end + 1 } } : { selection: { anchor: end } });
       view.focus();
     };
     pin.onclick = () => attempt(() => api.notes.pin(doc.id, !state.notes.get(doc.id)?.pinned));

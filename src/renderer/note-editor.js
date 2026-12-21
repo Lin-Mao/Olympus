@@ -12,7 +12,7 @@ import { parseRef } from './artifact-ref.mjs';
 import { ArtifactLink, artifactWidget, insertArtifact, insertRef, noteArtifacts } from './note-artifacts.js';
 import { hasTable, htmlToMarkdown } from './note-paste.mjs';
 export { insertArtifact, insertRef };
-export { insertTable } from './note-tables.js';
+export { insertTable, inTable, tableMenu } from './note-tables.js';
 
 // Languages of code blocks, each loaded when a note uses it: [names, file, export].
 const LANGUAGES = [
