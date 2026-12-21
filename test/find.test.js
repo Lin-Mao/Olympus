@@ -19,3 +19,22 @@ test('find matches Chinese, emoji and text broken over lines, but not across par
   assert.deepEqual(await found('ring\u0000hop', 'ring hop'), []);
   assert.deepEqual(await found('anything', '   '), []);
 });
+
+test('find takes a letter with a mark in either of its two spellings, and a pasted text for nothing', async () => {
+  // Built from code points: the two spellings look the same in a source file.
+  const one = 'caf' + String.fromCodePoint(0xe9), two = one.normalize('NFD');   // in one piece, and as the letter and its mark
+  assert.deepEqual([one.length, two.length], [4, 5]);
+  assert.deepEqual(await found(`a ${two} here`, one), [two]);
+  assert.deepEqual(await found(`a ${one} here`, two), [one]);
+  assert.deepEqual(await found(`${one} and ${two}`, one), [one, two]);
+  // As the Finder writes Japanese and Korean names, and as they are typed.
+  const guide = String.fromCodePoint(0x30ac, 0x30a4, 0x30c9), hangul = String.fromCodePoint(0xd55c, 0xae00);
+  assert.equal(guide.normalize('NFD').length, 5);
+  assert.deepEqual(await found(guide.normalize('NFD') + '.pdf', guide), [guide.normalize('NFD')]);
+  assert.deepEqual(await found(hangul.normalize('NFD') + '.txt', hangul), [hangul.normalize('NFD')]);
+  assert.deepEqual(await found(hangul + '.txt', hangul.normalize('NFD')), [hangul]);
+  assert.deepEqual(await found('plain words stay as they were', 'words stay'), ['words stay']);
+  // More than a pattern can hold: nothing is found, and nothing is thrown.
+  assert.deepEqual(await found('some words here', Array(3000).fill('words').join(' ')), []);
+  assert.deepEqual(await found('some words here', 'x'.repeat(300000)), []);
+});
