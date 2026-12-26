@@ -1,5 +1,5 @@
 /* A workspace keeps both center groups independent of the navigation rails. */
-#view-chat [hidden], .in-workspace.hide-rail #rail { display:none!important }
+#view-chat [hidden], .hide-rail #rail, #rail-float[hidden] { display:none!important }
 #workspace,.ws-group,.document-pane { min-width:0;min-height:0;display:flex;flex:1 }
 #workspace { overflow:hidden }
 .ws-group { flex-direction:column;overflow:hidden;container:group / inline-size }
@@ -15,7 +15,13 @@ body.resizing iframe {pointer-events:none}
 #rail .library-foot { flex-wrap:wrap }
 #rail .rail-btn { min-width:44px }
 .ws-head,.tree-head {display:flex;align-items:center;gap:3px;padding:0 8px;height:var(--workspace-bar-height);flex:none;background:var(--bg-2);border-bottom:1px solid var(--line);-webkit-app-region:drag}
-body:not(.in-workspace) #rail [data-ws=rail] {display:none}
+/* A closed sidebar on another page: its switch beside the window's buttons, and room for both in the
+   headers at the top left of the page. Pages whose title sits lower keep their header as it is. */
+#rail-float {position:fixed;top:12px;left:var(--window-inset);z-index:30;display:flex;-webkit-app-region:no-drag}
+#rail-float [data-ws=rail] {display:flex;align-items:center;justify-content:center;border:0;border-radius:6px;background:transparent;color:var(--text-2);cursor:pointer}
+#rail-float [data-ws=rail]:hover {background:var(--bg-4);color:var(--text)}
+.hide-rail:not(.in-workspace) :is(.notes-side header, .art-index header, .outside-head) {padding-left:calc(var(--window-inset) + 36px)}
+@container art-page (max-width: 680px) { .hide-rail #view-artifacts > .art-reader header {padding-left:calc(var(--window-inset) + 36px)} }
 .ws-head:has(> [data-ws=rail]) {padding-left:var(--window-inset)}
 #app [data-ws=rail] {width:28px;height:28px}
 #app [data-ws=rail] svg {width:18px;height:18px}

@@ -178,6 +178,16 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   const railButton = railHead.querySelector('[data-ws=rail]');
   railButton.setAttribute('aria-controls', 'rail');
   railButton.onclick = toggleRail;
+  // One sidebar for every page, open or closed for all of them. Each project used to keep its own,
+  // which only the sessions page followed; the first project opened brings its choice along once.
+  const RAIL = 'olympus.rail';
+  let railOpen = { open: true, closed: false }[localStorage.getItem(RAIL)] ?? null;
+  // Off the sessions page a closed sidebar leaves its switch at the top left, beside the window's buttons.
+  const railFloat = document.createElement('div');
+  railFloat.id = 'rail-float';
+  railFloat.hidden = true;
+  ($('#app') || document.body).append(railFloat);
+  document.body.classList.toggle('hide-rail', railOpen === false);
   const treeHead = $('#explorer .tree-head');
   const filesButton = treeHead.querySelector('[data-ws=files]');
   const layouts = document.createElement('div');
@@ -522,11 +532,26 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     }
     panes[i].revealTab();
   }
-  function toggleRail() {
-    if (!w) return;
-    w.left = !w.left;
-    layout();
-    save();
+  function setRail(open) {
+    railOpen = open;
+    localStorage.setItem(RAIL, open ? 'open' : 'closed');
+    document.body.classList.toggle('hide-rail', !open);
+    if (w && state.view === 'chat') layout();
+    else placeRail();
+  }
+  function toggleRail() { setRail(!(railOpen ?? true)); }
+  // Where the switch goes: the sidebar's top while it is open, else the first group of the sessions
+  // page, or the top left of any other page.
+  function placeRail(pane) {
+    const open = railOpen ?? true, chat = state.view === 'chat';
+    const host = open ? railHead : chat && pane ? pane : chat && w ? null : railFloat;
+    railFloat.hidden = host !== railFloat;
+    if (host && host !== railButton.parentElement) {
+      const focused = document.activeElement === railButton;
+      host.prepend(railButton);
+      if (focused) railButton.focus({ preventScroll: true });
+    }
+    railButton.setAttribute('aria-expanded', String(open));
   }
 
   function showGroup(i) {
@@ -588,9 +613,9 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     if (!w) return;
     const split = w.active.every(Boolean);
     const zoom = w.zoom;
-    const left = w.left;
+    if (railOpen == null) setRail(w.left !== false);
+    const left = railOpen;
     const widths = w.sidebarWidths(innerWidth);
-    document.body.classList.toggle('hide-rail', !left);
     $('#rail').style.width = Math.min(widths.rail, split && zoom == null ? innerWidth - 648 : innerWidth * .4) + 'px';
     $('#rail-resize').hidden = !left;
     $('#tree-resize').hidden = !w.files;
@@ -613,13 +638,7 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
     // Only the leftmost visible header shares space with the native controls.
     // Zooming the right group can make it the first (and only) visible pane.
     const first = panes.find(p => !p.el.hidden);
-    const host = left || !first ? railHead : first.el.querySelector('.ws-head');
-    if (host !== railButton.parentElement) {
-      const focused = document.activeElement === railButton;
-      host.prepend(railButton);
-      if (focused) railButton.focus({ preventScroll: true });
-    }
-    railButton.setAttribute('aria-expanded', String(left));
+    if (state.view === 'chat') placeRail(first?.el.querySelector('.ws-head') || railHead);
   }
   function render(force = false, focusChat = false) {
     if (!w) return;
@@ -942,7 +961,6 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
       if (w.current()?.chat) panes[w.focused].chat.find.open();
       else toast('Find works in conversations, not in files yet.');
     } else if (k === 'g' && w.current()?.chat && panes[w.focused].chat.find.isOpen()) panes[w.focused].chat.find.step(e.shiftKey ? -1 : 1);
-    else if (k === 'b') toggleRail();
     else if ((k === ']' || k === '[') && e.shiftKey) {
       const tabs = w.bar(w.focused);
       activate(tabs[(tabs.indexOf(w.current()) + (k === ']' ? 1 : -1) + tabs.length) % tabs.length]);
@@ -997,7 +1015,8 @@ export function createWorkspace({ api, state, library, toast, attempt, createCha
   return {
     start, select, closeChat, project, started, render, taskUpdate, fromChat, openLink, fileMenu, bookmark, copy, shelfChanged, forget, projectsChanged, shortcut, toggleFiles, showArtifacts,
     openNote, openTerm, othersChanged, hasNote, resume, moveArtifact, unkeep,
-    keep, showRail() { w.left = true; layout(); save(); }, activeChat: () => w?.current()?.chat,
+    keep, showRail() { setRail(true); }, toggleRail, placeRail: () => (state.view === 'chat' && w ? layout() : placeRail()),
+    activeChat: () => w?.current()?.chat,
     refreshFiles: explorer.refresh,
     // Escape closes it before it stops the agent. True when there was one to close.
     closeFind() {

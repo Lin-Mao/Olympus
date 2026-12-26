@@ -202,6 +202,7 @@ function setView(v) {
   if (v !== 'outside') cancelOutside();
   state.view = v;
   document.body.classList.toggle('in-workspace', v === 'chat');
+  workspace.placeRail();
   $$('.rail-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   library.render();
   $$('.view').forEach((s) => s.classList.toggle('active', s.id === `view-${v}`));
@@ -463,6 +464,7 @@ document.addEventListener('keydown', (e) => {
   }
   // On a Mac, Ctrl with a letter moves the cursor and deletes in text.
   if (!(state.info?.platform === 'darwin' ? e.metaKey : e.metaKey || e.ctrlKey) || $('.modal-back')) return;
+  if (e.key.toLowerCase() === 'b' && !e.shiftKey && !e.altKey) { e.preventDefault(); workspace.toggleRail(); return; }
   if (state.view === 'chat' && workspace.shortcut(e)) return;
   if (e.key === '2') { e.preventDefault(); setView(state.view === 'notes' ? 'chat' : 'notes'); return; }
   if (e.key === '3') { e.preventDefault(); setView(state.view === 'artifacts' ? 'chat' : 'artifacts'); return; }

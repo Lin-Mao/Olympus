@@ -69,7 +69,7 @@
 #quick-ask [data-save][hidden] { display: none; }
 /* The chat workspace can hide the rail. Keep a way back only in that case. */
 #quick-resume { display: none; }
-.in-workspace.hide-rail #quick-resume:not([hidden]) {
+.hide-rail #quick-resume:not([hidden]) {
   position: fixed; bottom: 176px; right: 18px; z-index: 24; display: flex; align-items: center;
   gap: 7px; padding: 9px 13px; color: var(--accent-2); background: var(--bg);
   border: 1px solid var(--bubble-line); border-radius: 12px; box-shadow: 0 5px 18px #17182f24;
