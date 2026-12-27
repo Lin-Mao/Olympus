@@ -416,6 +416,27 @@ test('claude: canUseTool waits for approval and maps answers', async () => {
   assert.strictEqual(cancelled, reqs[3].id);
 });
 
+test('claude: "always" is offered only with a rule to keep, and never opens a whole tool', async () => {
+  const s = new ClaudeSession({ agent: 'claude', cwd: '/w', autonomy: 'ask', addDirs: [] }, { env: {} });
+  const reqs = [];
+  s.on('request', (r) => reqs.push(r));
+  const rule = { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm test' }], behavior: 'allow', destination: 'localSettings' };
+  s.canUseTool('Bash', { command: 'npm test' }, { suggestions: [rule] });
+  assert.equal(reqs[0].canAlways, true);
+  for (const opts of [{}, { suggestions: [] }]) {
+    const first = s.canUseTool('Bash', { command: 'npm test' }, opts);
+    assert.equal(reqs.at(-1).canAlways, false);
+    // Answered so all the same: this once.
+    s.respond(reqs.at(-1).id, { decision: 'always' });
+    assert.deepEqual(await first, { behavior: 'allow', updatedInput: { command: 'npm test' } });
+    const asked = reqs.length;
+    const next = s.canUseTool('Bash', { command: 'rm -rf build' }, opts);
+    assert.equal(reqs.length, asked + 1, 'the next command is asked about');
+    s.respond(reqs.at(-1).id, { decision: 'deny' });
+    assert.equal((await next).behavior, 'deny');
+  }
+});
+
 test('claude: read-only permission allows web search and denies write tools in the callback', async () => {
   const s = new ClaudeSession({ agent: 'claude', autonomy: 'read', cwd: '/c' }, { env: {} });
   let asked = false; s.on('request', () => { asked = true; });

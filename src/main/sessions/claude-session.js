@@ -53,7 +53,6 @@ class ClaudeSession extends EventEmitter {
     this.sent = new Set();   // the same for messages that start a turn
     this.parser = new ClaudeParser();
     this.pending = new Map();   // request id -> { resolve, kind, toolName, input, suggestions }
-    this.alwaysAllow = new Set();
     this.turnActive = false;
     this.background = false;    // commands or agents it left running between turns
     this.closed = false;
@@ -199,7 +198,7 @@ class ClaudeSession extends EventEmitter {
     if (tools && !tools.includes(toolName)) {
       return Promise.resolve({ behavior: 'deny', message: 'This session has read-only permission.' });
     }
-    if (toolName !== 'AskUserQuestion' && (this.alwaysAllow.has(toolName) || (tools && ['WebSearch', 'WebFetch'].includes(toolName)))) {
+    if (tools && ['WebSearch', 'WebFetch'].includes(toolName)) {
       return Promise.resolve({ behavior: 'allow', updatedInput: input });
     }
     const id = crypto.randomUUID();
@@ -216,7 +215,8 @@ class ClaudeSession extends EventEmitter {
       request = {
         id, kind: 'approval', tool: toolName, summary: claudeToolSummary(toolName, input), detail: input,
         reason: opts.decisionReason || (opts.blockedPath ? `Needs access to ${opts.blockedPath}` : ''),
-        canAlways: true,
+        // Without a rule from Claude there is nothing narrower to keep than the whole tool: every command.
+        canAlways: !!opts.suggestions?.length,
       };
     }
     return new Promise((resolve) => {
@@ -246,11 +246,10 @@ class ClaudeSession extends EventEmitter {
       else p.resolve({ behavior: 'allow', updatedInput: { ...p.input, answers } });
     } else if (response.decision === 'allow' || response.decision === 'always') {
       const result = { behavior: 'allow', updatedInput: p.input };
-      if (response.decision === 'always') {
+      if (response.decision === 'always' && p.suggestions.length) {
         // Claude suggests saving the rule in the project's settings, where it would hold for every later
         // session and terminal. The button says this conversation.
-        if (p.suggestions.length) result.updatedPermissions = p.suggestions.map((s) => ({ ...s, destination: 'session' }));
-        else this.alwaysAllow.add(p.toolName);
+        result.updatedPermissions = p.suggestions.map((s) => ({ ...s, destination: 'session' }));
       }
       p.resolve(result);
     } else {
