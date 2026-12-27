@@ -1452,8 +1452,15 @@ class TaskManager extends EventEmitter {
       }
       this.pumpQueue();
     });
-    on('exit', ({ error }) => {
+    on('exit', async ({ error }) => {
       if (this.live.get(id) !== entry) return;
+      // The turn's end, told just before this, waits for a message still being sent into the turn. Let it
+      // go first, as it does otherwise: it holds the queue and says that the turn failed.
+      const sending = this.turnInfo.get(id)?.delivery;
+      if (sending) {
+        try { await sending; } catch { /* the sender sees the error */ }
+        if (this.live.get(id) !== entry) return;
+      }
       this.live.delete(id);
       clearTimeout(entry.idleTimer);
       const t = this.tasks.get(id); if (!t) return;
@@ -1462,10 +1469,13 @@ class TaskManager extends EventEmitter {
       // It was asking for something between turns, so no turn ends for it.
       if (ACTIVE.has(t.status) && !this.turnInfo.get(id)?.starting) {
         const stopped = t.status === 'stopping';
+        const stoppedAt = this.turnInfo.get(id)?.stoppedAt || 0;
         this.turnInfo.delete(id);
         t.openRequests = [];
         t.status = stopped ? 'stopped' : 'failed';
         t.error = stopped ? null : error || 'The agent ended unexpectedly.';
+        // What waits is held, as after any Stop or error, but not what was written after Stop.
+        if (this.goesOn(t, stoppedAt)) setTimeout(() => this.kick(id), 50);
         this.pumpQueue();
       } else if (error && !entry.closing) this.appendEvent(t, { kind: 'note', text: `Session ended: ${error}` });
       if (t.ownFolder && !BUSY.has(t.status)) removeIfEmpty(t.cwd);

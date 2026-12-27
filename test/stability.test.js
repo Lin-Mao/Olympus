@@ -1828,3 +1828,54 @@ test('what an agent says went wrong is shown as words: no page of markup, nothin
   assert.equal(task.error, 'unexpected status 502 Bad Gateway: (an error page: 502 Bad Gateway)');
   assert.ok(tm.events(task.id).every((e) => String(e.text || '').length < 3000));
 });
+
+test('Codex ending while a message is being sent into its turn still holds the queue and says that it failed', async (t) => {
+  const dir = temp(t);
+  const rpcs = [];
+  const make = () => {
+    const rpc = new Rpc();
+    const call = rpc.call.bind(rpc);
+    rpc.call = (method, params) => {
+      const answer = call(method, params);
+      return method === 'turn/steer' ? new Promise((_, reject) => { rpc.refuse = reject; }) : answer;
+    };
+    rpcs.push(rpc);
+    return rpc;
+  };
+  const tm = new TaskManager(dir, { get: () => ({ taskRoot: path.join(dir, 'Olympus'), maxParallel: 3, defaultAutonomy: 'ask', idleMinutes: 30 }) },
+    { sessionFactory: (task) => new CodexSession(task, { bin: 'codex', env: {}, rpcFactory: make }) });
+  t.after(() => tm.stopAll());
+  const attention = [];
+  tm.on('attention', (_task, kind) => attention.push(kind));
+  const task = tm.create({ prompt: 'one', agent: 'codex' });
+  await until(() => rpcs[0]?.of('turn/start').length === 1 && task.status === 'running');
+  await tm.turnInfo.get(task.id).ready;
+  tm.send(task.id, 'queued before');
+  const steering = assert.rejects(tm.steer(task.id, { turn: 1, text: 'also this' }), /gone/);
+  await until(() => rpcs[0].refuse);
+  // As codex-rpc.js does it: what waits for an answer is refused, then the end is told.
+  rpcs[0].refuse(new Error('gone'));
+  rpcs[0].emit('exit', { error: 'gone' });
+  await steering;
+  await until(() => task.status === 'failed');
+  assert.equal(task.error, 'gone');
+  assert.deepEqual(attention, ['failed']);
+  assert.equal(tm.live.has(task.id), false);
+  assert.ok(tm.isHeld(task, task.pending[0]), 'what waited is held');
+  tm.send(task.id, 'written after');
+  await until(() => rpcs[1]?.of('turn/start').length === 1);
+  assert.match(rpcs[1].of('turn/start')[0].input[0].text, /written after/);
+  assert.deepEqual(task.pending.map((m) => m.text), ['queued before']);
+});
+
+test('an agent that ends while it asks between turns holds what waits in the queue', async (t) => {
+  const tm = manager(t);
+  const task = tm.create({ prompt: 'one' });
+  await until(() => task.status === 'done');
+  last().emit('request', { id: 'r', kind: 'approval', tool: 'Bash', summary: 'x' });
+  tm.send(task.id, 'queued before');
+  assert.equal(task.status, 'waiting');
+  last().emit('exit', { error: 'gone' });
+  assert.equal(task.status, 'failed');
+  assert.ok(tm.isHeld(task, task.pending[0]));
+});
